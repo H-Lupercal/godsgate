@@ -1,0 +1,2 @@
+"""Pipeline domain logic."""
+

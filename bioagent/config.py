@@ -1,0 +1,128 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field, fields as dataclass_fields
+from pathlib import Path
+import tomllib
+
+
+@dataclass
+class PipelineSettings:
+    default_organism: str = "Homo_sapiens"
+    default_agent: str = "openclaw"
+    workflow_root: str = "configs"
+    parallel_workers: int = 4
+    output_root: str = "outputs"
+
+
+@dataclass
+class RetrievalSettings:
+    enabled: bool = True
+    timeout_seconds: int = 20
+    email: str | None = None
+    local_mirror_root: str = "data/retrieval"
+    prefer_local_mirror: bool = True
+    persist_remote_results: bool = True
+    remote_fallback: bool = True
+    cache_policy: str = "refresh_on_stale"  # strict_offline | refresh_on_stale | immutable_snapshot
+    cache_ttl_seconds: int = 0  # 0 means never stale
+
+
+@dataclass
+class BlastSettings:
+    enabled: bool = True
+    database_root: str = "data/blast"
+    nr_database: str = "nr"
+    nt_database: str = "nt"
+    blastn_bin: str = "blastn"
+    blastp_bin: str = "blastp"
+    blastx_bin: str = "blastx"
+    tblastn_bin: str = "tblastn"
+    max_target_seqs: int = 25
+    evalue_threshold: float = 1e-5
+    identity_threshold: float = 25.0
+    coverage_threshold: float = 40.0
+    parallel_variants: bool = True
+
+
+@dataclass
+class DomainSettings:
+    enabled: bool = True
+    hmmscan_bin: str = "hmmscan"
+    pfam_database: str = "data/domains/Pfam-A.hmm"
+
+
+@dataclass
+class AlignmentSettings:
+    enabled: bool = False
+    mafft_bin: str = "mafft"
+    clustalo_bin: str = "clustalo"
+    preferred_program: str = "mafft"
+
+
+@dataclass
+class OllamaSettings:
+    enabled: bool = True
+    base_url: str = "http://127.0.0.1:11434"
+    model: str = "qwen2.5:14b-instruct"
+    temperature: float = 0.1
+    timeout_seconds: int = 90
+
+
+@dataclass
+class Settings:
+    pipeline: PipelineSettings = field(default_factory=PipelineSettings)
+    retrieval: RetrievalSettings = field(default_factory=RetrievalSettings)
+    blast: BlastSettings = field(default_factory=BlastSettings)
+    domains: DomainSettings = field(default_factory=DomainSettings)
+    alignment: AlignmentSettings = field(default_factory=AlignmentSettings)
+    ollama: OllamaSettings = field(default_factory=OllamaSettings)
+
+    @classmethod
+    def load(cls, path: str | Path | None = None) -> "Settings":
+        if path is None:
+            return cls()
+        config_path = Path(path)
+        with config_path.open("rb") as handle:
+            raw = tomllib.load(handle)
+        return cls(
+            pipeline=PipelineSettings(**_filter_known_keys(PipelineSettings, raw.get("pipeline", {}))),
+            retrieval=RetrievalSettings(**_filter_known_keys(RetrievalSettings, raw.get("retrieval", {}))),
+            blast=BlastSettings(**_filter_known_keys(BlastSettings, raw.get("blast", {}))),
+            domains=DomainSettings(**_filter_known_keys(DomainSettings, raw.get("domains", {}))),
+            alignment=AlignmentSettings(**_filter_known_keys(AlignmentSettings, raw.get("alignment", {}))),
+            ollama=OllamaSettings(**_filter_known_keys(OllamaSettings, raw.get("ollama", {}))),
+        )
+
+
+def settings_to_toml(settings: Settings) -> str:
+    sections = {
+        "pipeline": settings.pipeline.__dict__,
+        "retrieval": settings.retrieval.__dict__,
+        "blast": settings.blast.__dict__,
+        "domains": settings.domains.__dict__,
+        "alignment": settings.alignment.__dict__,
+        "ollama": settings.ollama.__dict__,
+    }
+    lines: list[str] = []
+    for section_name, values in sections.items():
+        lines.append(f"[{section_name}]")
+        for key, value in values.items():
+            lines.append(f"{key} = {_toml_value(value)}")
+        lines.append("")
+    return "\n".join(lines).strip() + "\n"
+
+
+def _toml_value(value) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if value is None:
+        return '""'
+    escaped = str(value).replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _filter_known_keys(model_type, raw: dict) -> dict:
+    allowed = {item.name for item in dataclass_fields(model_type)}
+    return {key: value for key, value in dict(raw or {}).items() if key in allowed}

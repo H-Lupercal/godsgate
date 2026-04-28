@@ -1,0 +1,48 @@
+[pipeline]
+default_organism = "Homo_sapiens"
+default_agent = "openclaw"
+workflow_root = "configs"
+parallel_workers = 4
+output_root = "outputs"
+
+[retrieval]
+enabled = true
+timeout_seconds = 20
+email = "you@example.com"
+local_mirror_root = "data/retrieval"
+prefer_local_mirror = true
+persist_remote_results = true
+remote_fallback = true
+
+[blast]
+enabled = true
+database_root = "data/blast"
+nr_database = "nr"
+nt_database = "nt"
+blastn_bin = "blastn"
+blastp_bin = "blastp"
+blastx_bin = "blastx"
+tblastn_bin = "tblastn"
+max_target_seqs = 25
+evalue_threshold = 1e-5
+identity_threshold = 25.0
+coverage_threshold = 40.0
+parallel_variants = true
+
+[domains]
+enabled = true
+hmmscan_bin = "hmmscan"
+pfam_database = "data/domains/Pfam-A.hmm"
+
+[alignment]
+enabled = false
+mafft_bin = "mafft"
+clustalo_bin = "clustalo"
+preferred_program = "mafft"
+
+[ollama]
+enabled = true
+base_url = "http://127.0.0.1:11434"
+model = "qwen2.5:14b-instruct"
+temperature = 0.1
+timeout_seconds = 90
