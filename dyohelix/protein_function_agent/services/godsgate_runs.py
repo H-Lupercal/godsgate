@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+from pathlib import Path
+import json
+import zipfile
+
+
+class GodsgateRunStore:
+    def __init__(self, output_root: str | Path) -> None:
+        self.output_root = Path(output_root)
+
+    def list_runs(self) -> list[dict[str, object]]:
+        if not self.output_root.exists():
+            return []
+        items: list[dict[str, object]] = []
+        for run_dir in sorted([item for item in self.output_root.iterdir() if item.is_dir()], key=lambda item: item.name, reverse=True):
+            state_path = run_dir / "state.json"
+            if not state_path.exists():
+                continue
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            context = state.get("context", {})
+            items.append(
+                {
+                    "run_id": state.get("run_id"),
+                    "input_value": state.get("input_value"),
+                    "started_at": state.get("started_at"),
+                    "output_dir": state.get("output_dir"),
+                    "paper_type": (context.get("research_plan") or {}).get("paper_type"),
+                    "has_paper": (run_dir / "final_research_paper.md").exists(),
+                    "has_validation": (run_dir / "quality_checks" / "final_validation_report.md").exists(),
+                }
+            )
+        return items
+
+    def get_run(self, run_id: str) -> dict[str, object] | None:
+        run_dir = self.output_root / run_id
+        state_path = run_dir / "state.json"
+        if not state_path.exists():
+            return None
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        return {
+            "state": state,
+            "artifacts": self.list_artifacts(run_id),
+            "events_path": str(run_dir / "events.jsonl"),
+        }
+
+    def list_artifacts(self, run_id: str) -> dict[str, object]:
+        run_dir = self.output_root / run_id
+        if not run_dir.exists():
+            return {}
+        return {
+            "markdown": _maybe(run_dir / "final_research_paper.md"),
+            "html": _maybe(run_dir / "final_research_paper.html"),
+            "docx": _maybe(run_dir / "final_research_paper.docx"),
+            "pdf": _maybe(run_dir / "final_research_paper.pdf"),
+            "validation_report": _maybe(run_dir / "quality_checks" / "final_validation_report.md"),
+            "paper_score": _maybe(run_dir / "quality_checks" / "paper_score.json"),
+            "sources": _maybe(run_dir / "evidence" / "sources.json"),
+            "claims": _maybe(run_dir / "evidence" / "claims_matrix.json"),
+            "references": _maybe(run_dir / "manuscript" / "references.bib"),
+            "supplement_dir": _maybe(run_dir / "supplement"),
+        }
+
+    def get_events(self, run_id: str) -> list[dict[str, object]]:
+        path = self.output_root / run_id / "events.jsonl"
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+    def append_review_event(self, run_id: str, action: str, payload: dict[str, object]) -> dict[str, object]:
+        run_dir = self.output_root / run_id
+        if not run_dir.exists():
+            raise FileNotFoundError(run_id)
+        events_path = run_dir / "events.jsonl"
+        record = {"timestamp": payload.get("timestamp"), "event": action, "payload": payload}
+        with events_path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record) + "\n")
+        return record
+
+    def package_run(self, run_id: str) -> str:
+        run_dir = self.output_root / run_id
+        if not run_dir.exists():
+            raise FileNotFoundError(run_id)
+        zip_path = run_dir / f"{run_id}.zip"
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for path in run_dir.rglob("*"):
+                if path == zip_path or path.is_dir():
+                    continue
+                archive.write(path, arcname=path.relative_to(run_dir))
+        return str(zip_path)
+
+
+def _maybe(path: Path) -> str | None:
+    return str(path) if path.exists() else None

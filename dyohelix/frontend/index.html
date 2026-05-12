@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Godsgate Research Paper Agent</title>
+    <link rel="stylesheet" href="/frontend/styles.css">
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">Human review console</p>
+        <h1>Godsgate Research Paper Agent</h1>
+        <p class="lede">Online-first bioinformatics paper generation with evidence tracking, optional pipeline execution, and export-ready artifacts.</p>
+      </div>
+    </header>
+
+    <main class="app-shell">
+      <section class="submit-panel" aria-labelledby="submit-title">
+        <h2 id="submit-title">New Run</h2>
+        <form id="run-form">
+          <div class="sample-tabs" aria-label="Sample tabs">
+            <label for="sample-tab-select">Sample tab</label>
+            <div class="tab-control-row">
+              <select id="sample-tab-select" class="sample-tab-select"></select>
+              <button id="add-sample-tab" type="button" class="secondary-action">Add Tab</button>
+              <button id="delete-sample-tab" type="button" class="danger-action">Delete</button>
+            </div>
+          </div>
+
+          <label for="sample-name">Sample name</label>
+          <input id="sample-name" name="sample_name" type="text" placeholder="Optional label for this tab">
+
+          <label for="sample-input">Identifier or sequence</label>
+          <textarea id="sample-input" name="sample" rows="9" placeholder="P01308 or FASTA / raw protein sequence" required></textarea>
+
+          <label for="organism-hint">Organism hint</label>
+          <input id="organism-hint" name="organism_hint" type="text" placeholder="Optional, e.g. Homo sapiens">
+
+          <div class="option-grid">
+            <label>
+              Max iterations
+              <input id="max-iterations" type="number" min="1" max="20" step="1" value="5">
+            </label>
+            <label>
+              Overall threshold
+              <input id="confidence-threshold" type="number" min="0" max="1" step="0.01" value="0.8">
+            </label>
+            <label>
+              Family threshold
+              <input id="family-threshold" type="number" min="0" max="1" step="0.01" placeholder="0.8">
+            </label>
+            <label>
+              Mechanistic threshold
+              <input id="mechanistic-threshold" type="number" min="0" max="1" step="0.01" placeholder="0.8">
+            </label>
+            <label>
+              Organism-role threshold
+              <input id="organism-role-threshold" type="number" min="0" max="1" step="0.01" placeholder="0.6">
+            </label>
+          </div>
+
+          <button class="primary-action" type="submit">Submit Run</button>
+          <button id="submit-all-tabs" class="secondary-action full-width-action" type="button">Submit All Tabs</button>
+          <button id="cancel-run" class="danger-action full-width-action" type="button">Cancel Run</button>
+        </form>
+
+        <div id="batch-summary" class="batch-summary" aria-live="polite"></div>
+
+        <div class="form-tools">
+          <button type="button" class="secondary-action" data-example="P01308">Use Insulin Accession</button>
+          <button type="button" class="secondary-action" data-example="P04637">Use TP53 Accession</button>
+        </div>
+
+        <section class="history-panel" aria-labelledby="history-title">
+          <div class="section-heading">
+            <h2 id="history-title">Run History</h2>
+            <button id="refresh-history" type="button" class="text-action">Refresh</button>
+          </div>
+          <div id="history-list" class="history-list" aria-live="polite"></div>
+        </section>
+      </section>
+
+      <section class="result-panel" aria-labelledby="result-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Result</p>
+            <h2 id="result-title">Ready</h2>
+          </div>
+          <span id="status-chip" class="status-chip status-idle">idle</span>
+        </div>
+
+        <div id="status-message" class="status-message">
+          Ready for an identifier, accession, or coding sequence.
+        </div>
+
+        <div id="result-content" class="result-content empty-state">
+          <p>Results will appear here.</p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer-note">
+      Frontend for human review only. Research-paper artifacts and classic protein-function runs are both served by the backend.
+    </footer>
+
+    <script src="/frontend/app.js" defer></script>
+  </body>
+</html>

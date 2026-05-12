@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+from pathlib import Path
+import json
+import tempfile
+import unittest
+
+from bioagent.config import AlignmentSettings, BlastSettings, DomainSettings, OllamaSettings, PipelineSettings, RetrievalSettings, Settings
+from bioagent.controller import AutonomousBioPipeline
+from bioagent.models import SequenceRecord, SequenceType
+
+
+class ResearchWorkflowExecutorTests(unittest.TestCase):
+    def test_research_paper_workflow_generates_core_artifacts_without_pipeline(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            settings = Settings(
+                pipeline=PipelineSettings(output_root=tempdir, workflow_root="configs", default_agent="hermes"),
+                retrieval=RetrievalSettings(enabled=False, remote_fallback=False),
+                blast=BlastSettings(enabled=False),
+                domains=DomainSettings(enabled=False),
+                alignment=AlignmentSettings(enabled=False),
+                ollama=OllamaSettings(enabled=False),
+            )
+            pipeline = AutonomousBioPipeline(settings)
+
+            result = pipeline.run(
+                "Resurrection plant lncRNA evidence synthesis",
+                agent_name="hermes",
+                workflow_path="configs/hermes_research_paper_workflow.yaml",
+                runtime_options={"include_repo_export": False, "target_length": "short"},
+            )
+
+            output_dir = Path(result["state"].output_dir)
+            self.assertTrue((output_dir / "final_research_paper.md").is_file())
+            self.assertTrue((output_dir / "evidence" / "sources.json").is_file())
+            self.assertTrue((output_dir / "evidence" / "claims_matrix.json").is_file())
+            self.assertTrue((output_dir / "quality_checks" / "final_validation_report.md").is_file())
+            events = (output_dir / "events.jsonl").read_text(encoding="utf-8")
+            self.assertIn("research_plan_created", events)
+            self.assertIn("paper_compiled", events)
+
+    def test_research_paper_workflow_invokes_pipeline_for_sequence_like_input(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            settings = Settings(
+                pipeline=PipelineSettings(output_root=tempdir, workflow_root="configs", default_agent="hermes"),
+                retrieval=RetrievalSettings(enabled=False, remote_fallback=False),
+                blast=BlastSettings(enabled=False),
+                domains=DomainSettings(enabled=False),
+                alignment=AlignmentSettings(enabled=False),
+                ollama=OllamaSettings(enabled=False),
+            )
+            pipeline = AutonomousBioPipeline(settings)
+            pipeline.retrieval.resolve = lambda parsed, strategy=None, sources=None: SequenceRecord(
+                identifier="TESTSEQ",
+                sequence="MKTAYIAKQ",
+                sequence_type=SequenceType.PROTEIN,
+                organism="unknown",
+                source="input",
+                annotations={},
+                metadata={},
+            )
+            pipeline.run_blast = lambda sequence, sequence_type=None, program=None: []
+            pipeline.annotate_domains = lambda sequence, descriptions=None: []
+
+            result = pipeline.run(
+                "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ",
+                agent_name="hermes",
+                workflow_path="configs/hermes_research_paper_workflow.yaml",
+            )
+
+            output_dir = Path(result["state"].output_dir)
+            pipeline_state = json.loads((output_dir / "analysis" / "pipeline_state.json").read_text(encoding="utf-8"))
+            self.assertFalse(pipeline_state.get("skipped", False))
+
+
+if __name__ == "__main__":
+    unittest.main()

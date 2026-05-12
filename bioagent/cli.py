@@ -4,8 +4,10 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 
 from bioagent.controller import AutonomousBioPipeline
+from bioagent.export.repo_packager import package_repo_export
 from bioagent.models import to_jsonable
 from bioagent.onboarding import doctor_report, initialize_workspace, quickstart_guide
 from bioagent.tools.registry import build_tool_registry, configure_default_pipeline
@@ -13,7 +15,18 @@ from bioagent.datasets.blast import blast_dataset_status, bootstrap_blast_databa
 from bioagent.datasets.pfam import bootstrap_pfam, pfam_status
 
 
-KNOWN_COMMANDS = {"run", "init", "doctor", "quickstart", "show-agent-manifest", "show-tools"}
+KNOWN_COMMANDS = {
+    "run",
+    "research-paper",
+    "paper-from-run",
+    "package-run",
+    "init",
+    "doctor",
+    "quickstart",
+    "show-agent-manifest",
+    "show-tools",
+    "datasets",
+}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -35,6 +48,22 @@ def build_parser() -> argparse.ArgumentParser:
         default="md,json",
         help="Comma-separated report formats to write (md,json,html,ipynb). Default: md,json",
     )
+
+    paper_parser = subparsers.add_parser("research-paper", help="Run the Hermes research-paper workflow.")
+    paper_parser.add_argument("topic", help="Research topic, direction, or hypothesis.")
+    _add_runtime_arguments(paper_parser)
+    _add_paper_arguments(paper_parser)
+    paper_parser.add_argument("--json", action="store_true", help="Print the final paper result as JSON.")
+
+    from_run_parser = subparsers.add_parser("paper-from-run", help="Rehydrate/export paper artifacts from an existing run directory.")
+    from_run_parser.add_argument("run_path", help="Path to an existing run directory or state.json.")
+    _add_paper_arguments(from_run_parser)
+    from_run_parser.add_argument("--json", action="store_true", help="Print the result as JSON.")
+
+    package_parser = subparsers.add_parser("package-run", help="Package an existing run directory for export.")
+    package_parser.add_argument("run_dir", help="Path to an existing run directory.")
+    package_parser.add_argument("--include-repo-export", action="store_true", help="Include the repo_export/ scaffold.")
+    package_parser.add_argument("--json", action="store_true", help="Print the result as JSON.")
 
     init_parser = subparsers.add_parser("init", help="Create a starter config and local directories.")
     _add_runtime_arguments(init_parser, include_workflow=False)
@@ -122,21 +151,74 @@ def main() -> None:
             return
         parser.error("datasets requires a subcommand (blast|pfam)")
 
-    _ensure_config_exists(args.config, getattr(args, "agent", "openclaw"))
-    pipeline = AutonomousBioPipeline.from_config(args.config)
-    configure_default_pipeline(pipeline)
+    pipeline = None
+    if hasattr(args, "config"):
+        _ensure_config_exists(args.config, getattr(args, "agent", "openclaw"))
+        pipeline = AutonomousBioPipeline.from_config(args.config)
+        configure_default_pipeline(pipeline)
 
     if args.command == "show-tools":
+        assert pipeline is not None
         print(json.dumps(build_tool_registry(pipeline).manifest(), indent=2))
         return
 
     if args.command == "show-agent-manifest":
+        assert pipeline is not None
         print(json.dumps(pipeline.agent_manifest(args.agent, workflow_path=args.workflow), indent=2))
         return
 
-    if args.command != "run":
-        parser.error("a command is required")
+    if args.command == "package-run":
+        result = package_repo_export(args.run_dir, include_repo_export=bool(args.include_repo_export), commands_used=["bioagent package-run"])
+        if args.json:
+            print(json.dumps(to_jsonable(result), indent=2))
+            return
+        print(f"Run packaged. Manifest: {result['run_manifest']}")
+        if result.get("repo_export"):
+            print(f"Repo export: {result['repo_export']}")
+        return
 
+    if args.command == "paper-from-run":
+        result = _paper_from_run(args.run_path, include_repo_export=bool(args.include_repo_export))
+        if args.json:
+            print(json.dumps(to_jsonable(result), indent=2))
+            return
+        print(f"Paper run: {result['run_dir']}")
+        if result.get("markdown"):
+            print(f"Markdown paper: {result['markdown']}")
+        if result.get("validation_report"):
+            print(f"Validation report: {result['validation_report']}")
+        return
+
+    if args.command != "run":
+        if args.command != "research-paper":
+            parser.error("a command is required")
+
+    if args.command == "research-paper":
+        assert pipeline is not None
+        workflow_path = args.workflow or str(Path("configs") / "hermes_research_paper_workflow.yaml")
+        result = pipeline.agent_adapter(args.agent, workflow_path=workflow_path).run(
+            args.topic,
+            report_formats=[item.strip() for item in str(args.paper_format).split(",") if item.strip()],
+            runtime_options=_paper_runtime_options(args),
+        )
+        if args.json:
+            print(json.dumps(to_jsonable(result), indent=2))
+            return
+        print(f"Paper run complete. Run directory: {result['state'].output_dir}")
+        paper_outputs = result.get("paper_outputs", {})
+        if paper_outputs.get("markdown"):
+            print(f"Markdown paper: {paper_outputs['markdown']}")
+        if paper_outputs.get("html"):
+            print(f"HTML paper: {paper_outputs['html']}")
+        if paper_outputs.get("docx"):
+            print(f"DOCX paper: {paper_outputs['docx']}")
+        if paper_outputs.get("pdf"):
+            print(f"PDF paper: {paper_outputs['pdf']}")
+        if paper_outputs.get("run_manifest"):
+            print(f"Run manifest: {paper_outputs['run_manifest']}")
+        return
+
+    assert pipeline is not None
     result = pipeline.agent_adapter(args.agent, workflow_path=args.workflow).run(
         args.query,
         resume_state_path=args.resume,
@@ -179,6 +261,20 @@ def _add_runtime_arguments(
         parser.add_argument("--workflow", default=None, help="Override the workflow YAML path for the selected agent.")
 
 
+def _add_paper_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--style", default="final_research_paper", help="Named style profile to use.")
+    parser.add_argument("--online-first", dest="online_first", action="store_true", default=True, help="Prefer online literature/database tools.")
+    parser.add_argument("--offline-first", dest="online_first", action="store_false", help="Disable online-first behavior.")
+    parser.add_argument("--allow-code-generation", action="store_true", help="Allow policy-gated code generation/export.")
+    parser.add_argument("--paper-format", default="md,html", help="Comma-separated paper formats (md,html,docx,pdf).")
+    parser.add_argument("--citation-style", default="apa", choices=("apa", "nature", "cell", "mla"))
+    parser.add_argument("--target-length", default="standard", choices=("short", "standard", "full"))
+    parser.add_argument("--include-supplement", action="store_true", default=True, help="Generate supplementary files.")
+    parser.add_argument("--include-repo-export", action="store_true", help="Generate repo_export/ scaffolding.")
+    parser.add_argument("--human-review-gates", action="store_true", help="Enable explicit review checkpoints.")
+    parser.add_argument("--auto", action="store_true", help="Run without stopping for review gates.")
+
+
 def _normalize_argv(argv: list[str]) -> list[str]:
     if not argv:
         return ["quickstart"]
@@ -198,6 +294,35 @@ def _normalize_argv(argv: list[str]) -> list[str]:
 def _ensure_config_exists(config_path: str, agent_name: str) -> None:
     if config_path and not os.path.exists(config_path):
         initialize_workspace(config_path, agent_name=agent_name, force=False)
+
+
+def _paper_runtime_options(args: argparse.Namespace) -> dict[str, object]:
+    return {
+        "style_name": args.style,
+        "style_reference": "pipeline_example/final_research_paper.txt",
+        "online_first": bool(args.online_first),
+        "allow_code_generation": bool(args.allow_code_generation),
+        "citation_style": args.citation_style,
+        "target_length": args.target_length,
+        "include_supplement": bool(args.include_supplement),
+        "include_repo_export": bool(args.include_repo_export),
+        "human_review_gates": bool(args.human_review_gates),
+        "auto": bool(args.auto),
+    }
+
+
+def _paper_from_run(run_path: str, *, include_repo_export: bool) -> dict[str, object]:
+    path = Path(run_path)
+    run_dir = path.parent if path.name == "state.json" else path
+    markdown = run_dir / "final_research_paper.md"
+    validation_report = run_dir / "quality_checks" / "final_validation_report.md"
+    packaged = package_repo_export(run_dir, include_repo_export=include_repo_export, commands_used=["bioagent paper-from-run"])
+    return {
+        "run_dir": str(run_dir),
+        "markdown": str(markdown) if markdown.exists() else None,
+        "validation_report": str(validation_report) if validation_report.exists() else None,
+        **packaged,
+    }
 
 
 if __name__ == "__main__":

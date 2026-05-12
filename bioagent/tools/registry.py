@@ -67,6 +67,51 @@ def build_tool_registry(pipeline: "AutonomousBioPipeline") -> ToolRegistry:
     registry = ToolRegistry()
     registry.register(
         ToolSpec(
+            name="search_literature",
+            description="Build an online-first literature search seed list for a research topic.",
+            parameters={"topic": "str"},
+            input_schema={
+                "type": "object",
+                "required": ["topic"],
+                "properties": {"topic": {"type": "string"}},
+                "additionalProperties": False,
+            },
+            output_schema={"type": "array", "items": {"type": "object"}},
+            handler=lambda topic: pipeline.search_literature(topic),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="search_databases",
+            description="Build database search seed records for a research topic.",
+            parameters={"topic": "str"},
+            input_schema={
+                "type": "object",
+                "required": ["topic"],
+                "properties": {"topic": {"type": "string"}},
+                "additionalProperties": False,
+            },
+            output_schema={"type": "array", "items": {"type": "object"}},
+            handler=lambda topic: pipeline.search_databases(topic),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="read_source",
+            description="Read and summarize a captured research URL.",
+            parameters={"url": "str"},
+            input_schema={
+                "type": "object",
+                "required": ["url"],
+                "properties": {"url": {"type": "string"}},
+                "additionalProperties": False,
+            },
+            output_schema={"type": "object"},
+            handler=lambda url: pipeline.read_source(url),
+        )
+    )
+    registry.register(
+        ToolSpec(
             name="fetch_ncbi_data",
             description="Resolve a gene symbol, accession, or sequence into a normalized sequence record.",
             parameters={"query": "str"},
@@ -244,3 +289,15 @@ def annotate_domains(sequence: str, descriptions: list[str] | None = None):
 
 def summarize_function(top_hits: list, domains: list, sequence_type: str = "UNKNOWN"):
     return get_default_pipeline().summarize_function(top_hits, domains, sequence_type)
+
+
+def search_literature(topic: str):
+    return get_default_pipeline().search_literature(topic)
+
+
+def search_databases(topic: str):
+    return get_default_pipeline().search_databases(topic)
+
+
+def read_source(url: str):
+    return get_default_pipeline().read_source(url)

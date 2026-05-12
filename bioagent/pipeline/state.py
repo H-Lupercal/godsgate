@@ -58,10 +58,28 @@ class StateStore:
     def set_context(self, key: str, value) -> None:
         self.state.context[key] = value
 
+    def append_event(self, event_type: str, payload: dict | None = None) -> str:
+        output_path = Path(self.state.output_dir)
+        output_path.mkdir(parents=True, exist_ok=True)
+        event_path = output_path / "events.jsonl"
+        record = {
+            "timestamp": PipelineState.now_iso(),
+            "event": event_type,
+            "payload": payload or {},
+        }
+        with event_path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(to_jsonable(record)) + "\n")
+        self.state.context["events_path"] = str(event_path)
+        return str(event_path)
+
+    def ensure_subdir(self, name: str) -> str:
+        path = Path(self.state.output_dir) / name
+        path.mkdir(parents=True, exist_ok=True)
+        return str(path)
+
     def persist(self) -> str:
         output_path = Path(self.state.output_dir)
         output_path.mkdir(parents=True, exist_ok=True)
         state_path = output_path / "state.json"
         state_path.write_text(json.dumps(to_jsonable(self.state), indent=2), encoding="utf-8")
         return str(state_path)
-

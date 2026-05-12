@@ -1,6 +1,10 @@
 import os
 import time
 import unittest
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from protein_function_agent.models.schemas import RunOptions, ToolCall, ToolResult
 from protein_function_agent.services.run_service import BatchLifecycleService, ProteinFunctionAgent

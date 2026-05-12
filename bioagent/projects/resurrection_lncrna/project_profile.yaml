@@ -1,0 +1,18 @@
+name: resurrection_lncrna
+organism_system: Craterostigma plantagineum and related resurrection plants
+biological_theme: desiccation-induced long non-coding RNAs
+stress_context: vegetative desiccation tolerance and rehydration
+data_type: transcriptome-wide computational reanalysis
+common_methods:
+  - RNA-seq reanalysis
+  - coding-potential filtering
+  - co-expression analysis
+  - homology and annotation lookup
+  - comparative stress-response interpretation
+preferred_novelty_framing:
+  - first systematic characterization
+  - computational prioritization, not overclaiming mechanism
+common_limitations:
+  - no wet-lab validation
+  - limited replication in public datasets
+  - annotation incompleteness in non-model species

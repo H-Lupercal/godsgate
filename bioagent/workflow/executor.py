@@ -4,16 +4,55 @@ import ast
 from dataclasses import dataclass, field
 from typing import Any
 from pathlib import Path
+import json
 
 from bioagent.integrations.alignment import AlignmentUnavailableError
-from bioagent.models import AlignmentSummary, BlastHit, DomainAnnotation, FunctionHypothesis, PipelineState, SequenceRecord
+from bioagent.export.repo_packager import package_repo_export
+from bioagent.figures.evidence_summary import generate_evidence_summary_figure
+from bioagent.figures.table_renderer import generate_tables
+from bioagent.figures.workflow_diagram import generate_workflow_figure
+from bioagent.models import (
+    AlignmentSummary,
+    BlastHit,
+    CitationRecord,
+    ClaimRecord,
+    DomainAnnotation,
+    FigurePlan,
+    FunctionHypothesis,
+    ManuscriptPlan,
+    PaperValidationReport,
+    PipelineState,
+    ResearchPlan,
+    SectionDraft,
+    SequenceRecord,
+    SourceRecord,
+    TablePlan,
+    to_jsonable,
+)
 from bioagent.pipeline.alignment_analysis import summarize_alignment_output
 from bioagent.pipeline.hit_analysis import analyze_hits
 from bioagent.pipeline.input_parser import parse_input
 from bioagent.pipeline.preprocessing import preprocess_sequence
 from bioagent.pipeline.reporting import write_report
 from bioagent.pipeline.state import StateStore
+from bioagent.research import (
+    build_citations,
+    build_claims_matrix,
+    build_database_sources,
+    build_literature_sources,
+    build_research_plan,
+    decide_pipeline_need,
+    rank_sources,
+    summarize_sources,
+    write_citation_outputs,
+    write_claim_outputs,
+    write_source_outputs,
+)
 from bioagent.workflow.schema import WorkflowConfig, WorkflowRule
+from bioagent.writing.compiler import build_validation_report, compile_manuscript, write_validation_outputs
+from bioagent.writing.manuscript_plan import build_manuscript_plan
+from bioagent.writing.section_writers import draft_sections
+from bioagent.writing.style_profile import apply_style_profile, check_style_drift, extract_style_profile, write_style_profile
 
 
 @dataclass
@@ -36,6 +75,25 @@ class WorkflowContext:
     pending_steps: list[str] = field(default_factory=list)
     step_attempts: dict[str, int] = field(default_factory=dict)
     report_formats: list[str] | None = None
+    research_plan: ResearchPlan | None = None
+    sources: list[SourceRecord] = field(default_factory=list)
+    source_summaries: list[dict[str, object]] = field(default_factory=list)
+    claims: list[ClaimRecord] = field(default_factory=list)
+    citations: list[CitationRecord] = field(default_factory=list)
+    manuscript_plan: ManuscriptPlan | None = None
+    section_drafts: list[SectionDraft] = field(default_factory=list)
+    style_profile: dict[str, object] | None = None
+    style_report: dict[str, object] | None = None
+    pipeline_decision: dict[str, object] | None = None
+    figure_plans: list[FigurePlan] = field(default_factory=list)
+    table_plans: list[TablePlan] = field(default_factory=list)
+    generated_figures: list[str] = field(default_factory=list)
+    generated_tables: list[str] = field(default_factory=list)
+    paper_outputs: dict[str, object] = field(default_factory=dict)
+    validation_report: PaperValidationReport | None = None
+    citation_check: dict[str, object] | None = None
+    claim_check: dict[str, object] | None = None
+    runtime_options: dict[str, object] = field(default_factory=dict)
 
 
 class WorkflowExecutor:
@@ -50,6 +108,7 @@ class WorkflowExecutor:
         resume_state_path: str | None = None,
         resume_allow_input_mismatch: bool = False,
         report_formats: list[str] | None = None,
+        runtime_options: dict[str, object] | None = None,
     ) -> dict[str, object]:
         context = self._build_context(
             raw_input,
@@ -57,6 +116,9 @@ class WorkflowExecutor:
             resume_allow_input_mismatch=resume_allow_input_mismatch,
         )
         context.report_formats = report_formats
+        context.runtime_options = dict(runtime_options or {})
+        if context.runtime_options:
+            context.state_store.set_context("runtime_options", context.runtime_options)
 
         while context.pending_steps:
             step_name = context.pending_steps.pop(0)
@@ -80,6 +142,10 @@ class WorkflowExecutor:
             "domains": context.domains,
             "alignment": context.alignment,
             "inference": context.inference,
+            "paper_outputs": context.paper_outputs,
+            "research_plan": context.research_plan,
+            "sources": context.sources,
+            "claims": context.claims,
         }
 
     def _build_context(
@@ -99,6 +165,11 @@ class WorkflowExecutor:
             )
             context.state_store.set_context("agent_runtime", self.agent_name)
             context.state_store.set_context("workflow_name", self.workflow.name)
+            context.state_store.ensure_subdir("analysis")
+            context.state_store.ensure_subdir("evidence")
+            context.state_store.ensure_subdir("manuscript")
+            context.state_store.ensure_subdir("supplement")
+            context.state_store.ensure_subdir("quality_checks")
             return context
 
         state_store = StateStore.load(resume_state_path)
@@ -151,14 +222,19 @@ class WorkflowExecutor:
         if handler is None:
             raise ValueError(f"Unknown workflow step '{step_name}'.")
         context.state_store.start_step(step_name)
+        context.state_store.append_event(f"{step_name}_started", {"step": step_name})
         try:
             attempts, details = self._call_with_retries(step_name, handler, context)
             details["attempts"] = attempts
             context.step_attempts[step_name] = attempts
             context.state_store.finish_step(step_name, details)
+            event_name = details.get("event_name", f"{step_name}_completed")
+            event_payload = {key: value for key, value in details.items() if key != "event_name"}
+            context.state_store.append_event(str(event_name), event_payload)
             context.state_store.persist()
         except Exception as exc:
             context.state_store.fail_step(step_name, f"{step_name}: {exc}")
+            context.state_store.append_event("validation_failed", {"step": step_name, "error": str(exc)})
             context.state_store.persist()
             if self._handle_optional_step_failure(context, step_name, exc):
                 return
@@ -319,6 +395,276 @@ class WorkflowExecutor:
         context.state_store.state.report_path = paths["markdown"]
         context.state_store.set_context("report_paths", paths)
         return paths
+
+    def _step_understand_request(self, context: WorkflowContext) -> dict[str, object]:
+        memory_snapshot = {
+            "topic": context.raw_input,
+            "workflow_name": context.workflow.name,
+            "policy": context.workflow.policy,
+        }
+        memory_path = Path(context.state_store.state.output_dir) / "memory_snapshot.json"
+        memory_path.write_text(json.dumps(memory_snapshot, indent=2), encoding="utf-8")
+        context.state_store.set_context("memory_snapshot", str(memory_path))
+        return {"memory_snapshot": str(memory_path), "event_name": "research_request_understood"}
+
+    def _step_build_research_plan(self, context: WorkflowContext) -> dict[str, object]:
+        policy = context.workflow.policy
+        runtime_options = context.runtime_options or {}
+        context.research_plan = build_research_plan(
+            context.raw_input,
+            target_length=str(runtime_options.get("target_length", policy.get("target_length", "standard"))),
+            style_name=str(runtime_options.get("style_name", policy.get("style_name", "final_research_paper"))),
+            online_first=bool(runtime_options.get("online_first", policy.get("online_first", True))),
+            allow_code_generation=bool(runtime_options.get("allow_code_generation", policy.get("generate_new_code_by_default", False))),
+        )
+        context.state_store.set_context("research_plan", context.research_plan)
+        return {
+            "paper_type": context.research_plan.paper_type,
+            "target_length": context.research_plan.target_length,
+            "event_name": "research_plan_created",
+        }
+
+    def _step_online_literature_search(self, context: WorkflowContext) -> dict[str, object]:
+        context.sources.extend(build_literature_sources(context.raw_input))
+        context.state_store.set_context("sources", context.sources)
+        return {"source_count": len(context.sources), "event_name": "source_found"}
+
+    def _step_online_database_search(self, context: WorkflowContext) -> dict[str, object]:
+        existing = {source.source_id for source in context.sources}
+        for source in build_database_sources(context.raw_input):
+            if source.source_id not in existing:
+                context.sources.append(source)
+        context.state_store.set_context("sources", context.sources)
+        return {"source_count": len(context.sources), "event_name": "source_found"}
+
+    def _step_source_quality_ranking(self, context: WorkflowContext) -> dict[str, object]:
+        context.sources = rank_sources(context.sources)
+        context.state_store.set_context("sources", context.sources)
+        return {"ranked_sources": len(context.sources), "event_name": "source_ranked"}
+
+    def _step_evidence_extraction(self, context: WorkflowContext) -> dict[str, object]:
+        context.source_summaries = summarize_sources(context.raw_input, context.sources)
+        output_paths = write_source_outputs(context.state_store.state.output_dir, context.sources, context.source_summaries)
+        context.state_store.set_context("source_output_paths", output_paths)
+        return {"summary_count": len(context.source_summaries), "event_name": "evidence_extracted"}
+
+    def _step_claim_graph_creation(self, context: WorkflowContext) -> dict[str, object]:
+        context.pipeline_decision = decide_pipeline_need(context.raw_input, context.research_plan or build_research_plan(context.raw_input))
+        context.claims = build_claims_matrix(
+            context.research_plan or build_research_plan(context.raw_input),
+            context.sources,
+            pipeline_used=bool(context.pipeline_decision.get("needs_pipeline")),
+        )
+        context.citations = build_citations(context.sources, context.claims)
+        claim_paths = write_claim_outputs(context.state_store.state.output_dir, context.claims)
+        citation_paths = write_citation_outputs(context.state_store.state.output_dir, context.citations)
+        context.state_store.set_context("claims", context.claims)
+        context.state_store.set_context("citations", context.citations)
+        context.state_store.set_context("claim_output_paths", {**claim_paths, **citation_paths})
+        return {"claim_count": len(context.claims), "event_name": "claim_extracted"}
+
+    def _step_decide_if_pipeline_needed(self, context: WorkflowContext) -> dict[str, object]:
+        if context.pipeline_decision is None:
+            context.pipeline_decision = decide_pipeline_need(context.raw_input, context.research_plan or build_research_plan(context.raw_input))
+        context.state_store.set_context("pipeline_decision", context.pipeline_decision)
+        return {
+            "needs_pipeline": bool(context.pipeline_decision.get("needs_pipeline")),
+            "reason": str(context.pipeline_decision.get("reason", "")),
+            "event_name": "pipeline_needed" if context.pipeline_decision.get("needs_pipeline") else "pipeline_skipped",
+        }
+
+    def _step_run_existing_pipeline_if_needed(self, context: WorkflowContext) -> dict[str, object]:
+        if not context.pipeline_decision or not context.pipeline_decision.get("needs_pipeline"):
+            analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
+            skipped_path = analysis_dir / "pipeline_state.json"
+            skipped_path.write_text(json.dumps({"skipped": True, "reason": context.pipeline_decision or {}}, indent=2), encoding="utf-8")
+            return {"skipped": True, "event_name": "pipeline_skipped"}
+        analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
+        parsed = parse_input(context.raw_input)
+        record = self.pipeline.retrieval.resolve(parsed, strategy=context.workflow.retrieval.strategy, sources=context.workflow.retrieval.sources)
+        preprocessing = preprocess_sequence(record)
+        hits: list[BlastHit] = []
+        errors: list[str] = []
+        try:
+            hits = self.pipeline.run_blast(record.sequence, record.sequence_type.value)
+        except Exception as exc:
+            errors.append(str(exc))
+        domains: list[DomainAnnotation] = []
+        try:
+            descriptions = [hit.description for hit in hits[:5]]
+            domains = self.pipeline.annotate_domains(record.sequence, descriptions)
+        except Exception as exc:
+            errors.append(str(exc))
+        summary = {
+            "record": to_jsonable(record),
+            "preprocessing": preprocessing,
+            "top_hits": to_jsonable(hits[:5]),
+            "domains": to_jsonable(domains),
+            "errors": errors,
+        }
+        json_path = analysis_dir / "pipeline_state.json"
+        md_path = analysis_dir / "report.md"
+        json_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        md_path.write_text(
+            "# Pipeline Summary\n\n"
+            f"- Identifier: {record.identifier}\n"
+            f"- Sequence type: {record.sequence_type.value}\n"
+            f"- Hits captured: {len(hits)}\n"
+            f"- Domains captured: {len(domains)}\n"
+            f"- Errors: {', '.join(errors) if errors else 'none'}\n",
+            encoding="utf-8",
+        )
+        context.state_store.set_context("analysis_pipeline_summary", summary)
+        return {"skipped": False, "hit_count": len(hits), "event_name": "pipeline_started"}
+
+    def _step_figure_table_planning(self, context: WorkflowContext) -> dict[str, object]:
+        analysis_dir = Path(context.state_store.state.output_dir) / "analysis"
+        figure_plan_path = analysis_dir / "figure_plan.json"
+        table_plan_path = analysis_dir / "table_plan.json"
+        context.figure_plans = [
+            FigurePlan("Figure 1", "Workflow overview", "Online-first research paper workflow."),
+            FigurePlan("Figure 2", "Evidence summary", "Summary of ranked sources and extracted claims."),
+        ]
+        context.table_plans = [
+            TablePlan("Table 1", "Sources used", "Ranked source inventory."),
+            TablePlan("Table 2", "Claims matrix", "Claim-to-evidence mapping."),
+        ]
+        figure_plan_path.write_text(json.dumps(to_jsonable(context.figure_plans), indent=2), encoding="utf-8")
+        table_plan_path.write_text(json.dumps(to_jsonable(context.table_plans), indent=2), encoding="utf-8")
+        context.generated_figures = [
+            generate_workflow_figure(context.state_store.state.output_dir),
+            generate_evidence_summary_figure(context.state_store.state.output_dir, context.sources, context.claims),
+        ]
+        context.generated_tables = generate_tables(context.state_store.state.output_dir, context.sources, context.claims)
+        return {
+            "figure_count": len(context.generated_figures),
+            "table_count": len(context.generated_tables),
+            "event_name": "figure_created",
+        }
+
+    def _step_draft_sections(self, context: WorkflowContext) -> dict[str, object]:
+        if context.research_plan is None:
+            context.research_plan = build_research_plan(context.raw_input)
+        context.manuscript_plan = build_manuscript_plan(context.research_plan, context.claims, context.sources)
+        context.section_drafts = draft_sections(
+            context.research_plan,
+            context.manuscript_plan,
+            context.claims,
+            context.sources,
+            context.pipeline_decision or {},
+            figure_paths=context.generated_figures + context.generated_tables,
+        )
+        context.state_store.set_context("manuscript_plan", context.manuscript_plan)
+        context.state_store.set_context("section_drafts", context.section_drafts)
+        return {"section_count": len(context.section_drafts), "event_name": "section_drafted"}
+
+    def _step_style_rewrite(self, context: WorkflowContext) -> dict[str, object]:
+        reference = context.runtime_options.get("style_reference", self.workflow.policy.get("style_reference", "pipeline_example/final_research_paper.txt"))
+        context.style_profile = extract_style_profile(reference)
+        rewritten: list[SectionDraft] = []
+        for section in context.section_drafts:
+            rewritten.append(
+                SectionDraft(
+                    section_name=section.section_name,
+                    content=apply_style_profile(section.content, context.style_profile),
+                    citations=section.citations,
+                    claim_ids=section.claim_ids,
+                )
+            )
+        context.section_drafts = rewritten
+        combined_text = "\n".join(item.content for item in context.section_drafts)
+        context.style_report = check_style_drift(combined_text, context.style_profile)
+        style_paths = write_style_profile(context.state_store.state.output_dir, context.style_profile, context.style_report)
+        context.state_store.set_context("style_paths", style_paths)
+        return {"style_profile": style_paths["style_profile"], "event_name": "style_rewritten"}
+
+    def _step_citation_validation(self, context: WorkflowContext) -> dict[str, object]:
+        sections = {section.section_name for section in context.section_drafts}
+        citations_present = bool(context.citations)
+        missing_sections = [
+            citation.source_id
+            for citation in context.citations
+            if not set(citation.used_in_sections).intersection(sections)
+        ]
+        context.citation_check = {
+            "citations_present": citations_present,
+            "unused_citations": missing_sections,
+        }
+        context.state_store.set_context("citation_check", context.citation_check)
+        return {"citations_present": citations_present, "event_name": "citation_validation_completed"}
+
+    def _step_claim_validation(self, context: WorkflowContext) -> dict[str, object]:
+        unsupported = [claim.claim_id for claim in context.claims if claim.evidence_type != "pipeline_result" and not claim.supporting_sources]
+        context.claim_check = {
+            "unsupported_claims": unsupported,
+            "supported_claim_count": len(context.claims) - len(unsupported),
+        }
+        context.validation_report = build_validation_report(
+            claims_supported=not unsupported,
+            citations_present=bool(context.citation_check and context.citation_check.get("citations_present")),
+            sections_complete=bool(context.section_drafts),
+            converter_error=None,
+            style_report=context.style_report or {},
+        )
+        validation_paths = write_validation_outputs(context.state_store.state.output_dir, context.validation_report)
+        context.state_store.set_context("claim_check", context.claim_check)
+        context.state_store.set_context("validation_paths", validation_paths)
+        return {"unsupported_claims": len(unsupported), "event_name": "validation_passed" if not unsupported else "validation_failed"}
+
+    def _step_compile_final_paper(self, context: WorkflowContext) -> dict[str, object]:
+        references_bib = str(Path(context.state_store.state.output_dir) / "manuscript" / "references.bib")
+        outputs = compile_manuscript(
+            context.state_store.state.output_dir,
+            (context.manuscript_plan.title if context.manuscript_plan else context.raw_input),
+            context.section_drafts,
+            references_bib_path=references_bib if Path(references_bib).exists() else None,
+        )
+        if context.validation_report is not None:
+            context.validation_report = build_validation_report(
+                claims_supported=not (context.claim_check or {}).get("unsupported_claims"),
+                citations_present=bool(context.citation_check and context.citation_check.get("citations_present")),
+                sections_complete=bool(context.section_drafts),
+                converter_error=outputs.get("converter_error"),
+                style_report=context.style_report or {},
+            )
+            write_validation_outputs(context.state_store.state.output_dir, context.validation_report)
+        context.paper_outputs.update(outputs)
+        context.state_store.state.report_path = str(outputs.get("markdown"))
+        context.state_store.set_context("paper_outputs", context.paper_outputs)
+        context.state_store.set_context("report_paths", {"markdown": outputs.get("markdown"), "html": outputs.get("html")})
+        return {"markdown": outputs.get("markdown"), "event_name": "paper_compiled"}
+
+    def _step_generate_supplement(self, context: WorkflowContext) -> dict[str, object]:
+        supplement_dir = Path(context.state_store.ensure_subdir("supplement"))
+        methods_path = supplement_dir / "supplementary_methods.md"
+        data_path = supplement_dir / "data_availability.md"
+        code_path = supplement_dir / "code_availability.md"
+        methods_path.write_text(
+            "# Supplementary Methods\n\n"
+            "This run used an online-first retrieval strategy, ranked sources by trust tier, and only invoked pipeline analysis when the request was sequence-oriented.\n",
+            encoding="utf-8",
+        )
+        data_path.write_text(
+            "# Data Availability\n\n"
+            "Source metadata, claim matrices, and generated manuscript artifacts are stored in this run directory.\n",
+            encoding="utf-8",
+        )
+        code_path.write_text(
+            "# Code Availability\n\n"
+            "Godsgate v1 generated this package from the local repository state and did not generate new analysis code by default.\n",
+            encoding="utf-8",
+        )
+        return {"supplement_dir": str(supplement_dir), "event_name": "supplement_generated"}
+
+    def _step_package_run(self, context: WorkflowContext) -> dict[str, object]:
+        outputs = package_repo_export(
+            context.state_store.state.output_dir,
+            include_repo_export=bool(context.runtime_options.get("include_repo_export", self.workflow.policy.get("include_repo_export", False))),
+            commands_used=[f"{self.agent_name}:{self.workflow.name}"],
+        )
+        context.paper_outputs.update(outputs)
+        context.state_store.set_context("paper_outputs", context.paper_outputs)
+        return {"repo_export": outputs.get("repo_export"), "event_name": "package_completed"}
 
     def _build_homology_plan(self, context: WorkflowContext) -> list[dict[str, str]]:
         plan_by_type = context.workflow.homology.plan_by_sequence_type

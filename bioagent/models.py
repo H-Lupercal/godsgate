@@ -218,6 +218,179 @@ class EnvironmentCheck:
     detail: str
 
 
+@dataclass
+class ResearchPlan:
+    paper_type: str
+    central_question: str
+    hypothesis: str
+    required_evidence: list[str] = field(default_factory=list)
+    expected_outputs: list[str] = field(default_factory=list)
+    target_length: str = "standard"
+    style_name: str = "final_research_paper"
+    online_first: bool = True
+    allow_code_generation: bool = False
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> "ResearchPlan":
+        return cls(
+            paper_type=str(raw.get("paper_type", "computational_bioinformatics_research_paper")),
+            central_question=str(raw.get("central_question", "")),
+            hypothesis=str(raw.get("hypothesis", "")),
+            required_evidence=list(raw.get("required_evidence", []) or []),
+            expected_outputs=list(raw.get("expected_outputs", []) or []),
+            target_length=str(raw.get("target_length", "standard")),
+            style_name=str(raw.get("style_name", "final_research_paper")),
+            online_first=bool(raw.get("online_first", True)),
+            allow_code_generation=bool(raw.get("allow_code_generation", False)),
+        )
+
+
+@dataclass
+class SourceRecord:
+    source_id: str
+    url: str
+    title: str
+    authors: list[str] = field(default_factory=list)
+    year: int | None = None
+    source_type: str = "website"
+    trust_score: float = 0.0
+    citation: str = ""
+    local_path: str | None = None
+    used_for_claims: list[str] = field(default_factory=list)
+    notes: str = ""
+    source_tier: str = "Tier 3"
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> "SourceRecord":
+        return cls(
+            source_id=str(raw.get("source_id", "")),
+            url=str(raw.get("url", "")),
+            title=str(raw.get("title", "")),
+            authors=list(raw.get("authors", []) or []),
+            year=None if raw.get("year") is None else int(raw.get("year")),
+            source_type=str(raw.get("source_type", "website")),
+            trust_score=float(raw.get("trust_score", 0.0)),
+            citation=str(raw.get("citation", "")),
+            local_path=raw.get("local_path"),
+            used_for_claims=list(raw.get("used_for_claims", []) or []),
+            notes=str(raw.get("notes", "")),
+            source_tier=str(raw.get("source_tier", "Tier 3")),
+            metadata=dict(raw.get("metadata", {}) or {}),
+        )
+
+
+@dataclass
+class ClaimRecord:
+    claim_id: str
+    claim: str
+    supporting_sources: list[str] = field(default_factory=list)
+    evidence_type: str = "literature"
+    confidence: str = "medium"
+    paper_section: str = "Introduction"
+    notes: str = ""
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> "ClaimRecord":
+        return cls(
+            claim_id=str(raw.get("claim_id", "")),
+            claim=str(raw.get("claim", "")),
+            supporting_sources=list(raw.get("supporting_sources", []) or []),
+            evidence_type=str(raw.get("evidence_type", "literature")),
+            confidence=str(raw.get("confidence", "medium")),
+            paper_section=str(raw.get("paper_section", "Introduction")),
+            notes=str(raw.get("notes", "")),
+        )
+
+
+@dataclass
+class CitationRecord:
+    source_id: str
+    doi: str | None = None
+    url: str | None = None
+    bibtex: str = ""
+    used_in_sections: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> "CitationRecord":
+        return cls(
+            source_id=str(raw.get("source_id", "")),
+            doi=raw.get("doi"),
+            url=raw.get("url"),
+            bibtex=str(raw.get("bibtex", "")),
+            used_in_sections=list(raw.get("used_in_sections", []) or []),
+        )
+
+
+@dataclass
+class ManuscriptSectionPlan:
+    name: str
+    purpose: str
+    required_claims: list[str] = field(default_factory=list)
+    required_sources: list[str] = field(default_factory=list)
+    required_pipeline_outputs: list[str] = field(default_factory=list)
+    required_figures: list[str] = field(default_factory=list)
+    required_limitations: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ManuscriptPlan:
+    title: str
+    abstract_claims: list[str] = field(default_factory=list)
+    sections: list[ManuscriptSectionPlan] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> "ManuscriptPlan":
+        return cls(
+            title=str(raw.get("title", "")),
+            abstract_claims=list(raw.get("abstract_claims", []) or []),
+            sections=[
+                ManuscriptSectionPlan(
+                    name=str(item.get("name", "")),
+                    purpose=str(item.get("purpose", "")),
+                    required_claims=list(item.get("required_claims", []) or []),
+                    required_sources=list(item.get("required_sources", []) or []),
+                    required_pipeline_outputs=list(item.get("required_pipeline_outputs", []) or []),
+                    required_figures=list(item.get("required_figures", []) or []),
+                    required_limitations=list(item.get("required_limitations", []) or []),
+                )
+                for item in (raw.get("sections", []) or [])
+            ],
+        )
+
+
+@dataclass
+class SectionDraft:
+    section_name: str
+    content: str
+    citations: list[str] = field(default_factory=list)
+    claim_ids: list[str] = field(default_factory=list)
+
+
+@dataclass
+class FigurePlan:
+    figure_id: str
+    title: str
+    description: str
+    artifact_path: str | None = None
+
+
+@dataclass
+class TablePlan:
+    table_id: str
+    title: str
+    description: str
+    artifact_path: str | None = None
+
+
+@dataclass
+class PaperValidationReport:
+    passed: bool
+    checks: list[dict[str, Any]] = field(default_factory=list)
+    score: dict[str, Any] = field(default_factory=dict)
+    summary: str = ""
+
+
 def to_jsonable(value: Any) -> Any:
     if isinstance(value, Enum):
         return value.value

@@ -1,0 +1,96 @@
+{
+  "name": "hermes-research-paper-agent",
+  "runtime": "hermes",
+  "mode": "autonomous",
+  "entrypoint": "bioagent.cli:main",
+  "llm": {
+    "provider": "ollama",
+    "model": "qwen2.5:14b-instruct",
+    "base_url": "http://127.0.0.1:11434"
+  },
+  "prompt": {
+    "system_prompt_file": "prompts/hermes_system_prompt.txt"
+  },
+  "state": {
+    "run_directory": "outputs",
+    "persist_intermediate_results": true
+  },
+  "execution": {
+    "planner": "iterative",
+    "max_iterations": 3,
+    "retry_failed_steps": 1,
+    "require_local_tools": false,
+    "steps": [
+      "understand_request",
+      "build_research_plan",
+      "online_literature_search",
+      "online_database_search",
+      "source_quality_ranking",
+      "evidence_extraction",
+      "claim_graph_creation",
+      "decide_if_pipeline_needed",
+      "run_existing_pipeline_if_needed",
+      "figure_table_planning",
+      "draft_sections",
+      "style_rewrite",
+      "citation_validation",
+      "claim_validation",
+      "compile_final_paper",
+      "generate_supplement",
+      "package_run"
+    ]
+  },
+  "retrieval": {
+    "strategy": "remote_first",
+    "sources": ["ncbi", "ensembl", "uniprot", "local_mirror"]
+  },
+  "homology": {
+    "plan_by_sequence_type": {
+      "DNA": ["blastn", "blastx", "tblastn"],
+      "RNA": ["blastn", "blastx", "tblastn"],
+      "PROTEIN": ["blastp", "tblastn"]
+    },
+    "databases": {
+      "blastn": "nt",
+      "blastp": "nr",
+      "blastx": "nr",
+      "tblastn": "nt"
+    },
+    "relaxed_filters": {
+      "enabled": true,
+      "evalue_multiplier": 1000.0,
+      "identity_floor": 18.0,
+      "coverage_floor": 25.0
+    }
+  },
+  "follow_up": {
+    "confidence_threshold": 0.5,
+    "alignment": {
+      "enabled": true,
+      "top_hits": 4,
+      "preferred_program": "mafft"
+    }
+  },
+  "tools": [
+    {"name": "search_literature", "callable": "bioagent.tools.registry:search_literature"},
+    {"name": "search_databases", "callable": "bioagent.tools.registry:search_databases"},
+    {"name": "read_source", "callable": "bioagent.tools.registry:read_source"},
+    {"name": "fetch_ncbi_data", "callable": "bioagent.tools.registry:fetch_ncbi_data"},
+    {"name": "run_blast", "callable": "bioagent.tools.registry:run_blast"},
+    {"name": "run_alignment", "callable": "bioagent.tools.registry:run_alignment"},
+    {"name": "annotate_domains", "callable": "bioagent.tools.registry:annotate_domains"},
+    {"name": "summarize_function", "callable": "bioagent.tools.registry:summarize_function"}
+  ],
+  "policy": {
+    "online_first": true,
+    "generate_new_code_by_default": false,
+    "prefer_existing_tools": true,
+    "require_evidence_for_claims": true,
+    "require_citations": true,
+    "style_name": "final_research_paper",
+    "style_reference": "pipeline_example/final_research_paper.txt",
+    "include_repo_export": false,
+    "target_length": "standard"
+  },
+  "branching_rules": []
+}

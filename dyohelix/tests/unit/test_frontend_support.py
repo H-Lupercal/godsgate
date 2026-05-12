@@ -1,6 +1,9 @@
 import tempfile
 import unittest
 from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from protein_function_agent.models.schemas import (
     ClosestKnownMatch,
@@ -17,7 +20,7 @@ class FrontendSupportTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         page = (root / "frontend" / "index.html").read_text(encoding="utf-8")
 
-        self.assertIn("Protein Function Agent", page)
+        self.assertIn("Godsgate Research Paper Agent", page)
         self.assertIn('/frontend/styles.css', page)
         self.assertIn('/frontend/app.js', page)
         self.assertIn("sample-tab-select", page)

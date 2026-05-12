@@ -175,6 +175,7 @@ class WorkflowConfig:
     homology: WorkflowHomology
     follow_up: WorkflowFollowUp
     tools: list[dict[str, Any]] = field(default_factory=list)
+    policy: dict[str, Any] = field(default_factory=dict)
     branching_rules: list[WorkflowRule] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
 
@@ -193,6 +194,7 @@ class WorkflowConfig:
             homology=WorkflowHomology.from_dict(raw.get("homology")),
             follow_up=WorkflowFollowUp.from_dict(raw.get("follow_up")),
             tools=list(raw.get("tools", [])),
+            policy=dict(raw.get("policy", {}) or {}),
             branching_rules=[WorkflowRule.from_dict(item) for item in raw.get("branching_rules", [])],
             raw=raw,
         )

@@ -14,6 +14,7 @@ from bioagent.pipeline.inference import FunctionInferenceEngine
 from bioagent.pipeline.input_parser import parse_input
 from bioagent.pipeline.preprocessing import preprocess_sequence
 from bioagent.pipeline.retrieval import RetrievalOrchestrator
+from bioagent.research.sources import build_database_sources, build_literature_sources
 
 
 @dataclass
@@ -42,8 +43,12 @@ class AutonomousBioPipeline:
         raw_input: str,
         agent_name: str | None = None,
         workflow_path: str | None = None,
+        runtime_options: dict[str, object] | None = None,
     ) -> dict[str, object]:
-        return self.agent_adapter(agent_name or self.settings.pipeline.default_agent, workflow_path).run(raw_input)
+        return self.agent_adapter(agent_name or self.settings.pipeline.default_agent, workflow_path).run(
+            raw_input,
+            runtime_options=runtime_options,
+        )
 
     def agent_adapter(self, agent_name: str = "openclaw", workflow_path: str | None = None):
         normalized_name = agent_name.strip().lower()
@@ -130,6 +135,19 @@ class AutonomousBioPipeline:
 
     def hermes_manifest(self) -> dict[str, object]:
         return self.agent_manifest("hermes")
+
+    def search_literature(self, topic: str) -> list[dict[str, object]]:
+        return [item.__dict__ for item in build_literature_sources(topic)]
+
+    def search_databases(self, topic: str) -> list[dict[str, object]]:
+        return [item.__dict__ for item in build_database_sources(topic)]
+
+    def read_source(self, url: str) -> dict[str, object]:
+        return {
+            "url": url,
+            "title": url.rsplit("/", 1)[-1] or url,
+            "summary": "Deferred online retrieval placeholder. The workflow captured the source URL for later inspection.",
+        }
 
     def _build_alignment_query(
         self,

@@ -24,6 +24,7 @@ class OpenClawAdapter:
         resume_state_path: str | None = None,
         resume_allow_input_mismatch: bool = False,
         report_formats: list[str] | None = None,
+        runtime_options: dict[str, object] | None = None,
     ) -> dict[str, object]:
         workflow = self._workflow()
         return WorkflowExecutor(self.pipeline, workflow, agent_name="openclaw").run(
@@ -31,6 +32,7 @@ class OpenClawAdapter:
             resume_state_path=resume_state_path,
             resume_allow_input_mismatch=resume_allow_input_mismatch,
             report_formats=report_formats,
+            runtime_options=runtime_options,
         )
 
     def export_manifest(self) -> dict[str, object]:

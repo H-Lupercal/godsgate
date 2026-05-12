@@ -12,12 +12,14 @@ from urllib.parse import urlparse
 from protein_function_agent.app.config import AgentConfig
 from protein_function_agent.models.schemas import RunOptions
 from protein_function_agent.services.reporting_service import ReportingService
+from protein_function_agent.services.godsgate_runs import GodsgateRunStore
 from protein_function_agent.services.run_service import BatchLifecycleService, ProteinFunctionAgent, RunLifecycleService
 from protein_function_agent.storage.repositories import SQLiteRunRepository
 from protein_function_agent.tools.registry import build_default_router
 
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+GODSGATE_OUTPUT_DIR = Path(__file__).resolve().parents[3] / "outputs"
 
 
 def build_agent(config: AgentConfig | None = None) -> ProteinFunctionAgent:
@@ -103,9 +105,36 @@ def _make_handler(
 ) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         server_version = "ProteinFunctionAgent/0.1"
+        godsgate_store = GodsgateRunStore(GODSGATE_OUTPUT_DIR)
 
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
+            if parsed.path.startswith("/research/runs/") and parsed.path.endswith("/approve"):
+                run_id = parsed.path.split("/")[3]
+                try:
+                    payload = self._read_json()
+                    item = self.godsgate_store.append_review_event(run_id, "run_approved", payload)
+                except FileNotFoundError:
+                    self._write_json({"error": "run not found"}, HTTPStatus.NOT_FOUND)
+                    return
+                except Exception as exc:
+                    self._write_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                    return
+                self._write_json({"run_id": run_id, "event": item}, HTTPStatus.OK)
+                return
+            if parsed.path.startswith("/research/runs/") and parsed.path.endswith("/revise"):
+                run_id = parsed.path.split("/")[3]
+                try:
+                    payload = self._read_json()
+                    item = self.godsgate_store.append_review_event(run_id, "run_revision_requested", payload)
+                except FileNotFoundError:
+                    self._write_json({"error": "run not found"}, HTTPStatus.NOT_FOUND)
+                    return
+                except Exception as exc:
+                    self._write_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                    return
+                self._write_json({"run_id": run_id, "event": item}, HTTPStatus.OK)
+                return
             if parsed.path == "/batches":
                 if batch_lifecycle is None:
                     self._write_json({"error": "batch lifecycle is not configured"}, HTTPStatus.INTERNAL_SERVER_ERROR)
@@ -143,6 +172,34 @@ def _make_handler(
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             pieces = [piece for piece in parsed.path.split("/") if piece]
+            if parsed.path == "/research/runs":
+                self._write_json({"runs": self.godsgate_store.list_runs()}, HTTPStatus.OK)
+                return
+            if len(pieces) == 3 and pieces[0] == "research" and pieces[1] == "runs":
+                item = self.godsgate_store.get_run(pieces[2])
+                if item is None:
+                    self._write_json({"error": "run not found"}, HTTPStatus.NOT_FOUND)
+                    return
+                self._write_json(item, HTTPStatus.OK)
+                return
+            if len(pieces) == 4 and pieces[0] == "research" and pieces[1] == "runs" and pieces[3] == "events":
+                self._write_json({"events": self.godsgate_store.get_events(pieces[2])}, HTTPStatus.OK)
+                return
+            if len(pieces) == 4 and pieces[0] == "research" and pieces[1] == "runs" and pieces[3] == "artifacts":
+                artifacts = self.godsgate_store.list_artifacts(pieces[2])
+                if not artifacts:
+                    self._write_json({"error": "run not found"}, HTTPStatus.NOT_FOUND)
+                    return
+                self._write_json({"artifacts": artifacts}, HTTPStatus.OK)
+                return
+            if len(pieces) == 4 and pieces[0] == "research" and pieces[1] == "runs" and pieces[3] == "download":
+                try:
+                    zip_path = Path(self.godsgate_store.package_run(pieces[2]))
+                except FileNotFoundError:
+                    self._write_json({"error": "run not found"}, HTTPStatus.NOT_FOUND)
+                    return
+                self._serve_file(zip_path)
+                return
             if parsed.path in {"/", "/app"}:
                 self._serve_static_file(FRONTEND_DIR / "index.html")
                 return
@@ -229,6 +286,22 @@ def _make_handler(
                 frontend_root = FRONTEND_DIR.resolve()
                 if frontend_root not in resolved.parents and resolved != frontend_root:
                     raise ValueError("static path escapes frontend directory")
+                if not resolved.is_file():
+                    self._write_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+                    return
+                body = resolved.read_bytes()
+                content_type = mimetypes.guess_type(str(resolved))[0] or "application/octet-stream"
+                self.send_response(HTTPStatus.OK.value)
+                self.send_header("content-type", content_type)
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as exc:
+                self._write_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+        def _serve_file(self, path: Path) -> None:
+            try:
+                resolved = path.resolve()
                 if not resolved.is_file():
                     self._write_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
                     return
