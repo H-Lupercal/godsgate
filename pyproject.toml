@@ -12,6 +12,7 @@ dependencies = ["PyYAML>=6.0"]
 
 [project.scripts]
 bioagent = "bioagent.cli:main"
+bioagent-server = "bioagent.app.main:main"
 
 [tool.setuptools]
 include-package-data = true

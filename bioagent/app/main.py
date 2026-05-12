@@ -1,0 +1,196 @@
+from __future__ import annotations
+
+import argparse
+import json
+import mimetypes
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from bioagent.app.store import ResearchRunStore
+from bioagent.controller import AutonomousBioPipeline
+from bioagent.models import to_jsonable
+
+
+FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+DEFAULT_WORKFLOW = Path(__file__).resolve().parents[2] / "configs" / "hermes_research_paper_workflow.yaml"
+DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "configs" / "system.toml"
+DEFAULT_OUTPUTS = Path(__file__).resolve().parents[2] / "outputs"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Serve the Godsgate research-paper web API and frontend.")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--config", default=str(DEFAULT_CONFIG))
+    parser.add_argument("--workflow", default=str(DEFAULT_WORKFLOW))
+    args = parser.parse_args(argv)
+    server = ThreadingHTTPServer((args.host, args.port), _make_handler(args.config, args.workflow))
+    print(f"Serving Godsgate on http://{args.host}:{args.port}")
+    server.serve_forever()
+    return 0
+
+
+def _make_handler(config_path: str, workflow_path: str) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "Godsgate/0.1"
+        run_store = ResearchRunStore(DEFAULT_OUTPUTS)
+
+        def do_POST(self) -> None:
+            parsed = urlparse(self.path)
+            if parsed.path == "/v1/research/runs":
+                self._create_research_run(config_path, workflow_path)
+                return
+            if parsed.path.startswith("/v1/research/runs/") and parsed.path.endswith("/approve"):
+                run_id = parsed.path.split("/")[4]
+                self._review_action(run_id, "run_approved")
+                return
+            if parsed.path.startswith("/v1/research/runs/") and parsed.path.endswith("/revise"):
+                run_id = parsed.path.split("/")[4]
+                self._review_action(run_id, "run_revision_requested")
+                return
+            self._write_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+
+        def do_GET(self) -> None:
+            parsed = urlparse(self.path)
+            pieces = [piece for piece in parsed.path.split("/") if piece]
+            if parsed.path in {"/", "/app"}:
+                self._serve_static_file(FRONTEND_DIR / "index.html")
+                return
+            if len(pieces) == 2 and pieces[0] == "frontend":
+                self._serve_static_file(FRONTEND_DIR / pieces[1])
+                return
+            if parsed.path == "/v1/research/runs":
+                self._write_json({"runs": self.run_store.list_runs()}, HTTPStatus.OK)
+                return
+            if len(pieces) == 4 and pieces[0] == "v1" and pieces[1] == "research" and pieces[2] == "runs":
+                item = self.run_store.get_run(pieces[3])
+                if item is None:
+                    self._write_json({"error": "run not found"}, HTTPStatus.NOT_FOUND)
+                    return
+                self._write_json(item, HTTPStatus.OK)
+                return
+            if len(pieces) == 5 and pieces[0] == "v1" and pieces[1] == "research" and pieces[2] == "runs" and pieces[4] == "events":
+                self._write_json({"events": self.run_store.get_events(pieces[3])}, HTTPStatus.OK)
+                return
+            if len(pieces) == 5 and pieces[0] == "v1" and pieces[1] == "research" and pieces[2] == "runs" and pieces[4] == "artifacts":
+                artifacts = self.run_store.list_artifacts(pieces[3])
+                if not artifacts:
+                    self._write_json({"error": "run not found"}, HTTPStatus.NOT_FOUND)
+                    return
+                self._write_json({"artifacts": artifacts}, HTTPStatus.OK)
+                return
+            if len(pieces) == 5 and pieces[0] == "v1" and pieces[1] == "research" and pieces[2] == "runs" and pieces[4] == "download":
+                try:
+                    zip_path = Path(self.run_store.package_run(pieces[3]))
+                except FileNotFoundError:
+                    self._write_json({"error": "run not found"}, HTTPStatus.NOT_FOUND)
+                    return
+                self._serve_file(zip_path)
+                return
+            self._write_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            print(f"{self.address_string()} - {format % args}")
+
+        def _create_research_run(self, config_path: str, workflow_path: str) -> None:
+            try:
+                payload = self._read_json()
+                topic = str(payload.get("topic") or payload.get("input") or "").strip()
+                if not topic:
+                    raise ValueError("topic is required")
+                runtime_options = {
+                    "style_name": str(payload.get("style", "final_research_paper")),
+                    "style_reference": "pipeline_example/final_research_paper.txt",
+                    "online_first": bool(payload.get("online_first", True)),
+                    "allow_code_generation": bool(payload.get("allow_code_generation", False)),
+                    "citation_style": str(payload.get("citation_style", "apa")),
+                    "target_length": str(payload.get("target_length", "standard")),
+                    "include_supplement": bool(payload.get("include_supplement", True)),
+                    "include_repo_export": bool(payload.get("include_repo_export", False)),
+                    "human_review_gates": bool(payload.get("human_review_gates", False)),
+                    "auto": bool(payload.get("auto", False)),
+                }
+                pipeline = AutonomousBioPipeline.from_config(config_path)
+                result = pipeline.run(
+                    topic,
+                    agent_name="hermes",
+                    workflow_path=workflow_path,
+                    runtime_options=runtime_options,
+                )
+            except Exception as exc:
+                self._write_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            run_id = result["state"].run_id
+            self._write_json(
+                {"run_id": run_id, "status": "completed", "run": self.run_store.get_run(run_id), "result": to_jsonable(result)},
+                HTTPStatus.OK,
+            )
+
+        def _review_action(self, run_id: str, action: str) -> None:
+            try:
+                payload = self._read_json()
+                item = self.run_store.append_review_event(run_id, action, payload)
+            except FileNotFoundError:
+                self._write_json({"error": "run not found"}, HTTPStatus.NOT_FOUND)
+                return
+            except Exception as exc:
+                self._write_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self._write_json({"run_id": run_id, "event": item}, HTTPStatus.OK)
+
+        def _read_json(self) -> dict[str, Any]:
+            length = int(self.headers.get("content-length", "0"))
+            body = self.rfile.read(length).decode("utf-8")
+            return json.loads(body or "{}")
+
+        def _write_json(self, payload: dict[str, Any], status: HTTPStatus) -> None:
+            body = json.dumps(payload, indent=2).encode("utf-8")
+            self.send_response(status.value)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _serve_static_file(self, path: Path) -> None:
+            try:
+                resolved = path.resolve()
+                frontend_root = FRONTEND_DIR.resolve()
+                if frontend_root not in resolved.parents and resolved != frontend_root:
+                    raise ValueError("static path escapes frontend directory")
+                if not resolved.is_file():
+                    self._write_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+                    return
+                body = resolved.read_bytes()
+                content_type = mimetypes.guess_type(str(resolved))[0] or "application/octet-stream"
+                self.send_response(HTTPStatus.OK.value)
+                self.send_header("content-type", content_type)
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as exc:
+                self._write_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+        def _serve_file(self, path: Path) -> None:
+            try:
+                resolved = path.resolve()
+                if not resolved.is_file():
+                    self._write_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+                    return
+                body = resolved.read_bytes()
+                content_type = mimetypes.guess_type(str(resolved))[0] or "application/octet-stream"
+                self.send_response(HTTPStatus.OK.value)
+                self.send_header("content-type", content_type)
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as exc:
+                self._write_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    return Handler
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -5,7 +5,7 @@ import json
 import zipfile
 
 
-class GodsgateRunStore:
+class ResearchRunStore:
     def __init__(self, output_root: str | Path) -> None:
         self.output_root = Path(output_root)
 
@@ -92,3 +92,4 @@ class GodsgateRunStore:
 
 def _maybe(path: Path) -> str | None:
     return str(path) if path.exists() else None
+

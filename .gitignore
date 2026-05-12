@@ -108,6 +108,8 @@ pipeline_example/results/cpc2_candidates.tmp.*
 pipeline_example/results/coding_potential.txt
 pipeline_example/results/figures/S1_lncrna_length_distribution.png
 pipeline_example/results/figures/S2_lncrna_cpc2_distribution.png
+pipeline_example/fasterq.tmp.*/
+pipeline_example/.ncbi/
 pipeline_example/SRR6345601/
 pipeline_example/SRR6345603/
 pipeline_example/SRR6345604/

@@ -6,6 +6,7 @@ import os
 import sys
 from pathlib import Path
 
+from bioagent.app.main import main as serve_main
 from bioagent.controller import AutonomousBioPipeline
 from bioagent.export.repo_packager import package_repo_export
 from bioagent.models import to_jsonable
@@ -20,6 +21,7 @@ KNOWN_COMMANDS = {
     "research-paper",
     "paper-from-run",
     "package-run",
+    "serve",
     "init",
     "doctor",
     "quickstart",
@@ -64,6 +66,12 @@ def build_parser() -> argparse.ArgumentParser:
     package_parser.add_argument("run_dir", help="Path to an existing run directory.")
     package_parser.add_argument("--include-repo-export", action="store_true", help="Include the repo_export/ scaffold.")
     package_parser.add_argument("--json", action="store_true", help="Print the result as JSON.")
+
+    serve_parser = subparsers.add_parser("serve", help="Start the Godsgate research-paper API and frontend.")
+    serve_parser.add_argument("--host", default="127.0.0.1")
+    serve_parser.add_argument("--port", type=int, default=8080)
+    serve_parser.add_argument("--config", default="configs/system.toml")
+    serve_parser.add_argument("--workflow", default="configs/hermes_research_paper_workflow.yaml")
 
     init_parser = subparsers.add_parser("init", help="Create a starter config and local directories.")
     _add_runtime_arguments(init_parser, include_workflow=False)
@@ -112,6 +120,9 @@ def main() -> None:
     if args.command == "doctor":
         print(json.dumps(doctor_report(args.config, workflow_path=args.workflow), indent=2))
         return
+
+    if args.command == "serve":
+        raise SystemExit(serve_main(["--host", args.host, "--port", str(args.port), "--config", args.config, "--workflow", args.workflow]))
 
     if args.command == "quickstart":
         print(json.dumps(quickstart_guide(args.config, agent_name=args.agent), indent=2))
