@@ -20,5 +20,5 @@ Decision policy:
 """
 
 
-def render_system_prompt(agent_name: str = "openclaw") -> str:
+def render_system_prompt(agent_name: str = "hermes") -> str:
     return SYSTEM_PROMPT_TEMPLATE.format(backend_name=agent_name.strip().lower())

@@ -53,7 +53,7 @@ class AutonomousBioPipeline:
             runtime_options=runtime_options,
         )
 
-    def agent_adapter(self, agent_name: str = "openclaw", workflow_path: str | None = None):
+    def agent_adapter(self, agent_name: str = "hermes", workflow_path: str | None = None):
         normalized_name = agent_name.strip().lower()
         if normalized_name == "openclaw":
             return OpenClawAdapter(self, workflow_path=workflow_path)
@@ -130,7 +130,7 @@ class AutonomousBioPipeline:
         normalized_domains = [domain if isinstance(domain, DomainAnnotation) else DomainAnnotation(**domain) for domain in domains]
         return self.inference.infer(record, normalized_hits, normalized_domains, [])
 
-    def agent_manifest(self, agent_name: str = "openclaw", workflow_path: str | None = None) -> dict[str, object]:
+    def agent_manifest(self, agent_name: str = "hermes", workflow_path: str | None = None) -> dict[str, object]:
         return self.agent_adapter(agent_name, workflow_path).export_manifest()
 
     def openclaw_manifest(self) -> dict[str, object]:

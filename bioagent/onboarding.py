@@ -9,7 +9,7 @@ from bioagent.validation import validate_environment, validate_workflow
 
 def initialize_workspace(
     config_path: str | Path,
-    agent_name: str = "openclaw",
+    agent_name: str = "hermes",
     force: bool = False,
 ) -> dict[str, object]:
     target_path = Path(config_path)
@@ -52,7 +52,7 @@ def initialize_workspace(
     }
 
 
-def quickstart_guide(config_path: str | Path, agent_name: str = "openclaw") -> dict[str, object]:
+def quickstart_guide(config_path: str | Path, agent_name: str = "hermes") -> dict[str, object]:
     config_file = Path(config_path)
     settings = Settings.load(config_file) if config_file.exists() else Settings()
     workflow_path = Path(settings.pipeline.workflow_root) / f"{agent_name}_workflow.yaml"

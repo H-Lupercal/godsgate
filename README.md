@@ -4,8 +4,8 @@
 
 It is designed around your target stack:
 
-- `OpenClaw` for agent orchestration
-- `Hermes` for agent orchestration
+- `Hermes` as the primary default agent runtime
+- `OpenClaw` as an alternate supported agent runtime
 - `Ollama` for local reasoning
 - local bioinformatics tools such as `BLAST+`, `MAFFT`, `Clustal Omega`, and optionally `HMMER`
 
@@ -19,7 +19,7 @@ The repository gives you:
 - evidence, claim, citation, contradiction, and evidence-graph artifact generation
 - manuscript drafting, style rewrite, supplement generation, and run-state persistence
 - validation and export packaging for manuscript runs
-- OpenClaw and Hermes workflow configs, runtimes, and system prompts
+- Hermes-first defaults plus OpenClaw and Hermes workflow configs, runtimes, and system prompts
 
 ## Project Layout
 
@@ -36,6 +36,8 @@ prompts/          System prompt for the autonomous agent
 
 ## Quick Start
 
+Hermes is the default runtime for new configs and starter flows. Local success still depends on your config plus any required tools and datasets being installed.
+
 1. Initialize the workspace:
 
 ```bash
@@ -51,7 +53,7 @@ python3 -m bioagent.cli doctor
 3. Run a local analysis:
 
 ```bash
-python3 -m bioagent.cli run "TP53" --agent openclaw --config configs/system.toml
+python3 -m bioagent.cli run "TP53" --config configs/system.toml
 ```
 
 You can also pass a FASTA string or a raw nucleotide/protein sequence.
@@ -59,7 +61,7 @@ You can also pass a FASTA string or a raw nucleotide/protein sequence.
 Useful support commands:
 
 ```bash
-python3 -m bioagent.cli quickstart --agent hermes --config configs/system.toml
+python3 -m bioagent.cli quickstart --config configs/system.toml
 python3 -m bioagent.cli show-agent-manifest --agent hermes --config configs/system.toml
 python3 -m bioagent.cli show-tools --config configs/system.toml
 python3 -m bioagent.cli inspect-run outputs/<run-id>
@@ -83,9 +85,9 @@ python3 -m bioagent.cli validate-run outputs/<run-id>
 - literature source collection, source summaries, claims matrix, citation map, contradictions, and evidence graph artifacts
 - Markdown + HTML manuscript compilation with optional DOCX/PDF conversion through `pandoc`
 - validation artifacts including unsupported claims, citation errors, and reproducibility checks
-- frontend/API surfaces for runs, artifacts, sources, claims, citations, contradictions, and evidence graph inspection
+- frontend/API surfaces for reviewing runs, artifacts, sources, claims, citations, contradictions, and evidence graph inspection through the local backend
 - automatic config creation, setup validation, and quickstart guidance
-- agent-specific execution through `OpenClaw` and `Hermes`
+- Hermes-first execution by default, with explicit `OpenClaw` and `Hermes` runtime selection still supported
 
 ## Core Run Outputs
 
@@ -106,12 +108,12 @@ Each research-paper run now centers on these local artifacts:
 
 ## What You Need To Wire Locally
 
-- local BLAST databases such as `nt` and `nr`
-- optional `hmmscan` + `Pfam-A.hmm`
-- optional `mafft` or `clustalo`
-- a running local Ollama instance with your preferred model
-- your exact OpenClaw or Hermes workflow schema if it differs from the example manifests in `configs/`
+- local BLAST databases such as `nt` and `nr` for sequence-search capabilities
+- optional `hmmscan` + `Pfam-A.hmm` for domain annotation features
+- optional `mafft` or `clustalo` for alignment follow-up
+- a running local Ollama instance with your preferred model for local reasoning/inference
+- your exact Hermes or OpenClaw workflow schema if it differs from the example manifests in `configs/`
 
 ## Notes On "Fully Local"
 
-The orchestration, reasoning, state management, and tool execution are local. Database retrieval wrappers are included for public sources, and the retrieval layer can now prefer local mirrors and persist remote results into a local cache tree for lower-network or zero-network workflows.
+The orchestration, reasoning, state management, and tool execution are local. The frontend is primarily a review/dashboard layer over the local Godsgate API, while database retrieval wrappers are included for public sources and can prefer local mirrors or persist remote results into a local cache tree for lower-network or zero-network workflows.

@@ -16,6 +16,8 @@ class FrontendSupportTests(unittest.TestCase):
         self.assertIn('/frontend/styles.css', page)
         self.assertIn('/frontend/app.js', page)
         self.assertIn("New Research Paper Run", page)
+        self.assertIn("Hermes is the primary default runtime", page)
+        self.assertIn("local tools and datasets", page)
         self.assertTrue((root / "frontend" / "styles.css").is_file())
         self.assertTrue((root / "frontend" / "app.js").is_file())
 

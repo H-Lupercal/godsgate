@@ -1,6 +1,6 @@
 [pipeline]
 default_organism = "Homo_sapiens"
-default_agent = "openclaw"
+default_agent = "hermes"
 workflow_root = "configs"
 parallel_workers = 4
 output_root = "outputs"

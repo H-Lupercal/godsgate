@@ -4,6 +4,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from bioagent.cli import build_parser
+from bioagent.config import Settings
 from bioagent.onboarding import doctor_report, initialize_workspace, quickstart_guide
 
 
@@ -21,15 +23,29 @@ class OnboardingTests(unittest.TestCase):
     def test_doctor_and_quickstart_return_structured_guidance(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
             config_path = Path(tempdir) / "configs" / "system.toml"
-            initialize_workspace(config_path, agent_name="openclaw")
+            initialize_workspace(config_path)
 
             doctor = doctor_report(config_path)
-            quickstart = quickstart_guide(config_path, agent_name="openclaw")
+            quickstart = quickstart_guide(config_path)
 
             self.assertIn("environment", doctor)
             self.assertIn("workflow", doctor)
             self.assertIn("suggested_commands", quickstart)
-            self.assertEqual(quickstart["agent"], "openclaw")
+            self.assertEqual(quickstart["agent"], "hermes")
+            self.assertIn("run", quickstart["suggested_commands"][1])
+            self.assertNotIn("--agent openclaw", " ".join(quickstart["suggested_commands"]))
+
+    def test_generated_settings_and_cli_defaults_use_hermes(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            config_path = Path(tempdir) / "configs" / "system.toml"
+            initialize_workspace(config_path)
+
+            settings = Settings.load(config_path)
+            parser = build_parser()
+            args = parser.parse_args(["run", "TP53"])
+
+            self.assertEqual(settings.pipeline.default_agent, "hermes")
+            self.assertEqual(args.agent, "hermes")
 
 
 if __name__ == "__main__":

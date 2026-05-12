@@ -139,7 +139,7 @@ def main() -> None:
         return
 
     if args.command == "datasets":
-        _ensure_config_exists(args.config, getattr(args, "agent", "openclaw"))
+        _ensure_config_exists(args.config, getattr(args, "agent", "hermes"))
         pipeline = AutonomousBioPipeline.from_config(args.config)
         settings = pipeline.settings
         if args.dataset_command == "blast":
@@ -174,7 +174,7 @@ def main() -> None:
 
     pipeline = None
     if hasattr(args, "config"):
-        _ensure_config_exists(args.config, getattr(args, "agent", "openclaw"))
+        _ensure_config_exists(args.config, getattr(args, "agent", "hermes"))
         pipeline = AutonomousBioPipeline.from_config(args.config)
         configure_default_pipeline(pipeline)
 
@@ -291,7 +291,7 @@ def _add_runtime_arguments(
         parser.add_argument(
             "--agent",
             choices=("openclaw", "hermes"),
-            default="openclaw",
+            default="hermes",
             help="Select which agent backend to use.",
         )
     if include_workflow:

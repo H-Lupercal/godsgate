@@ -183,7 +183,7 @@ class WorkflowConfig:
     def from_dict(cls, raw: dict[str, Any]) -> "WorkflowConfig":
         return cls(
             name=str(raw.get("name", "local-bioagent")),
-            runtime=str(raw.get("runtime", raw.get("agent", "openclaw"))),
+            runtime=str(raw.get("runtime", raw.get("agent", "hermes"))),
             mode=str(raw.get("mode", "autonomous")),
             entrypoint=str(raw.get("entrypoint", "bioagent.cli:main")),
             llm=dict(raw.get("llm", {})),

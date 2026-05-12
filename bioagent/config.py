@@ -8,7 +8,7 @@ import tomllib
 @dataclass
 class PipelineSettings:
     default_organism: str = "Homo_sapiens"
-    default_agent: str = "openclaw"
+    default_agent: str = "hermes"
     workflow_root: str = "configs"
     parallel_workers: int = 4
     output_root: str = "outputs"
