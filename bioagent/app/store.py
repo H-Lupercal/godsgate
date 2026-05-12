@@ -55,10 +55,22 @@ class ResearchRunStore:
             "pdf": _maybe(run_dir / "final_research_paper.pdf"),
             "validation_report": _maybe(run_dir / "quality_checks" / "final_validation_report.md"),
             "paper_score": _maybe(run_dir / "quality_checks" / "paper_score.json"),
+            "unsupported_claims": _maybe(run_dir / "quality_checks" / "unsupported_claims.json"),
+            "citation_errors": _maybe(run_dir / "quality_checks" / "citation_errors.json"),
+            "reproducibility_check": _maybe(run_dir / "quality_checks" / "reproducibility_check.json"),
             "sources": _maybe(run_dir / "evidence" / "sources.json"),
             "claims": _maybe(run_dir / "evidence" / "claims_matrix.json"),
+            "citations": _maybe(run_dir / "manuscript" / "references.json"),
+            "citation_map": _maybe(run_dir / "evidence" / "citation_map.json"),
+            "contradictions": _maybe(run_dir / "evidence" / "contradictions.json"),
+            "evidence_graph": _maybe(run_dir / "evidence" / "evidence_graph.json"),
+            "database_raw_results": _maybe(run_dir / "evidence" / "database_raw_results.json"),
+            "route_plan": _maybe(run_dir / "evidence" / "route_plan.json"),
             "references": _maybe(run_dir / "manuscript" / "references.bib"),
+            "references_md": _maybe(run_dir / "manuscript" / "references.md"),
+            "manuscript_dir": _maybe(run_dir / "manuscript"),
             "supplement_dir": _maybe(run_dir / "supplement"),
+            "debug_bundle": _maybe(run_dir / "debug_bundle.json"),
         }
 
     def get_events(self, run_id: str) -> list[dict[str, object]]:
@@ -92,4 +104,3 @@ class ResearchRunStore:
 
 def _maybe(path: Path) -> str | None:
     return str(path) if path.exists() else None
-

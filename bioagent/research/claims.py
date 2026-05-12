@@ -13,55 +13,73 @@ def build_claims_matrix(
     *,
     pipeline_used: bool,
 ) -> list[ClaimRecord]:
-    source_ids = [source.source_id for source in sources[:3]]
+    literature_sources = [source for source in sources if source.source_type in {"paper", "preprint", "website"}][:4]
+    database_sources = [source for source in sources if source.source_type == "database"][:6]
+    curated_db_sources = [source for source in database_sources if source.evidence_level in {"curated", "peer_reviewed", "reference"}][:4]
+    predicted_sources = [source for source in database_sources if source.evidence_level in {"predicted", "preprint"} or source.trust_score < 0.8][:3]
+    introduction_ids = [source.source_id for source in literature_sources[:3] or database_sources[:2]]
+    method_ids = [source.source_id for source in curated_db_sources or database_sources[:3]]
+    result_ids = [source.source_id for source in (curated_db_sources[:2] + literature_sources[:2]) if source]
+    contradiction_ids = [source.source_id for source in predicted_sources if source.source_id not in result_ids]
+
     claims = [
         ClaimRecord(
             claim_id="C-001",
-            claim=f"{plan.central_question} has enough literature context to support a focused manuscript introduction.",
-            supporting_sources=source_ids[:2],
+            claim=f"The available literature and reference resources provide enough context to frame {plan.central_question} as a focused manuscript question.",
+            supporting_sources=introduction_ids,
+            contradicting_sources=[],
             evidence_type="literature",
-            confidence="high",
+            confidence="high" if len(introduction_ids) >= 2 else "medium",
             paper_section="Introduction",
+            notes="Introduction claim is grounded in literature-index and database-context sources.",
         ),
         ClaimRecord(
             claim_id="C-002",
-            claim="Primary databases can provide a structured evidence layer for methods and background framing.",
-            supporting_sources=source_ids,
+            claim="The evidence collection workflow used ranked databases and literature sources with explicit provenance capture for methods reporting.",
+            supporting_sources=method_ids,
+            contradicting_sources=[],
             evidence_type="database",
-            confidence="medium",
+            confidence="high" if method_ids else "low",
             paper_section="Methods",
+            notes="Methods claim should stay aligned with routed connectors and captured retrieval parameters.",
         ),
     ]
     if pipeline_used:
         claims.append(
             ClaimRecord(
                 claim_id="C-003",
-                claim="Godsgate pipeline outputs were incorporated only after the workflow determined they were necessary.",
-                supporting_sources=[],
+                claim="Sequence-level or accession-level pipeline outputs were incorporated only after the workflow determined they were necessary and evidence-sufficient.",
+                supporting_sources=result_ids[:2],
+                contradicting_sources=contradiction_ids[:1],
                 evidence_type="pipeline_result",
                 confidence="medium",
                 paper_section="Results",
+                notes="Pipeline usage should be cross-checked against analysis/pipeline_state.json.",
             )
         )
     else:
         claims.append(
             ClaimRecord(
                 claim_id="C-003",
-                claim="The workflow did not require sequence-level execution for the current topic and remained online-first.",
-                supporting_sources=source_ids[:1],
+                claim="The workflow remained online-first because the current question was sufficiently supported without sequence-level execution.",
+                supporting_sources=result_ids[:1] or introduction_ids[:1],
+                contradicting_sources=contradiction_ids[:1],
                 evidence_type="literature",
                 confidence="medium",
                 paper_section="Methods",
+                notes="This claim should stay conservative when predicted or preprint-only evidence dominates.",
             )
         )
     claims.append(
         ClaimRecord(
             claim_id="C-004",
-            claim="Limitations and novelty framing are explicitly preserved to avoid overstating the evidence base.",
-            supporting_sources=source_ids[:1],
+            claim="Limitations, disagreement handling, and citation grounding are explicitly preserved to avoid overstating the evidence base.",
+            supporting_sources=introduction_ids[:1] + method_ids[:1],
+            contradicting_sources=contradiction_ids[:2],
             evidence_type="literature",
             confidence="high",
             paper_section="Discussion",
+            notes="Contradictory and lower-trust sources should remain visible rather than collapsed.",
         )
     )
     return claims
@@ -76,7 +94,7 @@ def write_claim_outputs(output_dir: str | Path, claims: list[ClaimRecord]) -> di
     with csv_path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(
             handle,
-            fieldnames=["claim_id", "claim", "supporting_sources", "evidence_type", "confidence", "paper_section", "notes"],
+            fieldnames=["claim_id", "claim", "supporting_sources", "contradicting_sources", "evidence_type", "confidence", "paper_section", "notes"],
         )
         writer.writeheader()
         for claim in claims:
@@ -85,6 +103,7 @@ def write_claim_outputs(output_dir: str | Path, claims: list[ClaimRecord]) -> di
                     "claim_id": claim.claim_id,
                     "claim": claim.claim,
                     "supporting_sources": ";".join(claim.supporting_sources),
+                    "contradicting_sources": ";".join(claim.contradicting_sources),
                     "evidence_type": claim.evidence_type,
                     "confidence": claim.confidence,
                     "paper_section": claim.paper_section,

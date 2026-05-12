@@ -4,7 +4,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
-from bioagent.config import RetrievalSettings
+from bioagent.config import RetrievalSettings, Settings
+from bioagent.databases import build_database_service
+from bioagent.databases.schemas import from_pipeline_sequence
 from bioagent.integrations.ensembl import EnsemblClient
 from bioagent.integrations.local_mirror import LocalMirrorClient
 from bioagent.integrations.ncbi import NCBIClient
@@ -16,12 +18,16 @@ from bioagent.models import PipelineInput, QueryKind, SequenceRecord
 class RetrievalOrchestrator:
     settings: RetrievalSettings
     default_organism: str
+    settings_root: Settings | None = None
 
     def __post_init__(self) -> None:
         self.local_mirror = LocalMirrorClient(self.settings.local_mirror_root)
         self.ncbi = NCBIClient(timeout_seconds=self.settings.timeout_seconds, email=self.settings.email)
         self.ensembl = EnsemblClient(timeout_seconds=self.settings.timeout_seconds)
         self.uniprot = UniProtClient(timeout_seconds=self.settings.timeout_seconds)
+        if self.settings_root is None:
+            self.settings_root = Settings(retrieval=self.settings)
+        self.database_service = build_database_service(self.settings_root)
 
     def resolve(
         self,
@@ -53,6 +59,9 @@ class RetrievalOrchestrator:
         strategy: str | None = None,
         sources: list[str] | None = None,
     ) -> SequenceRecord | None:
+        routed = self._fetch_via_database_router(accession)
+        if routed is not None:
+            return routed
         policy = (self.settings.cache_policy or "refresh_on_stale").lower()
         store = (
             (lambda record: self.local_mirror.store_accession_snapshot(accession, record))
@@ -79,6 +88,9 @@ class RetrievalOrchestrator:
         strategy: str | None = None,
         sources: list[str] | None = None,
     ) -> SequenceRecord | None:
+        routed = self._fetch_via_database_router(gene_symbol)
+        if routed is not None:
+            return routed
         policy = (self.settings.cache_policy or "refresh_on_stale").lower()
         store = (
             (lambda record: self.local_mirror.store_gene_symbol_snapshot(gene_symbol, organism, record))
@@ -164,6 +176,27 @@ class RetrievalOrchestrator:
 
     def _default_strategy(self) -> str:
         return "local_first" if self.settings.prefer_local_mirror else "remote_first"
+
+    def _fetch_via_database_router(self, raw_input: str) -> SequenceRecord | None:
+        database_settings = self.settings_root.databases if self.settings_root else None
+        if not database_settings or not database_settings.enabled or not database_settings.route_retrieval:
+            return None
+        bundle = self.database_service.collect_database_evidence(raw_input)
+        for source in bundle.source_records:
+            provider = (source.provider or source.database_name or "").lower()
+            if "uniprot" in provider:
+                record = self.uniprot.fetch_accession(source.accessions[0]) if source.accessions else self.uniprot.fetch_gene_symbol(raw_input, self.default_organism)
+            elif "ensembl" in provider:
+                record = self.ensembl.fetch_accession(source.accessions[0]) if source.accessions else self.ensembl.fetch_gene_symbol(raw_input, self.default_organism)
+            else:
+                record = self.ncbi.fetch_accession(source.accessions[0]) if source.accessions else self.ncbi.fetch_gene_symbol(raw_input, self.default_organism)
+            if record is not None:
+                adapted = from_pipeline_sequence(record)
+                record.metadata = dict(record.metadata or {})
+                record.metadata.setdefault("database_router", {"provider": source.provider, "database_name": source.database_name})
+                record.metadata.setdefault("accession", adapted.accession)
+                return record
+        return None
 
 
 def _is_stale(record: SequenceRecord, ttl_seconds: int) -> bool:

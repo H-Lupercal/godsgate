@@ -4,55 +4,40 @@ from pathlib import Path
 import json
 import re
 
+from bioagent.config import Settings
+from bioagent.databases import build_database_service
+from bioagent.databases.schemas import EvidenceBundle
 from bioagent.models import SourceRecord, to_jsonable
+from bioagent.research.literature_connectors import fetch_literature_sources
 
 
 def build_literature_sources(topic: str) -> list[SourceRecord]:
     normalized = " ".join(topic.split())
-    slug = _slug(normalized)
-    year = 2026
-    sources = [
-        SourceRecord(
-            source_id="S-001",
-            url=f"https://pubmed.ncbi.nlm.nih.gov/?term={slug}",
-            title=f"PubMed search results for {normalized}",
-            authors=["NCBI"],
-            year=year,
-            source_type="database",
-            citation=f"NCBI PubMed search for {normalized} ({year}).",
-            notes="Primary literature search seed.",
-            source_tier="Tier 1",
-            metadata={"query": normalized, "provider": "PubMed"},
-        ),
-        SourceRecord(
-            source_id="S-002",
-            url=f"https://www.biorxiv.org/search/{slug}",
-            title=f"bioRxiv search results for {normalized}",
-            authors=["bioRxiv"],
-            year=year,
-            source_type="preprint",
-            citation=f"bioRxiv search for {normalized} ({year}).",
-            notes="Preprint search seed.",
-            source_tier="Tier 2",
-            metadata={"query": normalized, "provider": "bioRxiv"},
-        ),
-        SourceRecord(
-            source_id="S-003",
-            url=f"https://www.researchsquare.com/search?query={slug}",
-            title=f"Research Square search results for {normalized}",
-            authors=["Research Square"],
-            year=year,
-            source_type="preprint",
-            citation=f"Research Square search for {normalized} ({year}).",
-            notes="Fallback preprint search seed.",
-            source_tier="Tier 2",
-            metadata={"query": normalized, "provider": "Research Square"},
-        ),
-    ]
-    return sources
+    return fetch_literature_sources(normalized)
 
 
-def build_database_sources(topic: str) -> list[SourceRecord]:
+def build_database_evidence_bundle(topic: str, settings: Settings | None = None) -> EvidenceBundle:
+    if settings is None:
+        settings = Settings()
+    service = build_database_service(settings)
+    bundle = service.collect_database_evidence(topic)
+    if bundle.source_records:
+        return bundle
+    if not settings.databases.seed_fallback:
+        return bundle
+    bundle.source_records = _seed_database_sources(topic)
+    bundle.warnings.append("database_router_used_seed_fallback")
+    return bundle
+
+
+def build_database_sources(topic: str, settings: Settings | None = None) -> list[SourceRecord]:
+    bundle = build_database_evidence_bundle(topic, settings=settings)
+    if bundle.source_records:
+        return bundle.source_records
+    return _seed_database_sources(topic)
+
+
+def _seed_database_sources(topic: str) -> list[SourceRecord]:
     normalized = " ".join(topic.split())
     slug = _slug(normalized)
     sources = [
@@ -66,6 +51,11 @@ def build_database_sources(topic: str) -> list[SourceRecord]:
             citation=f"NCBI Gene search for {normalized}.",
             notes="Gene-centric database context.",
             source_tier="Tier 1",
+            provider="NCBI",
+            database_name="NCBI Gene",
+            evidence_level="curated",
+            normalized_query=normalized,
+            retrieved_at="2026-01-01T00:00:00Z",
             metadata={"provider": "NCBI Gene"},
         ),
         SourceRecord(
@@ -78,6 +68,11 @@ def build_database_sources(topic: str) -> list[SourceRecord]:
             citation=f"UniProt search for {normalized}.",
             notes="Protein annotation context.",
             source_tier="Tier 1",
+            provider="UniProt Consortium",
+            database_name="UniProt",
+            evidence_level="curated",
+            normalized_query=normalized,
+            retrieved_at="2026-01-01T00:00:00Z",
             metadata={"provider": "UniProt"},
         ),
         SourceRecord(
@@ -90,6 +85,11 @@ def build_database_sources(topic: str) -> list[SourceRecord]:
             citation=f"Ensembl search for {normalized}.",
             notes="Genome/transcript context.",
             source_tier="Tier 1",
+            provider="Ensembl",
+            database_name="Ensembl",
+            evidence_level="curated",
+            normalized_query=normalized,
+            retrieved_at="2026-01-01T00:00:00Z",
             metadata={"provider": "Ensembl"},
         ),
     ]
@@ -106,13 +106,25 @@ def build_database_sources(topic: str) -> list[SourceRecord]:
                 citation=f"NCBI lookup for accession {accession}.",
                 notes="Detected structured identifier from user input.",
                 source_tier="Tier 1",
+                provider="NCBI",
+                database_name="NCBI",
+                evidence_level="reference",
+                normalized_query=normalized,
+                accessions=[accession],
+                retrieved_at="2026-01-01T00:00:00Z",
                 metadata={"provider": "NCBI", "accession": accession},
             )
         )
     return sources
 
 
-def write_source_outputs(output_dir: str | Path, sources: list[SourceRecord], summaries: list[dict] | None = None) -> dict[str, str]:
+def write_source_outputs(
+    output_dir: str | Path,
+    sources: list[SourceRecord],
+    summaries: list[dict] | None = None,
+    raw_results: list[dict] | None = None,
+    route_plan: list[dict] | None = None,
+) -> dict[str, str]:
     evidence_dir = Path(output_dir) / "evidence"
     evidence_dir.mkdir(parents=True, exist_ok=True)
     sources_path = evidence_dir / "sources.json"
@@ -122,6 +134,14 @@ def write_source_outputs(output_dir: str | Path, sources: list[SourceRecord], su
         summaries_path = evidence_dir / "source_summaries.json"
         summaries_path.write_text(json.dumps(to_jsonable(summaries), indent=2), encoding="utf-8")
         paths["source_summaries"] = str(summaries_path)
+    if raw_results is not None:
+        raw_path = evidence_dir / "database_raw_results.json"
+        raw_path.write_text(json.dumps(to_jsonable(raw_results), indent=2), encoding="utf-8")
+        paths["database_raw_results"] = str(raw_path)
+    if route_plan is not None:
+        route_path = evidence_dir / "route_plan.json"
+        route_path.write_text(json.dumps(to_jsonable(route_plan), indent=2), encoding="utf-8")
+        paths["route_plan"] = str(route_path)
     return paths
 
 

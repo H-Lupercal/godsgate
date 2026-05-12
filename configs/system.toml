@@ -9,6 +9,15 @@ enabled = true
 timeout_seconds = 20
 email = "you@example.com"
 
+[databases]
+enabled = true
+prefer_remote = false
+timeout_seconds = 20
+retry_attempts = 1
+seed_fallback = true
+route_retrieval = true
+enabled_connectors = ["ncbi_gene", "ncbi_genbank", "ncbi_refseq", "ncbi_protein", "ncbi_blast", "geo", "uniprot", "ensembl", "ensembl_genomes", "pfam", "cdd", "pdb", "rfam", "kegg", "reactome", "eggnog", "string", "prosite", "panther", "arrayexpress", "noncode", "mirbase", "smart", "cath", "brenda", "cazy", "merops", "biogrid", "orthodb", "ucsc", "ena", "ddbj", "scop", "superfamily", "tigrfams", "biocyc", "oma"]
+
 [blast]
 enabled = true
 database_root = "data/blast"
@@ -41,4 +50,3 @@ base_url = "http://127.0.0.1:11434"
 model = "qwen2.5:14b-instruct"
 temperature = 0.1
 timeout_seconds = 90
-

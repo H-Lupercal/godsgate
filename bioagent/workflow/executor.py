@@ -38,6 +38,7 @@ from bioagent.pipeline.state import StateStore
 from bioagent.research import (
     build_citations,
     build_claims_matrix,
+    build_database_evidence_bundle,
     build_database_sources,
     build_literature_sources,
     build_research_plan,
@@ -48,8 +49,20 @@ from bioagent.research import (
     write_claim_outputs,
     write_source_outputs,
 )
+from bioagent.research.evidence_graph import write_evidence_artifacts
+from bioagent.research.validators import (
+    build_finish_validation_report,
+    validate_citations,
+    validate_claims,
+    validate_limitations,
+    validate_methods,
+    validate_reproducibility,
+    validate_results,
+    validate_style,
+    write_extended_validation_outputs,
+)
 from bioagent.workflow.schema import WorkflowConfig, WorkflowRule
-from bioagent.writing.compiler import build_validation_report, compile_manuscript, write_validation_outputs
+from bioagent.writing.compiler import compile_manuscript, write_validation_outputs
 from bioagent.writing.manuscript_plan import build_manuscript_plan
 from bioagent.writing.section_writers import draft_sections
 from bioagent.writing.style_profile import apply_style_profile, check_style_drift, extract_style_profile, write_style_profile
@@ -78,6 +91,8 @@ class WorkflowContext:
     research_plan: ResearchPlan | None = None
     sources: list[SourceRecord] = field(default_factory=list)
     source_summaries: list[dict[str, object]] = field(default_factory=list)
+    database_raw_results: list[dict[str, object]] = field(default_factory=list)
+    database_route_plan: list[dict[str, object]] = field(default_factory=list)
     claims: list[ClaimRecord] = field(default_factory=list)
     citations: list[CitationRecord] = field(default_factory=list)
     manuscript_plan: ManuscriptPlan | None = None
@@ -431,9 +446,18 @@ class WorkflowExecutor:
 
     def _step_online_database_search(self, context: WorkflowContext) -> dict[str, object]:
         existing = {source.source_id for source in context.sources}
-        for source in build_database_sources(context.raw_input):
+        route_plan = self.pipeline.database_service.route_task(context.raw_input)
+        bundle = build_database_evidence_bundle(context.raw_input, settings=self.pipeline.settings)
+        context.database_route_plan = [to_jsonable(item) for item in route_plan]
+        context.database_raw_results = bundle.raw_results
+        for source in bundle.source_records or build_database_sources(context.raw_input, settings=self.pipeline.settings):
             if source.source_id not in existing:
                 context.sources.append(source)
+        for claim in bundle.claim_records:
+            if claim.claim_id not in {item.claim_id for item in context.claims}:
+                context.claims.append(claim)
+        context.state_store.set_context("database_route_plan", context.database_route_plan)
+        context.state_store.set_context("database_raw_results", context.database_raw_results)
         context.state_store.set_context("sources", context.sources)
         return {"source_count": len(context.sources), "event_name": "source_found"}
 
@@ -444,7 +468,13 @@ class WorkflowExecutor:
 
     def _step_evidence_extraction(self, context: WorkflowContext) -> dict[str, object]:
         context.source_summaries = summarize_sources(context.raw_input, context.sources)
-        output_paths = write_source_outputs(context.state_store.state.output_dir, context.sources, context.source_summaries)
+        output_paths = write_source_outputs(
+            context.state_store.state.output_dir,
+            context.sources,
+            context.source_summaries,
+            raw_results=context.database_raw_results or None,
+            route_plan=context.database_route_plan or None,
+        )
         context.state_store.set_context("source_output_paths", output_paths)
         return {"summary_count": len(context.source_summaries), "event_name": "evidence_extracted"}
 
@@ -458,9 +488,15 @@ class WorkflowExecutor:
         context.citations = build_citations(context.sources, context.claims)
         claim_paths = write_claim_outputs(context.state_store.state.output_dir, context.claims)
         citation_paths = write_citation_outputs(context.state_store.state.output_dir, context.citations)
+        evidence_paths = write_evidence_artifacts(
+            context.state_store.state.output_dir,
+            context.claims,
+            context.sources,
+            sections=[section.section_name for section in context.section_drafts] if context.section_drafts else None,
+        )
         context.state_store.set_context("claims", context.claims)
         context.state_store.set_context("citations", context.citations)
-        context.state_store.set_context("claim_output_paths", {**claim_paths, **citation_paths})
+        context.state_store.set_context("claim_output_paths", {**claim_paths, **citation_paths, **evidence_paths})
         return {"claim_count": len(context.claims), "event_name": "claim_extracted"}
 
     def _step_decide_if_pipeline_needed(self, context: WorkflowContext) -> dict[str, object]:
@@ -554,8 +590,15 @@ class WorkflowExecutor:
             context.pipeline_decision or {},
             figure_paths=context.generated_figures + context.generated_tables,
         )
+        evidence_paths = write_evidence_artifacts(
+            context.state_store.state.output_dir,
+            context.claims,
+            context.sources,
+            sections=[section.section_name for section in context.section_drafts],
+        )
         context.state_store.set_context("manuscript_plan", context.manuscript_plan)
         context.state_store.set_context("section_drafts", context.section_drafts)
+        context.state_store.set_context("claim_output_paths", {**context.state_store.state.context.get("claim_output_paths", {}), **evidence_paths})
         return {"section_count": len(context.section_drafts), "event_name": "section_drafted"}
 
     def _step_style_rewrite(self, context: WorkflowContext) -> dict[str, object]:
@@ -579,37 +622,41 @@ class WorkflowExecutor:
         return {"style_profile": style_paths["style_profile"], "event_name": "style_rewritten"}
 
     def _step_citation_validation(self, context: WorkflowContext) -> dict[str, object]:
-        sections = {section.section_name for section in context.section_drafts}
-        citations_present = bool(context.citations)
-        missing_sections = [
-            citation.source_id
-            for citation in context.citations
-            if not set(citation.used_in_sections).intersection(sections)
-        ]
-        context.citation_check = {
-            "citations_present": citations_present,
-            "unused_citations": missing_sections,
-        }
+        context.citation_check = validate_citations(context.citations, context.claims)
         context.state_store.set_context("citation_check", context.citation_check)
-        return {"citations_present": citations_present, "event_name": "citation_validation_completed"}
+        return {"citations_present": bool(context.citation_check.get("passed")), "event_name": "citation_validation_completed"}
 
     def _step_claim_validation(self, context: WorkflowContext) -> dict[str, object]:
-        unsupported = [claim.claim_id for claim in context.claims if claim.evidence_type != "pipeline_result" and not claim.supporting_sources]
-        context.claim_check = {
-            "unsupported_claims": unsupported,
-            "supported_claim_count": len(context.claims) - len(unsupported),
-        }
-        context.validation_report = build_validation_report(
-            claims_supported=not unsupported,
-            citations_present=bool(context.citation_check and context.citation_check.get("citations_present")),
-            sections_complete=bool(context.section_drafts),
+        context.claim_check = validate_claims(context.claims, context.sources)
+        methods_check = validate_methods(context.sources, context.database_raw_results)
+        results_check = validate_results(context.section_drafts, context.generated_figures, context.generated_tables)
+        limitations_check = validate_limitations(context.section_drafts)
+        reproducibility_check = validate_reproducibility(context.state_store.state.output_dir)
+        style_check = validate_style(context.style_report or {})
+        context.validation_report = build_finish_validation_report(
+            claim_check=context.claim_check,
+            citation_check=context.citation_check or {},
+            methods_check=methods_check,
+            results_check=results_check,
+            limitations_check=limitations_check,
+            reproducibility_check=reproducibility_check,
+            style_check=style_check,
             converter_error=None,
-            style_report=context.style_report or {},
         )
         validation_paths = write_validation_outputs(context.state_store.state.output_dir, context.validation_report)
+        extended_paths = write_extended_validation_outputs(
+            context.state_store.state.output_dir,
+            context.validation_report,
+            claim_check=context.claim_check,
+            citation_check=context.citation_check or {},
+            reproducibility_check=reproducibility_check,
+        )
         context.state_store.set_context("claim_check", context.claim_check)
-        context.state_store.set_context("validation_paths", validation_paths)
-        return {"unsupported_claims": len(unsupported), "event_name": "validation_passed" if not unsupported else "validation_failed"}
+        context.state_store.set_context("validation_paths", {**validation_paths, **extended_paths})
+        return {
+            "unsupported_claims": len(context.claim_check.get("unsupported_claims", [])),
+            "event_name": "validation_passed" if context.claim_check.get("passed") else "validation_failed",
+        }
 
     def _step_compile_final_paper(self, context: WorkflowContext) -> dict[str, object]:
         references_bib = str(Path(context.state_store.state.output_dir) / "manuscript" / "references.bib")
@@ -620,14 +667,29 @@ class WorkflowExecutor:
             references_bib_path=references_bib if Path(references_bib).exists() else None,
         )
         if context.validation_report is not None:
-            context.validation_report = build_validation_report(
-                claims_supported=not (context.claim_check or {}).get("unsupported_claims"),
-                citations_present=bool(context.citation_check and context.citation_check.get("citations_present")),
-                sections_complete=bool(context.section_drafts),
+            methods_check = validate_methods(context.sources, context.database_raw_results)
+            results_check = validate_results(context.section_drafts, context.generated_figures, context.generated_tables)
+            limitations_check = validate_limitations(context.section_drafts)
+            reproducibility_check = validate_reproducibility(context.state_store.state.output_dir)
+            style_check = validate_style(context.style_report or {})
+            context.validation_report = build_finish_validation_report(
+                claim_check=context.claim_check or {},
+                citation_check=context.citation_check or {},
+                methods_check=methods_check,
+                results_check=results_check,
+                limitations_check=limitations_check,
+                reproducibility_check=reproducibility_check,
+                style_check=style_check,
                 converter_error=outputs.get("converter_error"),
-                style_report=context.style_report or {},
             )
             write_validation_outputs(context.state_store.state.output_dir, context.validation_report)
+            write_extended_validation_outputs(
+                context.state_store.state.output_dir,
+                context.validation_report,
+                claim_check=context.claim_check or {},
+                citation_check=context.citation_check or {},
+                reproducibility_check=reproducibility_check,
+            )
         context.paper_outputs.update(outputs)
         context.state_store.state.report_path = str(outputs.get("markdown"))
         context.state_store.set_context("paper_outputs", context.paper_outputs)
@@ -639,9 +701,11 @@ class WorkflowExecutor:
         methods_path = supplement_dir / "supplementary_methods.md"
         data_path = supplement_dir / "data_availability.md"
         code_path = supplement_dir / "code_availability.md"
+        versions_path = supplement_dir / "database_versions.md"
+        tool_versions_path = supplement_dir / "tool_versions.md"
         methods_path.write_text(
             "# Supplementary Methods\n\n"
-            "This run used an online-first retrieval strategy, ranked sources by trust tier, and only invoked pipeline analysis when the request was sequence-oriented.\n",
+            "This run used an online-first retrieval strategy, ranked sources by trust tier, preserved contradiction metadata, and only invoked pipeline analysis when the request was sequence-oriented.\n",
             encoding="utf-8",
         )
         data_path.write_text(
@@ -654,6 +718,22 @@ class WorkflowExecutor:
             "Godsgate v1 generated this package from the local repository state and did not generate new analysis code by default.\n",
             encoding="utf-8",
         )
+        versions_path.write_text(
+            "# Database Versions\n\n"
+            + "\n".join(
+                f"- {source.database_name or source.provider or source.source_id}: {source.version or source.metadata.get('version', 'not reported')}"
+                for source in context.sources
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        tool_versions_path.write_text(
+            "# Tool Versions\n\n"
+            f"- agent runtime: {self.agent_name}\n"
+            f"- workflow: {context.workflow.name}\n"
+            f"- database connectors used: {', '.join(item.get('connector_name', '') for item in context.database_route_plan) or 'none'}\n",
+            encoding="utf-8",
+        )
         return {"supplement_dir": str(supplement_dir), "event_name": "supplement_generated"}
 
     def _step_package_run(self, context: WorkflowContext) -> dict[str, object]:
@@ -662,6 +742,20 @@ class WorkflowExecutor:
             include_repo_export=bool(context.runtime_options.get("include_repo_export", self.workflow.policy.get("include_repo_export", False))),
             commands_used=[f"{self.agent_name}:{self.workflow.name}"],
         )
+        debug_path = Path(context.state_store.state.output_dir) / "debug_bundle.json"
+        debug_path.write_text(
+            json.dumps(
+                {
+                    "events_path": str(Path(context.state_store.state.output_dir) / "events.jsonl"),
+                    "database_route_plan": context.database_route_plan,
+                    "database_raw_results_count": len(context.database_raw_results),
+                    "validation_paths": context.state_store.state.context.get("validation_paths", {}),
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        outputs["debug_bundle"] = str(debug_path)
         context.paper_outputs.update(outputs)
         context.state_store.set_context("paper_outputs", context.paper_outputs)
         return {"repo_export": outputs.get("repo_export"), "event_name": "package_completed"}

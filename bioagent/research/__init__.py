@@ -4,11 +4,12 @@ from bioagent.research.literature_review import summarize_sources
 from bioagent.research.methods_planner import decide_pipeline_need
 from bioagent.research.planning import build_research_plan
 from bioagent.research.source_ranker import rank_sources
-from bioagent.research.sources import build_database_sources, build_literature_sources, write_source_outputs
+from bioagent.research.sources import build_database_evidence_bundle, build_database_sources, build_literature_sources, write_source_outputs
 
 __all__ = [
     "build_claims_matrix",
     "build_citations",
+    "build_database_evidence_bundle",
     "build_database_sources",
     "build_literature_sources",
     "build_research_plan",

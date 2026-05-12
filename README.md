@@ -1,6 +1,8 @@
-# Local BioAgent
+# Godsgate
 
-`Local BioAgent` is a workflow-driven, local-first scaffold for an autonomous bioinformatics reasoning system. It is designed around your target stack:
+`Godsgate` is a workflow-driven, single-user local research-paper system for biology and bioinformatics. It combines routed database access, literature evidence collection, optional sequence analysis, manuscript drafting, validation, and export packaging.
+
+It is designed around your target stack:
 
 - `OpenClaw` for agent orchestration
 - `Hermes` for agent orchestration
@@ -10,10 +12,13 @@
 The repository gives you:
 
 - a Python pipeline controller and workflow executor for end-to-end runs
+- a routed database layer covering the phase 1-4 connector roadmap
 - a tool registry shaped for agent use
 - retrieval wrappers for `NCBI`, `Ensembl`, and `UniProt`, plus local mirror support
 - preprocessing, adaptive homology search orchestration, hit analysis, alignment follow-up, and function inference
-- report generation and run-state persistence
+- evidence, claim, citation, contradiction, and evidence-graph artifact generation
+- manuscript drafting, style rewrite, supplement generation, and run-state persistence
+- validation and export packaging for manuscript runs
 - OpenClaw and Hermes workflow configs, runtimes, and system prompts
 
 ## Project Layout
@@ -57,12 +62,15 @@ Useful support commands:
 python3 -m bioagent.cli quickstart --agent hermes --config configs/system.toml
 python3 -m bioagent.cli show-agent-manifest --agent hermes --config configs/system.toml
 python3 -m bioagent.cli show-tools --config configs/system.toml
+python3 -m bioagent.cli inspect-run outputs/<run-id>
+python3 -m bioagent.cli validate-run outputs/<run-id>
 ```
 
 ## What Works Now
 
 - input parsing for gene symbols, accession IDs, FASTA, and raw sequences
 - sequence typing and validation
+- routed connector selection for database evidence across gene, sequence, protein, pathway, orthology, interaction, ncRNA, and browser tasks
 - local mirror retrieval with optional remote caching
 - retrieval fallback order: `local mirror -> NCBI -> Ensembl -> UniProt`
 - BLAST program selection and local execution wrappers
@@ -72,9 +80,29 @@ python3 -m bioagent.cli show-tools --config configs/system.toml
 - optional domain detection through `hmmscan` or keyword heuristics
 - alignment follow-up on low-confidence runs
 - heuristic function inference with optional Ollama refinement
-- Markdown + JSON reports with persisted pipeline state
+- literature source collection, source summaries, claims matrix, citation map, contradictions, and evidence graph artifacts
+- Markdown + HTML manuscript compilation with optional DOCX/PDF conversion through `pandoc`
+- validation artifacts including unsupported claims, citation errors, and reproducibility checks
+- frontend/API surfaces for runs, artifacts, sources, claims, citations, contradictions, and evidence graph inspection
 - automatic config creation, setup validation, and quickstart guidance
 - agent-specific execution through `OpenClaw` and `Hermes`
+
+## Core Run Outputs
+
+Each research-paper run now centers on these local artifacts:
+
+- `final_research_paper.md`, `final_research_paper.html`, and optional `docx`/`pdf`
+- `evidence/sources.json`
+- `evidence/source_summaries.json`
+- `evidence/claims_matrix.json` and `.csv`
+- `evidence/citation_map.json`
+- `evidence/contradictions.json`
+- `evidence/evidence_graph.json`
+- `quality_checks/final_validation_report.md`
+- `quality_checks/paper_score.json`
+- `quality_checks/unsupported_claims.json`
+- `quality_checks/citation_errors.json`
+- `quality_checks/reproducibility_check.json`
 
 ## What You Need To Wire Locally
 

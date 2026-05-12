@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 from bioagent.app.store import ResearchRunStore
 from bioagent.controller import AutonomousBioPipeline
 from bioagent.models import to_jsonable
+from bioagent.tools.registry import build_tool_registry
 
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
@@ -42,6 +43,9 @@ def _make_handler(config_path: str, workflow_path: str) -> type[BaseHTTPRequestH
             parsed = urlparse(self.path)
             if parsed.path == "/v1/research/runs":
                 self._create_research_run(config_path, workflow_path)
+                return
+            if parsed.path == "/v1/tools/route":
+                self._route_tools(config_path)
                 return
             if parsed.path.startswith("/v1/research/runs/") and parsed.path.endswith("/approve"):
                 run_id = parsed.path.split("/")[4]
@@ -89,6 +93,25 @@ def _make_handler(config_path: str, workflow_path: str) -> type[BaseHTTPRequestH
                     self._write_json({"error": "run not found"}, HTTPStatus.NOT_FOUND)
                     return
                 self._serve_file(zip_path)
+                return
+            if len(pieces) == 5 and pieces[0] == "v1" and pieces[1] == "research" and pieces[2] == "runs" and pieces[4] in {
+                "sources",
+                "claims",
+                "citations",
+                "evidence-graph",
+                "contradictions",
+                "manuscript",
+                "validate",
+            }:
+                self._serve_run_artifact(pieces[3], pieces[4])
+                return
+            if parsed.path == "/v1/tools":
+                pipeline = AutonomousBioPipeline.from_config(config_path)
+                self._write_json({"tools": build_tool_registry(pipeline).manifest()}, HTTPStatus.OK)
+                return
+            if parsed.path == "/v1/databases":
+                pipeline = AutonomousBioPipeline.from_config(config_path)
+                self._write_json({"databases": pipeline.database_service.describe_connectors()}, HTTPStatus.OK)
                 return
             self._write_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
 
@@ -140,6 +163,45 @@ def _make_handler(config_path: str, workflow_path: str) -> type[BaseHTTPRequestH
                 self._write_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                 return
             self._write_json({"run_id": run_id, "event": item}, HTTPStatus.OK)
+
+        def _route_tools(self, config_path: str) -> None:
+            try:
+                payload = self._read_json()
+                query = str(payload.get("query") or payload.get("topic") or "").strip()
+                if not query:
+                    raise ValueError("query is required")
+                pipeline = AutonomousBioPipeline.from_config(config_path)
+                task = pipeline.database_service.classify_task(query)
+                route = pipeline.database_service.route_task(query)
+            except Exception as exc:
+                self._write_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self._write_json({"task": to_jsonable(task), "route": to_jsonable(route)}, HTTPStatus.OK)
+
+        def _serve_run_artifact(self, run_id: str, artifact_name: str) -> None:
+            artifacts = self.run_store.list_artifacts(run_id)
+            mapping = {
+                "sources": "sources",
+                "claims": "claims",
+                "citations": "citations",
+                "evidence-graph": "evidence_graph",
+                "contradictions": "contradictions",
+                "manuscript": "markdown",
+                "validate": "validation_report",
+            }
+            path = artifacts.get(mapping[artifact_name])
+            if not path:
+                self._write_json({"error": "artifact not found"}, HTTPStatus.NOT_FOUND)
+                return
+            if artifact_name in {"manuscript", "validate"}:
+                self._serve_file(Path(path))
+                return
+            try:
+                payload = json.loads(Path(path).read_text(encoding="utf-8"))
+            except Exception as exc:
+                self._write_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self._write_json({artifact_name.replace("-", "_"): payload}, HTTPStatus.OK)
 
         def _read_json(self) -> dict[str, Any]:
             length = int(self.headers.get("content-length", "0"))

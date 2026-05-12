@@ -21,6 +21,8 @@ KNOWN_COMMANDS = {
     "research-paper",
     "paper-from-run",
     "package-run",
+    "inspect-run",
+    "validate-run",
     "serve",
     "init",
     "doctor",
@@ -66,6 +68,14 @@ def build_parser() -> argparse.ArgumentParser:
     package_parser.add_argument("run_dir", help="Path to an existing run directory.")
     package_parser.add_argument("--include-repo-export", action="store_true", help="Include the repo_export/ scaffold.")
     package_parser.add_argument("--json", action="store_true", help="Print the result as JSON.")
+
+    inspect_parser = subparsers.add_parser("inspect-run", help="Inspect key evidence and manuscript artifacts from a run.")
+    inspect_parser.add_argument("run_path", help="Path to an existing run directory or state.json.")
+    inspect_parser.add_argument("--json", action="store_true", help="Print the result as JSON.")
+
+    validate_parser = subparsers.add_parser("validate-run", help="Show validation artifacts from an existing run.")
+    validate_parser.add_argument("run_path", help="Path to an existing run directory or state.json.")
+    validate_parser.add_argument("--json", action="store_true", help="Print the result as JSON.")
 
     serve_parser = subparsers.add_parser("serve", help="Start the Godsgate research-paper API and frontend.")
     serve_parser.add_argument("--host", default="127.0.0.1")
@@ -198,6 +208,22 @@ def main() -> None:
             print(f"Markdown paper: {result['markdown']}")
         if result.get("validation_report"):
             print(f"Validation report: {result['validation_report']}")
+        return
+
+    if args.command == "inspect-run":
+        result = _inspect_run(args.run_path)
+        if args.json:
+            print(json.dumps(to_jsonable(result), indent=2))
+            return
+        print(json.dumps(result, indent=2))
+        return
+
+    if args.command == "validate-run":
+        result = _validate_run(args.run_path)
+        if args.json:
+            print(json.dumps(to_jsonable(result), indent=2))
+            return
+        print(json.dumps(result, indent=2))
         return
 
     if args.command != "run":
@@ -333,6 +359,32 @@ def _paper_from_run(run_path: str, *, include_repo_export: bool) -> dict[str, ob
         "markdown": str(markdown) if markdown.exists() else None,
         "validation_report": str(validation_report) if validation_report.exists() else None,
         **packaged,
+    }
+
+
+def _inspect_run(run_path: str) -> dict[str, object]:
+    path = Path(run_path)
+    run_dir = path.parent if path.name == "state.json" else path
+    return {
+        "run_dir": str(run_dir),
+        "sources": str(run_dir / "evidence" / "sources.json") if (run_dir / "evidence" / "sources.json").exists() else None,
+        "claims": str(run_dir / "evidence" / "claims_matrix.json") if (run_dir / "evidence" / "claims_matrix.json").exists() else None,
+        "citations": str(run_dir / "manuscript" / "references.json") if (run_dir / "manuscript" / "references.json").exists() else None,
+        "evidence_graph": str(run_dir / "evidence" / "evidence_graph.json") if (run_dir / "evidence" / "evidence_graph.json").exists() else None,
+        "manuscript": str(run_dir / "final_research_paper.md") if (run_dir / "final_research_paper.md").exists() else None,
+    }
+
+
+def _validate_run(run_path: str) -> dict[str, object]:
+    path = Path(run_path)
+    run_dir = path.parent if path.name == "state.json" else path
+    return {
+        "run_dir": str(run_dir),
+        "validation_report": str(run_dir / "quality_checks" / "final_validation_report.md") if (run_dir / "quality_checks" / "final_validation_report.md").exists() else None,
+        "paper_score": str(run_dir / "quality_checks" / "paper_score.json") if (run_dir / "quality_checks" / "paper_score.json").exists() else None,
+        "unsupported_claims": str(run_dir / "quality_checks" / "unsupported_claims.json") if (run_dir / "quality_checks" / "unsupported_claims.json").exists() else None,
+        "citation_errors": str(run_dir / "quality_checks" / "citation_errors.json") if (run_dir / "quality_checks" / "citation_errors.json").exists() else None,
+        "reproducibility_check": str(run_dir / "quality_checks" / "reproducibility_check.json") if (run_dir / "quality_checks" / "reproducibility_check.json").exists() else None,
     }
 
 

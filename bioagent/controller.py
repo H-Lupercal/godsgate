@@ -6,6 +6,7 @@ from pathlib import Path
 from bioagent.agent.hermes import HermesAdapter
 from bioagent.agent.openclaw import OpenClawAdapter
 from bioagent.config import Settings
+from bioagent.databases import build_database_service
 from bioagent.integrations.alignment import AlignmentController
 from bioagent.models import BlastHit, DomainAnnotation, FunctionHypothesis, SequenceRecord, SequenceType
 from bioagent.pipeline.domains import DomainAnnotator
@@ -22,7 +23,9 @@ class AutonomousBioPipeline:
     settings: Settings
 
     def __post_init__(self) -> None:
+        self.database_service = build_database_service(self.settings)
         self.retrieval = RetrievalOrchestrator(
+            settings_root=self.settings,
             settings=self.settings.retrieval,
             default_organism=self.settings.pipeline.default_organism,
         )
@@ -140,7 +143,7 @@ class AutonomousBioPipeline:
         return [item.__dict__ for item in build_literature_sources(topic)]
 
     def search_databases(self, topic: str) -> list[dict[str, object]]:
-        return [item.__dict__ for item in build_database_sources(topic)]
+        return [item.__dict__ for item in build_database_sources(topic, settings=self.settings)]
 
     def read_source(self, url: str) -> dict[str, object]:
         return {

@@ -14,6 +14,15 @@ prefer_local_mirror = true
 persist_remote_results = true
 remote_fallback = true
 
+[databases]
+enabled = true
+prefer_remote = false
+timeout_seconds = 20
+retry_attempts = 1
+seed_fallback = true
+route_retrieval = true
+enabled_connectors = ["ncbi_gene", "ncbi_genbank", "ncbi_refseq", "ncbi_protein", "ncbi_blast", "geo", "uniprot", "ensembl", "ensembl_genomes", "pfam", "cdd", "pdb", "rfam", "kegg", "reactome", "eggnog", "string", "prosite", "panther", "arrayexpress", "noncode", "mirbase", "smart", "cath", "brenda", "cazy", "merops", "biogrid", "orthodb", "ucsc", "ena", "ddbj", "scop", "superfamily", "tigrfams", "biocyc", "oma"]
+
 [blast]
 enabled = true
 database_root = "data/blast"

@@ -39,6 +39,13 @@ def write_citation_outputs(output_dir: str | Path, citations: list[CitationRecor
     manuscript_dir.mkdir(parents=True, exist_ok=True)
     bib_path = manuscript_dir / "references.bib"
     json_path = manuscript_dir / "references.json"
+    md_path = manuscript_dir / "references.md"
     bib_path.write_text("\n".join(item.bibtex.strip() for item in citations) + "\n", encoding="utf-8")
     json_path.write_text(json.dumps(to_jsonable(citations), indent=2), encoding="utf-8")
-    return {"references_bib": str(bib_path), "references_json": str(json_path)}
+    md_path.write_text(
+        "# References\n\n"
+        + "\n".join(f"- {item.source_id}: {item.url or item.doi or 'no link available'}" for item in citations)
+        + "\n",
+        encoding="utf-8",
+    )
+    return {"references_bib": str(bib_path), "references_json": str(json_path), "references_md": str(md_path)}

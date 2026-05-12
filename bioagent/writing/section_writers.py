@@ -18,9 +18,7 @@ def draft_sections(
     drafts: list[SectionDraft] = []
     figure_paths = figure_paths or []
     for section in manuscript_plan.sections:
-        lines = [f"## {section.name}", ""]
-        lines.append(section.purpose)
-        lines.append("")
+        lines = [f"## {section.name}", "", section.purpose, ""]
         cited_sources: set[str] = set()
         used_claims: list[str] = []
         for claim_id in section.required_claims:
@@ -36,23 +34,11 @@ def draft_sections(
             suffix = f" [{', '.join(citation_labels)}]" if citation_labels else ""
             lines.append(f"- {claim.claim}{suffix}")
             used_claims.append(claim.claim_id)
-        if section.name == "Methods":
-            lines.extend(
-                [
-                    "",
-                    "The workflow prioritized online literature and database retrieval before deciding whether sequence-level execution was necessary.",
-                    f"Pipeline-needed decision: {pipeline_decision.get('reason', 'not recorded')}",
-                ]
-            )
-        if section.name == "Results" and figure_paths:
-            lines.extend(["", "Generated artifacts:", *[f"- {item}" for item in figure_paths]])
-        if section.name == "Conclusion":
-            lines.extend(
-                [
-                    "",
-                    f"In summary, the evidence assembled for {plan.central_question} supports a structured manuscript output while preserving explicit limitations.",
-                ]
-            )
+        if section.required_evidence:
+            lines.extend(["", "Required evidence:", *[f"- {item}" for item in section.required_evidence]])
+        if section.required_citations:
+            lines.extend(["", "Citations routed to this section:", *[f"- {item}" for item in section.required_citations]])
+        lines.extend(_section_specific_lines(section.name, plan.central_question, pipeline_decision, figure_paths, section.missing_information))
         drafts.append(
             SectionDraft(
                 section_name=section.name,
@@ -62,3 +48,39 @@ def draft_sections(
             )
         )
     return drafts
+
+
+def _section_specific_lines(
+    section_name: str,
+    question: str,
+    pipeline_decision: dict[str, object],
+    figure_paths: list[str],
+    missing_information: list[str],
+) -> list[str]:
+    lines: list[str] = []
+    if section_name == "Introduction":
+        lines.extend(["", f"This section narrows the framing to the supported research question: {question}."])
+    elif section_name == "Methods":
+        lines.extend(
+            [
+                "",
+                "The workflow prioritized online literature and routed database retrieval before deciding whether sequence-level execution was necessary.",
+                f"Pipeline-needed decision: {pipeline_decision.get('reason', 'not recorded')}",
+            ]
+        )
+    elif section_name == "Results":
+        if figure_paths:
+            lines.extend(["", "Generated artifacts:", *[f"- {item}" for item in figure_paths]])
+        lines.append("Reported results are constrained to the evidence and tool outputs captured in this run.")
+    elif section_name == "Discussion":
+        lines.extend(["", "Conflicting or lower-trust evidence is preserved explicitly and should inform the caution level of the discussion."])
+    elif section_name == "Conclusion":
+        lines.extend(
+            [
+                "",
+                f"In summary, the evidence assembled for {question} supports a structured manuscript output while preserving explicit limitations and next-step uncertainty.",
+            ]
+        )
+    if missing_information:
+        lines.extend(["", "Missing information or review notes:", *[f"- {item}" for item in missing_information]])
+    return lines

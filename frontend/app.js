@@ -5,6 +5,12 @@ const API = {
   events: (id) => `/v1/research/runs/${encodeURIComponent(id)}/events`,
   artifacts: (id) => `/v1/research/runs/${encodeURIComponent(id)}/artifacts`,
   download: (id) => `/v1/research/runs/${encodeURIComponent(id)}/download`,
+  sources: (id) => `/v1/research/runs/${encodeURIComponent(id)}/sources`,
+  claims: (id) => `/v1/research/runs/${encodeURIComponent(id)}/claims`,
+  citations: (id) => `/v1/research/runs/${encodeURIComponent(id)}/citations`,
+  evidenceGraph: (id) => `/v1/research/runs/${encodeURIComponent(id)}/evidence-graph`,
+  contradictions: (id) => `/v1/research/runs/${encodeURIComponent(id)}/contradictions`,
+  route: "/v1/tools/route",
 };
 
 let activeRunId = null;
@@ -26,7 +32,6 @@ form.addEventListener("submit", async (event) => {
 });
 
 document.querySelector("#refresh-history").addEventListener("click", loadHistory);
-
 document.querySelectorAll("[data-example]").forEach((button) => {
   button.addEventListener("click", () => {
     sampleInput.value = button.dataset.example || "";
@@ -63,7 +68,7 @@ async function submitRun() {
     }
     activeRunId = payload.run_id;
     setStatus("completed", `Run ${payload.run_id} completed.`);
-    renderRun(payload.run || payload.result);
+    await openRun(payload.run_id);
     await loadHistory();
   } catch (error) {
     setStatus("failed", error.message || "Run creation failed.");
@@ -83,15 +88,43 @@ async function loadHistory() {
 }
 
 async function openRun(runId) {
-  const response = await fetch(API.run(runId));
-  const payload = await response.json();
-  if (!response.ok) {
-    setStatus("failed", payload.error || "Unable to load run.");
-    return;
+  setStatus("running", `Loading run ${runId}...`);
+  try {
+    const [runRes, eventsRes, sourcesRes, claimsRes, citationsRes, graphRes, contradictionsRes] = await Promise.all([
+      fetch(API.run(runId)),
+      fetch(API.events(runId)),
+      fetch(API.sources(runId)),
+      fetch(API.claims(runId)),
+      fetch(API.citations(runId)),
+      fetch(API.evidenceGraph(runId)),
+      fetch(API.contradictions(runId)),
+    ]);
+
+    const run = await runRes.json();
+    const events = await safeJson(eventsRes);
+    const sources = await safeJson(sourcesRes);
+    const claims = await safeJson(claimsRes);
+    const citations = await safeJson(citationsRes);
+    const graph = await safeJson(graphRes);
+    const contradictions = await safeJson(contradictionsRes);
+
+    if (!runRes.ok) {
+      throw new Error(run.error || "Unable to load run.");
+    }
+    activeRunId = runId;
+    setStatus("completed", `Loaded run ${runId}.`);
+    renderRun(
+      run,
+      events.events || [],
+      sources.sources || [],
+      claims.claims || [],
+      citations.citations || [],
+      graph.evidence_graph || { nodes: [], edges: [] },
+      contradictions.contradictions || []
+    );
+  } catch (error) {
+    setStatus("failed", error.message || "Unable to load run.");
   }
-  activeRunId = runId;
-  setStatus("completed", `Loaded run ${runId}.`);
-  renderRun(payload);
 }
 
 function renderHistoryItem(run) {
@@ -106,14 +139,14 @@ function renderHistoryItem(run) {
   `;
 }
 
-function renderRun(run) {
+function renderRun(run, events, sources, claims, citations, graph, contradictions) {
   const state = run.state || {};
   const context = state.context || {};
   const artifacts = run.artifacts || {};
   const researchPlan = context.research_plan || {};
   const pipelineDecision = context.pipeline_decision || {};
-  const claims = context.claims || [];
-  const sources = context.sources || [];
+  const routePlan = context.database_route_plan || [];
+  const sectionDrafts = context.section_drafts || [];
 
   statusTitle.textContent = researchPlan.central_question || state.input_value || "Research Run";
   statusMessage.textContent = pipelineDecision.reason || "Run loaded.";
@@ -121,25 +154,78 @@ function renderRun(run) {
   resultContent.className = "result-content";
   resultContent.innerHTML = `
     <section class="result-block">
-      <h3>Research Plan</h3>
+      <h3>Run Dashboard</h3>
       <p><strong>Type:</strong> ${escapeHtml(researchPlan.paper_type || "n/a")}</p>
       <p><strong>Question:</strong> ${escapeHtml(researchPlan.central_question || state.input_value || "")}</p>
       <p><strong>Hypothesis:</strong> ${escapeHtml(researchPlan.hypothesis || "")}</p>
-    </section>
-    <section class="result-block">
-      <h3>Evidence</h3>
-      <p><strong>Sources:</strong> ${sources.length}</p>
-      <p><strong>Claims:</strong> ${claims.length}</p>
       <p><strong>Pipeline decision:</strong> ${escapeHtml(pipelineDecision.reason || "n/a")}</p>
     </section>
     <section class="result-block">
-      <h3>Artifacts</h3>
+      <h3>Tool Trace</h3>
+      <ul class="artifact-list">
+        ${events.slice(0, 8).map((event) => `<li><strong>${escapeHtml(event.event || "event")}</strong> ${escapeHtml(JSON.stringify(event.payload || {}))}</li>`).join("") || "<li>No events recorded.</li>"}
+      </ul>
+    </section>
+    <section class="result-block">
+      <h3>Database Results</h3>
+      <ul class="artifact-list">
+        ${routePlan.map((item) => `<li><strong>${escapeHtml(item.connector_name || "connector")}</strong>: ${escapeHtml(item.reason || "")}</li>`).join("") || "<li>No routed connectors recorded.</li>"}
+      </ul>
+    </section>
+    <section class="result-block">
+      <h3>Source Library</h3>
+      <p><strong>Sources:</strong> ${sources.length}</p>
+      <ul class="artifact-list">
+        ${sources.slice(0, 6).map((source) => `<li><strong>${escapeHtml(source.source_id)}</strong>: ${escapeHtml(source.title || "")}</li>`).join("")}
+      </ul>
+    </section>
+    <section class="result-block">
+      <h3>Claim Matrix</h3>
+      <p><strong>Claims:</strong> ${claims.length}</p>
+      <ul class="artifact-list">
+        ${claims.slice(0, 6).map((claim) => `<li><strong>${escapeHtml(claim.claim_id)}</strong>: ${escapeHtml(claim.claim || "")}</li>`).join("")}
+      </ul>
+    </section>
+    <section class="result-block">
+      <h3>Evidence Graph</h3>
+      <p><strong>Nodes:</strong> ${(graph.nodes || []).length} <strong>Edges:</strong> ${(graph.edges || []).length}</p>
+      <p><strong>Contradictions:</strong> ${contradictions.length}</p>
+    </section>
+    <section class="result-block">
+      <h3>Manuscript Outline</h3>
+      <ul class="artifact-list">
+        ${sectionDrafts.map((draft) => `<li>${escapeHtml(draft.section_name || "Section")} (${(draft.citations || []).length} citations)</li>`).join("") || "<li>No section drafts recorded.</li>"}
+      </ul>
+    </section>
+    <section class="result-block">
+      <h3>Figures and Tables</h3>
+      <ul class="artifact-list">
+        ${renderArtifact("Route plan", artifacts.route_plan)}
+        ${renderArtifact("Evidence graph", artifacts.evidence_graph)}
+        ${renderArtifact("Claims matrix", artifacts.claims)}
+      </ul>
+    </section>
+    <section class="result-block">
+      <h3>Validation Report</h3>
+      <ul class="artifact-list">
+        ${renderArtifact("Validation report", artifacts.validation_report)}
+        ${renderArtifact("Paper score", artifacts.paper_score)}
+        ${renderArtifact("Unsupported claims", artifacts.unsupported_claims)}
+        ${renderArtifact("Citation errors", artifacts.citation_errors)}
+        ${renderArtifact("Reproducibility check", artifacts.reproducibility_check)}
+      </ul>
+    </section>
+    <section class="result-block">
+      <h3>Artifact Downloads</h3>
       <ul class="artifact-list">
         ${renderArtifact("Markdown paper", artifacts.markdown)}
         ${renderArtifact("HTML paper", artifacts.html)}
-        ${renderArtifact("Validation report", artifacts.validation_report)}
-        ${renderArtifact("Claims matrix", artifacts.claims)}
+        ${renderArtifact("DOCX paper", artifacts.docx)}
+        ${renderArtifact("PDF paper", artifacts.pdf)}
         ${renderArtifact("Sources", artifacts.sources)}
+        ${renderArtifact("Citations", artifacts.citations)}
+        ${renderArtifact("Contradictions", artifacts.contradictions)}
+        ${renderArtifact("Debug bundle", artifacts.debug_bundle)}
         ${activeRunId ? `<li><a href="${API.download(activeRunId)}">Download bundle</a></li>` : ""}
       </ul>
     </section>
@@ -165,4 +251,12 @@ function escapeHtml(value) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+async function safeJson(response) {
+  try {
+    return await response.json();
+  } catch (_error) {
+    return {};
+  }
 }

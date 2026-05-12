@@ -259,6 +259,15 @@ class SourceRecord:
     used_for_claims: list[str] = field(default_factory=list)
     notes: str = ""
     source_tier: str = "Tier 3"
+    provider: str | None = None
+    database_name: str | None = None
+    evidence_level: str = "reference"
+    normalized_query: str | None = None
+    accessions: list[str] = field(default_factory=list)
+    retrieval_parameters: dict[str, Any] = field(default_factory=dict)
+    retrieved_at: str | None = None
+    version: str | None = None
+    source_claim_links: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -276,6 +285,15 @@ class SourceRecord:
             used_for_claims=list(raw.get("used_for_claims", []) or []),
             notes=str(raw.get("notes", "")),
             source_tier=str(raw.get("source_tier", "Tier 3")),
+            provider=raw.get("provider"),
+            database_name=raw.get("database_name"),
+            evidence_level=str(raw.get("evidence_level", "reference")),
+            normalized_query=raw.get("normalized_query"),
+            accessions=list(raw.get("accessions", []) or []),
+            retrieval_parameters=dict(raw.get("retrieval_parameters", {}) or {}),
+            retrieved_at=raw.get("retrieved_at"),
+            version=raw.get("version"),
+            source_claim_links=list(raw.get("source_claim_links", []) or []),
             metadata=dict(raw.get("metadata", {}) or {}),
         )
 
@@ -285,6 +303,7 @@ class ClaimRecord:
     claim_id: str
     claim: str
     supporting_sources: list[str] = field(default_factory=list)
+    contradicting_sources: list[str] = field(default_factory=list)
     evidence_type: str = "literature"
     confidence: str = "medium"
     paper_section: str = "Introduction"
@@ -296,6 +315,7 @@ class ClaimRecord:
             claim_id=str(raw.get("claim_id", "")),
             claim=str(raw.get("claim", "")),
             supporting_sources=list(raw.get("supporting_sources", []) or []),
+            contradicting_sources=list(raw.get("contradicting_sources", []) or []),
             evidence_type=str(raw.get("evidence_type", "literature")),
             confidence=str(raw.get("confidence", "medium")),
             paper_section=str(raw.get("paper_section", "Introduction")),
@@ -328,9 +348,12 @@ class ManuscriptSectionPlan:
     purpose: str
     required_claims: list[str] = field(default_factory=list)
     required_sources: list[str] = field(default_factory=list)
+    required_evidence: list[str] = field(default_factory=list)
+    required_citations: list[str] = field(default_factory=list)
     required_pipeline_outputs: list[str] = field(default_factory=list)
     required_figures: list[str] = field(default_factory=list)
     required_limitations: list[str] = field(default_factory=list)
+    missing_information: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -350,9 +373,12 @@ class ManuscriptPlan:
                     purpose=str(item.get("purpose", "")),
                     required_claims=list(item.get("required_claims", []) or []),
                     required_sources=list(item.get("required_sources", []) or []),
+                    required_evidence=list(item.get("required_evidence", []) or []),
+                    required_citations=list(item.get("required_citations", []) or []),
                     required_pipeline_outputs=list(item.get("required_pipeline_outputs", []) or []),
                     required_figures=list(item.get("required_figures", []) or []),
                     required_limitations=list(item.get("required_limitations", []) or []),
+                    missing_information=list(item.get("missing_information", []) or []),
                 )
                 for item in (raw.get("sections", []) or [])
             ],
@@ -389,6 +415,21 @@ class PaperValidationReport:
     checks: list[dict[str, Any]] = field(default_factory=list)
     score: dict[str, Any] = field(default_factory=dict)
     summary: str = ""
+
+
+@dataclass
+class EvidenceGraph:
+    nodes: list[dict[str, Any]] = field(default_factory=list)
+    edges: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
+class ContradictionRecord:
+    claim_id: str
+    supporting_sources: list[str] = field(default_factory=list)
+    contradicting_sources: list[str] = field(default_factory=list)
+    preferred_sources: list[str] = field(default_factory=list)
+    rationale: str = ""
 
 
 def to_jsonable(value: Any) -> Any:

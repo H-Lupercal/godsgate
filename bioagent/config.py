@@ -28,6 +28,58 @@ class RetrievalSettings:
 
 
 @dataclass
+class DatabaseSettings:
+    enabled: bool = True
+    prefer_remote: bool = False
+    timeout_seconds: int = 20
+    retry_attempts: int = 1
+    seed_fallback: bool = True
+    route_retrieval: bool = True
+    enabled_connectors: list[str] = field(
+        default_factory=lambda: [
+            "ncbi_gene",
+            "ncbi_genbank",
+            "ncbi_refseq",
+            "ncbi_protein",
+            "ncbi_blast",
+            "geo",
+            "uniprot",
+            "ensembl",
+            "ensembl_genomes",
+            "pfam",
+            "cdd",
+            "pdb",
+            "rfam",
+            "kegg",
+            "reactome",
+            "eggnog",
+            "string",
+            "prosite",
+            "panther",
+            "arrayexpress",
+            "noncode",
+            "mirbase",
+            "smart",
+            "cath",
+            "brenda",
+            "cazy",
+            "merops",
+            "biogrid",
+            "orthodb",
+            "ucsc",
+            "ena",
+            "ddbj",
+            "scop",
+            "superfamily",
+            "tigrfams",
+            "biocyc",
+            "oma",
+        ]
+    )
+    trust_overrides: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass
 class BlastSettings:
     enabled: bool = True
     database_root: str = "data/blast"
@@ -72,6 +124,7 @@ class OllamaSettings:
 class Settings:
     pipeline: PipelineSettings = field(default_factory=PipelineSettings)
     retrieval: RetrievalSettings = field(default_factory=RetrievalSettings)
+    databases: DatabaseSettings = field(default_factory=DatabaseSettings)
     blast: BlastSettings = field(default_factory=BlastSettings)
     domains: DomainSettings = field(default_factory=DomainSettings)
     alignment: AlignmentSettings = field(default_factory=AlignmentSettings)
@@ -87,6 +140,7 @@ class Settings:
         return cls(
             pipeline=PipelineSettings(**_filter_known_keys(PipelineSettings, raw.get("pipeline", {}))),
             retrieval=RetrievalSettings(**_filter_known_keys(RetrievalSettings, raw.get("retrieval", {}))),
+            databases=DatabaseSettings(**_filter_known_keys(DatabaseSettings, raw.get("databases", {}))),
             blast=BlastSettings(**_filter_known_keys(BlastSettings, raw.get("blast", {}))),
             domains=DomainSettings(**_filter_known_keys(DomainSettings, raw.get("domains", {}))),
             alignment=AlignmentSettings(**_filter_known_keys(AlignmentSettings, raw.get("alignment", {}))),
@@ -98,6 +152,7 @@ def settings_to_toml(settings: Settings) -> str:
     sections = {
         "pipeline": settings.pipeline.__dict__,
         "retrieval": settings.retrieval.__dict__,
+        "databases": settings.databases.__dict__,
         "blast": settings.blast.__dict__,
         "domains": settings.domains.__dict__,
         "alignment": settings.alignment.__dict__,
@@ -117,6 +172,11 @@ def _toml_value(value) -> str:
         return "true" if value else "false"
     if isinstance(value, (int, float)):
         return str(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml_value(item) for item in value) + "]"
+    if isinstance(value, dict):
+        parts = [f"{str(key)} = {_toml_value(item)}" for key, item in value.items()]
+        return "{ " + ", ".join(parts) + " }"
     if value is None:
         return '""'
     escaped = str(value).replace("\\", "\\\\").replace('"', '\\"')
