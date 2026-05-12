@@ -1,0 +1,19 @@
+[project]
+name = "protein-function-agent"
+version = "0.1.0"
+description = "Autonomous, evidence-traceable protein-function inference agent."
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "Inference workspace" }]
+dependencies = []
+
+[project.optional-dependencies]
+dev = []
+
+[project.scripts]
+protein-function-agent = "protein_function_agent.app.main:main"
+
+[tool.unittest]
+start-directory = "tests"
+pattern = "test_*.py"
+
