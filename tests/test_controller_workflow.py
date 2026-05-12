@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from bioagent.config import AlignmentSettings, BlastSettings, OllamaSettings, PipelineSettings, RetrievalSettings, Settings
+from bioagent.config import AlignmentSettings, BlastSettings, PipelineSettings, RetrievalSettings, Settings
 from bioagent.controller import AutonomousBioPipeline
 from bioagent.models import BlastHit, FunctionHypothesis, SequenceRecord, SequenceType
 
@@ -82,7 +82,6 @@ class ControllerWorkflowTests(unittest.TestCase):
                 retrieval=RetrievalSettings(enabled=False, remote_fallback=False),
                 blast=BlastSettings(enabled=False),
                 alignment=AlignmentSettings(enabled=True, preferred_program="mafft"),
-                ollama=OllamaSettings(enabled=False),
             )
             pipeline = AutonomousBioPipeline(settings)
             pipeline.homology = _FakeHomologyEngine()

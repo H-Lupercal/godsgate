@@ -3,9 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 import shutil
 
+from bioagent.agent.hermes_inference import HermesInferenceClient
 from bioagent.config import Settings
 from bioagent.models import EnvironmentCheck, to_jsonable
-from bioagent.utils import http_get_json, safe_http_call
 from bioagent.workflow import load_workflow
 
 
@@ -16,7 +16,7 @@ def validate_environment(settings: Settings, workflow_path: str | Path | None = 
     checks.extend(_check_blast(settings))
     checks.extend(_check_domains(settings))
     checks.extend(_check_alignment(settings))
-    checks.append(_check_ollama(settings))
+    checks.append(_check_hermes_inference(settings))
     if workflow_path is not None:
         checks.append(_check_workflow_file(workflow_path))
 
@@ -165,24 +165,20 @@ def _check_alignment(settings: Settings) -> list[EnvironmentCheck]:
     ]
 
 
-def _check_ollama(settings: Settings) -> EnvironmentCheck:
-    if not settings.ollama.enabled:
-        return EnvironmentCheck(name="ollama", status="skipped", required=False, detail="Ollama refinement is disabled.")
-
-    url = f"{settings.ollama.base_url}/api/tags"
-    payload = safe_http_call(http_get_json, url, timeout=settings.ollama.timeout_seconds)
-    if payload is not None:
+def _check_hermes_inference(settings: Settings) -> EnvironmentCheck:
+    probe = HermesInferenceClient(settings.hermes).readiness_probe()
+    if probe["ok"]:
         return EnvironmentCheck(
-            name="ollama",
+            name="hermes_inference",
             status="ok",
             required=False,
-            detail=f"Ollama responded at {settings.ollama.base_url}.",
+            detail=str(probe["detail"]),
         )
     return EnvironmentCheck(
-        name="ollama",
+        name="hermes_inference",
         status="warning",
         required=False,
-        detail=f"Ollama did not respond at {settings.ollama.base_url}; heuristic inference will still work.",
+        detail=str(probe["detail"]),
     )
 
 

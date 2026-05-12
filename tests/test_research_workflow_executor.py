@@ -5,7 +5,7 @@ import json
 import tempfile
 import unittest
 
-from bioagent.config import AlignmentSettings, BlastSettings, DomainSettings, OllamaSettings, PipelineSettings, RetrievalSettings, Settings
+from bioagent.config import AlignmentSettings, BlastSettings, DomainSettings, PipelineSettings, RetrievalSettings, Settings
 from bioagent.controller import AutonomousBioPipeline
 from bioagent.models import SequenceRecord, SequenceType
 
@@ -19,7 +19,6 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
                 blast=BlastSettings(enabled=False),
                 domains=DomainSettings(enabled=False),
                 alignment=AlignmentSettings(enabled=False),
-                ollama=OllamaSettings(enabled=False),
             )
             pipeline = AutonomousBioPipeline(settings)
 
@@ -54,7 +53,6 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
                 blast=BlastSettings(enabled=False),
                 domains=DomainSettings(enabled=False),
                 alignment=AlignmentSettings(enabled=False),
-                ollama=OllamaSettings(enabled=False),
             )
             pipeline = AutonomousBioPipeline(settings)
             pipeline.retrieval.resolve = lambda parsed, strategy=None, sources=None: SequenceRecord(

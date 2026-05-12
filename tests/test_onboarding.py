@@ -30,6 +30,9 @@ class OnboardingTests(unittest.TestCase):
 
             self.assertIn("environment", doctor)
             self.assertIn("workflow", doctor)
+            check_names = {item["name"] for item in doctor["environment"]["checks"]}
+            self.assertIn("hermes_inference", check_names)
+            self.assertNotIn("ollama", check_names)
             self.assertIn("suggested_commands", quickstart)
             self.assertEqual(quickstart["agent"], "hermes")
             self.assertIn("run", quickstart["suggested_commands"][1])
@@ -45,6 +48,9 @@ class OnboardingTests(unittest.TestCase):
             args = parser.parse_args(["run", "TP53"])
 
             self.assertEqual(settings.pipeline.default_agent, "hermes")
+            self.assertEqual(settings.hermes.base_url, "http://127.0.0.1:8000")
+            self.assertIn("[hermes]", config_path.read_text(encoding="utf-8"))
+            self.assertNotIn("[ollama]", config_path.read_text(encoding="utf-8"))
             self.assertEqual(args.agent, "hermes")
 
 

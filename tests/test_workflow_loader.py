@@ -13,6 +13,8 @@ class WorkflowLoaderTests(unittest.TestCase):
 
         self.assertEqual(openclaw.runtime, "openclaw")
         self.assertEqual(hermes.runtime, "hermes")
+        self.assertEqual(openclaw.llm.get("provider"), "hermes")
+        self.assertEqual(hermes.llm.get("provider"), "hermes")
         self.assertIn("homology_search", openclaw.execution.steps)
         self.assertIn("local_mirror", openclaw.retrieval.sources)
         self.assertIn("ncbi", hermes.retrieval.sources)

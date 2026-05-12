@@ -112,12 +112,12 @@ class AlignmentSettings:
 
 
 @dataclass
-class OllamaSettings:
+class HermesSettings:
     enabled: bool = True
-    base_url: str = "http://127.0.0.1:11434"
-    model: str = "qwen2.5:14b-instruct"
-    temperature: float = 0.1
+    base_url: str = "http://127.0.0.1:8000"
+    inference_path: str = "/v1/inference/function"
     timeout_seconds: int = 90
+    temperature: float = 0.1
 
 
 @dataclass
@@ -128,7 +128,7 @@ class Settings:
     blast: BlastSettings = field(default_factory=BlastSettings)
     domains: DomainSettings = field(default_factory=DomainSettings)
     alignment: AlignmentSettings = field(default_factory=AlignmentSettings)
-    ollama: OllamaSettings = field(default_factory=OllamaSettings)
+    hermes: HermesSettings = field(default_factory=HermesSettings)
 
     @classmethod
     def load(cls, path: str | Path | None = None) -> "Settings":
@@ -144,7 +144,7 @@ class Settings:
             blast=BlastSettings(**_filter_known_keys(BlastSettings, raw.get("blast", {}))),
             domains=DomainSettings(**_filter_known_keys(DomainSettings, raw.get("domains", {}))),
             alignment=AlignmentSettings(**_filter_known_keys(AlignmentSettings, raw.get("alignment", {}))),
-            ollama=OllamaSettings(**_filter_known_keys(OllamaSettings, raw.get("ollama", {}))),
+            hermes=HermesSettings(**_filter_known_keys(HermesSettings, raw.get("hermes", {}))),
         )
 
 
@@ -156,7 +156,7 @@ def settings_to_toml(settings: Settings) -> str:
         "blast": settings.blast.__dict__,
         "domains": settings.domains.__dict__,
         "alignment": settings.alignment.__dict__,
-        "ollama": settings.ollama.__dict__,
+        "hermes": settings.hermes.__dict__,
     }
     lines: list[str] = []
     for section_name, values in sections.items():

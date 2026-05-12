@@ -2,108 +2,14 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-import json
-import urllib.request
 
-from bioagent.config import OllamaSettings
+from bioagent.agent.hermes_inference import HermesInferenceClient
 from bioagent.models import AlignmentSummary, BlastHit, DomainAnnotation, FunctionHypothesis, SequenceRecord
-from bioagent.utils import extract_first_json_object
-
-
-@dataclass
-class OllamaReasoner:
-    settings: OllamaSettings
-
-    def infer(
-        self,
-        record: SequenceRecord,
-        hits: list[BlastHit],
-        domains: list[DomainAnnotation],
-        consensus_terms: list[str],
-        alignment_summary: AlignmentSummary | None = None,
-    ) -> FunctionHypothesis | None:
-        if not self.settings.enabled:
-            return None
-        prompt = self._build_prompt(record, hits, domains, consensus_terms, alignment_summary)
-        body = json.dumps(
-            {
-                "model": self.settings.model,
-                "prompt": prompt,
-                "stream": False,
-                "format": "json",
-                "options": {"temperature": self.settings.temperature},
-            }
-        ).encode("utf-8")
-        request = urllib.request.Request(
-            f"{self.settings.base_url}/api/generate",
-            data=body,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=self.settings.timeout_seconds) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-        except Exception:
-            return None
-        parsed = extract_first_json_object(payload.get("response", ""))
-        if not parsed or "hypothesis" not in parsed:
-            return None
-        rationale = parsed.get("rationale", [])
-        if isinstance(rationale, str):
-            rationale = [rationale]
-        next_steps = parsed.get("recommended_next_steps", [])
-        if isinstance(next_steps, str):
-            next_steps = [next_steps]
-        return FunctionHypothesis(
-            summary=parsed["hypothesis"],
-            confidence=float(parsed.get("confidence", 0.5)),
-            rationale=list(rationale),
-            supporting_terms=list(parsed.get("supporting_terms", consensus_terms)),
-            recommended_next_steps=list(next_steps),
-            source="ollama",
-        )
-
-    def _build_prompt(
-        self,
-        record: SequenceRecord,
-        hits: list[BlastHit],
-        domains: list[DomainAnnotation],
-        consensus_terms: list[str],
-        alignment_summary: AlignmentSummary | None,
-    ) -> str:
-        hit_lines = [
-            f"- {hit.accession}: {hit.description} | {hit.organism} | {hit.identity:.1f}% identity | {hit.coverage:.1f}% coverage | e={hit.evalue}"
-            for hit in hits[:8]
-        ]
-        domain_lines = [
-            f"- {domain.name}: {domain.description}"
-            for domain in domains[:8]
-        ]
-        alignment_line = "- none"
-        if alignment_summary:
-            alignment_line = (
-                f"- {alignment_summary.program} across {alignment_summary.sequence_count} sequences; "
-                f"aligned length={alignment_summary.aligned_length}; "
-                f"mean identity to query={alignment_summary.mean_identity_to_query:.2f}%"
-            )
-        return (
-            "You are inferring biological function for an unknown sequence.\n"
-            "Respond only as JSON with keys: hypothesis, confidence, rationale, supporting_terms, recommended_next_steps.\n\n"
-            f"Sequence type: {record.sequence_type.value}\n"
-            f"Organism: {record.organism or 'unknown'}\n"
-            f"Consensus terms: {', '.join(consensus_terms) or 'none'}\n"
-            f"Top hits:\n{chr(10).join(hit_lines) or '- none'}\n"
-            f"Domain evidence:\n{chr(10).join(domain_lines) or '- none'}\n"
-            f"Alignment evidence:\n{alignment_line}\n"
-        )
 
 
 @dataclass
 class FunctionInferenceEngine:
-    settings: OllamaSettings
-
-    def __post_init__(self) -> None:
-        self.reasoner = OllamaReasoner(self.settings)
+    hermes: HermesInferenceClient
 
     def infer(
         self,
@@ -114,7 +20,7 @@ class FunctionInferenceEngine:
         alignment_summary: AlignmentSummary | None = None,
     ) -> FunctionHypothesis:
         heuristic = self._heuristic_inference(record, hits, domains, consensus_terms, alignment_summary)
-        llm_result = self.reasoner.infer(record, hits, domains, consensus_terms, alignment_summary)
+        llm_result = self.hermes.infer(record, hits, domains, consensus_terms, alignment_summary)
         if not llm_result:
             return heuristic
         llm_result.confidence = round(max(0.0, min(1.0, (heuristic.confidence + llm_result.confidence) / 2)), 2)

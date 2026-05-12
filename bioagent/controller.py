@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from bioagent.agent.hermes import HermesAdapter
+from bioagent.agent.hermes_inference import HermesInferenceClient
 from bioagent.agent.openclaw import OpenClawAdapter
 from bioagent.config import Settings
 from bioagent.databases import build_database_service
@@ -34,7 +35,7 @@ class AutonomousBioPipeline:
             max_workers=max(self.settings.pipeline.parallel_workers, 1),
         )
         self.domains = DomainAnnotator(self.settings.domains)
-        self.inference = FunctionInferenceEngine(self.settings.ollama)
+        self.inference = FunctionInferenceEngine(HermesInferenceClient(self.settings.hermes))
         self.alignment = AlignmentController(self.settings.alignment)
 
     @classmethod

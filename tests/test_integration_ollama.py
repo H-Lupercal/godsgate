@@ -1,24 +1,23 @@
 from __future__ import annotations
 
-import json
 import unittest
-import urllib.error
-import urllib.request
+
+from bioagent.agent.hermes_inference import HermesInferenceClient
+from bioagent.config import HermesSettings
 
 
-class OllamaIntegrationTests(unittest.TestCase):
-    def test_ollama_tags_endpoint_responds_when_running(self) -> None:
-        url = "http://127.0.0.1:11434/api/tags"
-        request = urllib.request.Request(url)
-        try:
-            with urllib.request.urlopen(request, timeout=2) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
-            self.skipTest("Ollama not reachable on 127.0.0.1:11434")
-            return
-        self.assertIn("models", payload)
+class HermesInferenceIntegrationTests(unittest.TestCase):
+    def test_hermes_service_readiness_probe_reports_status(self) -> None:
+        probe = HermesInferenceClient(HermesSettings()).readiness_probe()
+        self.assertIn("ok", probe)
+        self.assertEqual(probe["provider"], "hermes")
+        self.assertIn("detail", probe)
+
+    def test_hermes_readiness_probe_reports_provider(self) -> None:
+        probe = HermesInferenceClient(HermesSettings()).readiness_probe()
+        self.assertIn("provider", probe)
+        self.assertIn("detail", probe)
 
 
 if __name__ == "__main__":
     unittest.main()
-

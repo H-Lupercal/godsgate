@@ -6,7 +6,7 @@ It is designed around your target stack:
 
 - `Hermes` as the primary default agent runtime
 - `OpenClaw` as an alternate supported agent runtime
-- `Ollama` for local reasoning
+- an external Hermes inference service for structured model-assisted tasks
 - local bioinformatics tools such as `BLAST+`, `MAFFT`, `Clustal Omega`, and optionally `HMMER`
 
 The repository gives you:
@@ -81,7 +81,7 @@ python3 -m bioagent.cli validate-run outputs/<run-id>
 - hit filtering, ranking, and heuristic classification
 - optional domain detection through `hmmscan` or keyword heuristics
 - alignment follow-up on low-confidence runs
-- heuristic function inference with optional Ollama refinement
+- heuristic function inference with optional Hermes service refinement
 - literature source collection, source summaries, claims matrix, citation map, contradictions, and evidence graph artifacts
 - Markdown + HTML manuscript compilation with optional DOCX/PDF conversion through `pandoc`
 - validation artifacts including unsupported claims, citation errors, and reproducibility checks
@@ -111,7 +111,7 @@ Each research-paper run now centers on these local artifacts:
 - local BLAST databases such as `nt` and `nr` for sequence-search capabilities
 - optional `hmmscan` + `Pfam-A.hmm` for domain annotation features
 - optional `mafft` or `clustalo` for alignment follow-up
-- a running local Ollama instance with your preferred model for local reasoning/inference
+- a reachable Hermes inference service configured in `[hermes]` for model-assisted function inference
 - your exact Hermes or OpenClaw workflow schema if it differs from the example manifests in `configs/`
 
 ## Notes On "Fully Local"

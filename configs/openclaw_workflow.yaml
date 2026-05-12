@@ -3,9 +3,9 @@ runtime: openclaw
 mode: autonomous
 entrypoint: bioagent.cli:main
 llm:
-  provider: ollama
-  model: qwen2.5:14b-instruct
-  base_url: http://127.0.0.1:11434
+  provider: hermes
+  mode: http_json
+  task: function_inference
 prompt:
   system_prompt_file: prompts/openclaw_system_prompt.txt
 state:

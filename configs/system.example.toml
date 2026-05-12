@@ -49,9 +49,9 @@ mafft_bin = "mafft"
 clustalo_bin = "clustalo"
 preferred_program = "mafft"
 
-[ollama]
+[hermes]
 enabled = true
-base_url = "http://127.0.0.1:11434"
-model = "qwen2.5:14b-instruct"
-temperature = 0.1
+base_url = "http://127.0.0.1:8000"
+inference_path = "/v1/inference/function"
 timeout_seconds = 90
+temperature = 0.1
