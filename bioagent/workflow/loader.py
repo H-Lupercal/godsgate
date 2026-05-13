@@ -25,64 +25,108 @@ def load_workflow(path: str | Path) -> WorkflowConfig:
 
 def _fallback_yaml_mapping(text: str) -> dict:
     # Minimal fallback for the repo's hand-authored workflow files when PyYAML is unavailable.
-    # Supports JSON as a strict subset and otherwise a narrow indentation-based mapping/list format.
+    # Supports JSON as a strict subset and otherwise an indentation-based mapping/list format.
     stripped = text.strip()
     if not stripped:
         return {}
     if stripped.startswith("{"):
         return json.loads(stripped)
-    result: dict[str, object] = {}
-    stack: list[tuple[int, object]] = [(-1, result)]
-    key_stack: list[str | None] = [None]
+    lines: list[tuple[int, str]] = []
     for raw_line in text.splitlines():
         if not raw_line.strip() or raw_line.lstrip().startswith("#"):
             continue
         indent = len(raw_line) - len(raw_line.lstrip(" "))
-        line = raw_line.strip()
-        while len(stack) > 1 and indent <= stack[-1][0]:
-            stack.pop()
-            key_stack.pop()
-        parent = stack[-1][1]
-        if line.startswith("- "):
-            value = _parse_scalar(line[2:].strip())
-            if not isinstance(parent, list):
-                new_list: list[object] = []
-                owner = stack[-2][1]
-                owner_key = key_stack[-1]
-                if isinstance(owner, dict) and owner_key is not None:
-                    owner[owner_key] = new_list
-                    stack[-1] = (stack[-1][0], new_list)
-                    parent = new_list
-                else:
-                    raise ValueError("Unsupported YAML fallback structure.")
-            parent.append(value)
+        lines.append((indent, raw_line.strip()))
+    parsed, index = _parse_block(lines, 0)
+    if index != len(lines):
+        raise ValueError("Fallback YAML parser did not consume the entire document.")
+    if not isinstance(parsed, dict):
+        raise ValueError("Fallback YAML parser requires a top-level mapping.")
+    return parsed
+
+
+def _parse_block(lines: list[tuple[int, str]], index: int) -> tuple[object, int]:
+    if index >= len(lines):
+        return {}, index
+    indent, content = lines[index]
+    if content.startswith("- "):
+        return _parse_list(lines, index, indent)
+    return _parse_mapping(lines, index, indent)
+
+
+def _parse_mapping(lines: list[tuple[int, str]], index: int, indent: int) -> tuple[dict[str, object], int]:
+    result: dict[str, object] = {}
+    while index < len(lines):
+        line_indent, content = lines[index]
+        if line_indent < indent:
+            break
+        if line_indent > indent:
+            raise ValueError("Unsupported YAML fallback mapping parent.")
+        if content.startswith("- "):
+            break
+        key, has_value, raw_value = _split_mapping_entry(content)
+        index += 1
+        if has_value:
+            result[key] = _parse_scalar(raw_value)
             continue
-        if ":" not in line:
-            raise ValueError("Fallback YAML parser could not parse line: " + line)
-        key, raw_value = line.split(":", 1)
-        key = key.strip()
-        raw_value = raw_value.strip()
-        if raw_value == "":
-            next_container: object = {}
-            if isinstance(parent, dict):
-                parent[key] = next_container
-            else:
-                raise ValueError("Unsupported YAML fallback mapping parent.")
-            stack.append((indent, next_container))
-            key_stack.append(key)
-            continue
-        if raw_value == "[]":
-            value = []
-        elif raw_value == "{}":
-            value = {}
+        if index < len(lines) and lines[index][0] > indent:
+            value, index = _parse_block(lines, index)
         else:
-            value = _parse_scalar(raw_value)
-        if isinstance(parent, dict):
-            parent[key] = value
-            if isinstance(value, (dict, list)):
-                stack.append((indent, value))
-                key_stack.append(key)
-    return result
+            value = {}
+        result[key] = value
+    return result, index
+
+
+def _parse_list(lines: list[tuple[int, str]], index: int, indent: int) -> tuple[list[object], int]:
+    result: list[object] = []
+    while index < len(lines):
+        line_indent, content = lines[index]
+        if line_indent < indent:
+            break
+        if line_indent > indent:
+            raise ValueError("Unsupported YAML fallback list parent.")
+        if not content.startswith("- "):
+            break
+        item_text = content[2:].strip()
+        index += 1
+        if not item_text:
+            if index < len(lines) and lines[index][0] > indent:
+                value, index = _parse_block(lines, index)
+            else:
+                value = None
+            result.append(value)
+            continue
+        if _looks_like_mapping_entry(item_text):
+            key, has_value, raw_value = _split_mapping_entry(item_text)
+            item: dict[str, object] = {}
+            if has_value:
+                item[key] = _parse_scalar(raw_value)
+            else:
+                if index < len(lines) and lines[index][0] > indent:
+                    value, index = _parse_block(lines, index)
+                else:
+                    value = {}
+                item[key] = value
+            if index < len(lines) and lines[index][0] > indent:
+                extra, index = _parse_mapping(lines, index, lines[index][0])
+                item.update(extra)
+            result.append(item)
+            continue
+        result.append(_parse_scalar(item_text))
+    return result, index
+
+
+def _looks_like_mapping_entry(value: str) -> bool:
+    return value.endswith(":") or ": " in value
+
+
+def _split_mapping_entry(value: str) -> tuple[str, bool, str]:
+    if ":" not in value:
+        raise ValueError("Fallback YAML parser could not parse line: " + value)
+    key, raw_value = value.split(":", 1)
+    key = key.strip()
+    raw_value = raw_value.strip()
+    return key, raw_value != "", raw_value
 
 
 def _parse_scalar(value: str):
