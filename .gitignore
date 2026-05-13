@@ -123,6 +123,7 @@ pipeline_example/SRR6345617/
 # Temp files
 *.tmp
 *.temp
+tmp_covacc_run.py
 
 # Bioinformatics installer/runtime leftovers
 Miniconda3-latest-Linux-x86_64.sh
