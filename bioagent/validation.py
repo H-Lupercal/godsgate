@@ -5,6 +5,7 @@ import shutil
 
 from bioagent.agent.hermes_inference import HermesInferenceClient
 from bioagent.config import Settings
+from bioagent.integrations.galaxy import GalaxyClient
 from bioagent.models import EnvironmentCheck, to_jsonable
 from bioagent.workflow import load_workflow
 
@@ -17,6 +18,8 @@ def validate_environment(settings: Settings, workflow_path: str | Path | None = 
     checks.extend(_check_domains(settings))
     checks.extend(_check_alignment(settings))
     checks.append(_check_hermes_inference(settings))
+    checks.append(_check_pandoc())
+    checks.append(_check_galaxy(settings))
     if workflow_path is not None:
         checks.append(_check_workflow_file(workflow_path))
 
@@ -97,7 +100,7 @@ def _check_blast(settings: Settings) -> list[EnvironmentCheck]:
                     status="ok" if present else "warning",
                     required=False,
                     detail=(
-                        f"Detected BLAST database files for '{db_name}' under {blast_root}."
+                        f"Detected BLAST database files for '{db_name}' under {blast_root}; local BLAST is query-ready."
                         if present
                         else f"No BLAST database files detected for '{db_name}' under {blast_root}. "
                         f"Run `bioagent datasets blast --database {db_name} --install` to bootstrap when update_blastdb.pl is available."
@@ -177,6 +180,33 @@ def _check_hermes_inference(settings: Settings) -> EnvironmentCheck:
     return EnvironmentCheck(
         name="hermes_inference",
         status="warning",
+        required=False,
+        detail=str(probe["detail"]),
+    )
+
+
+def _check_pandoc() -> EnvironmentCheck:
+    resolved = shutil.which("pandoc")
+    if resolved:
+        return EnvironmentCheck(
+            name="pandoc",
+            status="ok",
+            required=False,
+            detail=f"Resolved pandoc to {resolved}; DOCX/PDF export is available when requested.",
+        )
+    return EnvironmentCheck(
+        name="pandoc",
+        status="warning",
+        required=False,
+        detail="pandoc is not available in PATH; Markdown/HTML will still work, but DOCX/PDF export will not.",
+    )
+
+
+def _check_galaxy(settings: Settings) -> EnvironmentCheck:
+    probe = GalaxyClient(settings.galaxy).readiness_probe()
+    return EnvironmentCheck(
+        name="galaxy",
+        status="ok" if probe["ok"] else ("skipped" if not settings.galaxy.enabled else "warning"),
         required=False,
         detail=str(probe["detail"]),
     )

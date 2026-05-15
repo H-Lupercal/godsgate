@@ -38,9 +38,15 @@ def validate_citations(citations, claims: list[ClaimRecord]) -> dict[str, object
 
 def validate_methods(sources: list[SourceRecord], database_raw_results: list[dict[str, object]]) -> dict[str, object]:
     missing_versions = [source.source_id for source in sources if source.database_name and not (source.version or source.metadata.get("version"))]
+    placeholder_sources = [
+        source.source_id
+        for source in sources
+        if source.source_type == "database" and bool(source.metadata.get("seed_only") or source.metadata.get("resolution_status") == "placeholder")
+    ]
     return {
-        "passed": len(missing_versions) <= max(1, len(sources) // 2),
+        "passed": not placeholder_sources and len(missing_versions) <= max(1, len(sources) // 2),
         "missing_versions": missing_versions,
+        "placeholder_sources": placeholder_sources,
         "database_result_count": len(database_raw_results),
     }
 
@@ -96,6 +102,7 @@ def build_finish_validation_report(
     reproducibility_check: dict[str, object],
     style_check: dict[str, object],
     converter_error: str | None,
+    converter_required: bool = False,
 ) -> PaperValidationReport:
     checks = [
         {"name": "claims_supported", "passed": bool(claim_check.get("passed"))},
@@ -105,7 +112,7 @@ def build_finish_validation_report(
         {"name": "limitations_present", "passed": bool(limitations_check.get("passed"))},
         {"name": "reproducibility_complete", "passed": bool(reproducibility_check.get("passed"))},
         {"name": "style_within_range", "passed": bool(style_check.get("passed"))},
-        {"name": "docx_pdf_converter_available", "passed": converter_error is None},
+        {"name": "docx_pdf_converter_available", "passed": (converter_error is None) if converter_required else True},
     ]
     score = {
         "scientific_accuracy": 0.95 if claim_check.get("passed") else 0.4,
@@ -136,6 +143,7 @@ def write_extended_validation_outputs(
     unsupported_path = quality_dir / "unsupported_claims.json"
     citation_errors_path = quality_dir / "citation_errors.json"
     reproducibility_path = quality_dir / "reproducibility_check.json"
+    submission_path = quality_dir / "submission_readiness.json"
     unsupported_path.write_text(json.dumps(to_jsonable(claim_check.get("unsupported_claims", [])), indent=2), encoding="utf-8")
     citation_errors_path.write_text(
         json.dumps(
@@ -150,8 +158,22 @@ def write_extended_validation_outputs(
         encoding="utf-8",
     )
     reproducibility_path.write_text(json.dumps(to_jsonable(reproducibility_check), indent=2), encoding="utf-8")
+    submission_path.write_text(
+        json.dumps(
+            to_jsonable(
+                {
+                    "submission_ready": bool(report.passed),
+                    "blocking_checks": [item["name"] for item in report.checks if not item["passed"] and item["name"] != "docx_pdf_converter_available"],
+                    "summary": report.summary,
+                }
+            ),
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     return {
         "unsupported_claims": str(unsupported_path),
         "citation_errors": str(citation_errors_path),
         "reproducibility_check": str(reproducibility_path),
+        "submission_readiness": str(submission_path),
     }

@@ -7,6 +7,7 @@ from pathlib import Path
 import json
 
 from bioagent.integrations.alignment import AlignmentUnavailableError
+from bioagent.integrations.blast import BlastPrerequisiteError
 from bioagent.export.repo_packager import package_repo_export
 from bioagent.figures.evidence_summary import generate_evidence_summary_figure
 from bioagent.figures.table_renderer import generate_tables
@@ -30,6 +31,7 @@ from bioagent.models import (
     to_jsonable,
 )
 from bioagent.pipeline.alignment_analysis import summarize_alignment_output
+from bioagent.pipeline.domains import DomainPrerequisiteError
 from bioagent.pipeline.hit_analysis import analyze_hits
 from bioagent.pipeline.input_parser import parse_input
 from bioagent.pipeline.preprocessing import preprocess_sequence
@@ -50,6 +52,7 @@ from bioagent.research import (
     write_source_outputs,
 )
 from bioagent.research.evidence_graph import write_evidence_artifacts
+from bioagent.research.execution import build_capability_status, decide_execution_mode, write_execution_artifacts
 from bioagent.research.validators import (
     build_finish_validation_report,
     validate_citations,
@@ -100,6 +103,9 @@ class WorkflowContext:
     style_profile: dict[str, object] | None = None
     style_report: dict[str, object] | None = None
     pipeline_decision: dict[str, object] | None = None
+    execution_decision: dict[str, object] | None = None
+    capability_status: dict[str, object] = field(default_factory=dict)
+    galaxy_jobs: list[dict[str, object]] = field(default_factory=list)
     figure_plans: list[FigurePlan] = field(default_factory=list)
     table_plans: list[TablePlan] = field(default_factory=list)
     generated_figures: list[str] = field(default_factory=list)
@@ -134,6 +140,8 @@ class WorkflowExecutor:
         context.runtime_options = dict(runtime_options or {})
         if context.runtime_options:
             context.state_store.set_context("runtime_options", context.runtime_options)
+        context.capability_status = build_capability_status(self.pipeline.settings)
+        context.state_store.set_context("capability_status", context.capability_status)
 
         while context.pending_steps:
             step_name = context.pending_steps.pop(0)
@@ -185,6 +193,7 @@ class WorkflowExecutor:
             context.state_store.ensure_subdir("manuscript")
             context.state_store.ensure_subdir("supplement")
             context.state_store.ensure_subdir("quality_checks")
+            context.state_store.ensure_subdir("environment")
             return context
 
         state_store = StateStore.load(resume_state_path)
@@ -335,6 +344,7 @@ class WorkflowExecutor:
 
     def _step_homology_search(self, context: WorkflowContext) -> dict[str, object]:
         plan = self._build_homology_plan(context)
+        self.pipeline.ensure_homology_plan_ready(plan)
         context.homology = self.pipeline.homology.search_plan(plan, context.workflow.homology.relaxed_filters)
         context.state_store.set_context("homology", context.homology)
         return {
@@ -432,10 +442,13 @@ class WorkflowExecutor:
             online_first=bool(runtime_options.get("online_first", policy.get("online_first", True))),
             allow_code_generation=bool(runtime_options.get("allow_code_generation", policy.get("generate_new_code_by_default", False))),
         )
+        context.execution_decision = decide_execution_mode(context.raw_input, context.research_plan, self.pipeline.settings)
         context.state_store.set_context("research_plan", context.research_plan)
+        context.state_store.set_context("execution_decision", context.execution_decision)
         return {
             "paper_type": context.research_plan.paper_type,
             "target_length": context.research_plan.target_length,
+            "execution_mode": context.execution_decision.get("execution_mode"),
             "event_name": "research_plan_created",
         }
 
@@ -450,7 +463,12 @@ class WorkflowExecutor:
         bundle = build_database_evidence_bundle(context.raw_input, settings=self.pipeline.settings)
         context.database_route_plan = [to_jsonable(item) for item in route_plan]
         context.database_raw_results = bundle.raw_results
-        for source in bundle.source_records or build_database_sources(context.raw_input, settings=self.pipeline.settings):
+        fallback_sources: list[SourceRecord] = []
+        if not bundle.source_records and self.pipeline.settings.databases.seed_fallback:
+            fallback_sources = build_database_sources(context.raw_input, settings=self.pipeline.settings)
+        for source in bundle.source_records or fallback_sources:
+            if source.database_name and not source.version:
+                source.version = str(source.metadata.get("version") or "current_snapshot")
             if source.source_id not in existing:
                 context.sources.append(source)
         for claim in bundle.claim_records:
@@ -479,11 +497,14 @@ class WorkflowExecutor:
         return {"summary_count": len(context.source_summaries), "event_name": "evidence_extracted"}
 
     def _step_claim_graph_creation(self, context: WorkflowContext) -> dict[str, object]:
-        context.pipeline_decision = decide_pipeline_need(context.raw_input, context.research_plan or build_research_plan(context.raw_input))
+        context.pipeline_decision = context.execution_decision or decide_pipeline_need(
+            context.raw_input,
+            context.research_plan or build_research_plan(context.raw_input),
+        )
         context.claims = build_claims_matrix(
             context.research_plan or build_research_plan(context.raw_input),
             context.sources,
-            pipeline_used=bool(context.pipeline_decision.get("needs_pipeline")),
+            pipeline_used=bool((context.execution_decision or context.pipeline_decision or {}).get("needs_pipeline")),
         )
         context.citations = build_citations(context.sources, context.claims)
         claim_paths = write_claim_outputs(context.state_store.state.output_dir, context.claims)
@@ -500,22 +521,56 @@ class WorkflowExecutor:
         return {"claim_count": len(context.claims), "event_name": "claim_extracted"}
 
     def _step_decide_if_pipeline_needed(self, context: WorkflowContext) -> dict[str, object]:
-        if context.pipeline_decision is None:
-            context.pipeline_decision = decide_pipeline_need(context.raw_input, context.research_plan or build_research_plan(context.raw_input))
+        if context.execution_decision is None:
+            context.execution_decision = decide_execution_mode(
+                context.raw_input,
+                context.research_plan or build_research_plan(context.raw_input),
+                self.pipeline.settings,
+            )
+        context.pipeline_decision = context.execution_decision
+        artifact_paths = write_execution_artifacts(
+            context.state_store.state.output_dir,
+            execution_decision=context.execution_decision,
+            capability_status=context.capability_status,
+            galaxy_jobs=context.galaxy_jobs,
+        )
         context.state_store.set_context("pipeline_decision", context.pipeline_decision)
+        context.state_store.set_context("execution_artifacts", artifact_paths)
         return {
-            "needs_pipeline": bool(context.pipeline_decision.get("needs_pipeline")),
-            "reason": str(context.pipeline_decision.get("reason", "")),
-            "event_name": "pipeline_needed" if context.pipeline_decision.get("needs_pipeline") else "pipeline_skipped",
+            "needs_pipeline": bool(context.execution_decision.get("needs_pipeline")),
+            "reason": str(context.execution_decision.get("reason", "")),
+            "execution_mode": str(context.execution_decision.get("execution_mode", "literature_only")),
+            "event_name": "pipeline_needed" if context.execution_decision.get("needs_pipeline") else "pipeline_skipped",
         }
 
     def _step_run_existing_pipeline_if_needed(self, context: WorkflowContext) -> dict[str, object]:
-        if not context.pipeline_decision or not context.pipeline_decision.get("needs_pipeline"):
+        if not context.execution_decision or not context.execution_decision.get("needs_pipeline"):
             analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
             skipped_path = analysis_dir / "pipeline_state.json"
-            skipped_path.write_text(json.dumps({"skipped": True, "reason": context.pipeline_decision or {}}, indent=2), encoding="utf-8")
+            skipped_path.write_text(json.dumps({"skipped": True, "reason": context.execution_decision or {}}, indent=2), encoding="utf-8")
             return {"skipped": True, "event_name": "pipeline_skipped"}
+        if context.execution_decision.get("execution_mode") == "blocked":
+            raise RuntimeError("; ".join(context.execution_decision.get("blocking_issues", [])) or "pipeline blocked by missing prerequisites")
         analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
+        if context.execution_decision.get("route") == "galaxy_pipeline":
+            handle = self.pipeline.submit_galaxy_job(
+                "blastp",
+                {"query": context.raw_input},
+                str(analysis_dir / "galaxy"),
+                history_name=f"godsgate-{context.state_store.state.run_id}",
+            )
+            context.galaxy_jobs.append(handle)
+            write_execution_artifacts(
+                context.state_store.state.output_dir,
+                execution_decision=context.execution_decision,
+                capability_status=context.capability_status,
+                galaxy_jobs=context.galaxy_jobs,
+            )
+            (analysis_dir / "pipeline_state.json").write_text(
+                json.dumps({"skipped": False, "mode": "galaxy_pipeline", "galaxy_job": handle}, indent=2),
+                encoding="utf-8",
+            )
+            return {"skipped": False, "mode": "galaxy_pipeline", "job_id": handle.get("job_id"), "event_name": "pipeline_started"}
         parsed = parse_input(context.raw_input)
         record = self.pipeline.retrieval.resolve(parsed, strategy=context.workflow.retrieval.strategy, sources=context.workflow.retrieval.sources)
         preprocessing = preprocess_sequence(record)
@@ -524,14 +579,19 @@ class WorkflowExecutor:
         try:
             hits = self.pipeline.run_blast(record.sequence, record.sequence_type.value)
         except Exception as exc:
+            if isinstance(exc, BlastPrerequisiteError):
+                raise
             errors.append(str(exc))
         domains: list[DomainAnnotation] = []
         try:
             descriptions = [hit.description for hit in hits[:5]]
             domains = self.pipeline.annotate_domains(record.sequence, descriptions)
         except Exception as exc:
+            if isinstance(exc, DomainPrerequisiteError):
+                raise
             errors.append(str(exc))
         summary = {
+            "mode": "local_pipeline",
             "record": to_jsonable(record),
             "preprocessing": preprocessing,
             "top_hits": to_jsonable(hits[:5]),
@@ -551,7 +611,7 @@ class WorkflowExecutor:
             encoding="utf-8",
         )
         context.state_store.set_context("analysis_pipeline_summary", summary)
-        return {"skipped": False, "hit_count": len(hits), "event_name": "pipeline_started"}
+        return {"skipped": False, "mode": "local_pipeline", "hit_count": len(hits), "event_name": "pipeline_started"}
 
     def _step_figure_table_planning(self, context: WorkflowContext) -> dict[str, object]:
         analysis_dir = Path(context.state_store.state.output_dir) / "analysis"
@@ -616,7 +676,11 @@ class WorkflowExecutor:
             )
         context.section_drafts = rewritten
         combined_text = "\n".join(item.content for item in context.section_drafts)
-        context.style_report = check_style_drift(combined_text, context.style_profile)
+        context.style_report = check_style_drift(
+            combined_text,
+            context.style_profile,
+            max_drift=float(context.runtime_options.get("style_max_drift", context.workflow.policy.get("style_max_drift", 8.0))),
+        )
         style_paths = write_style_profile(context.state_store.state.output_dir, context.style_profile, context.style_report)
         context.state_store.set_context("style_paths", style_paths)
         return {"style_profile": style_paths["style_profile"], "event_name": "style_rewritten"}
@@ -642,6 +706,7 @@ class WorkflowExecutor:
             reproducibility_check=reproducibility_check,
             style_check=style_check,
             converter_error=None,
+            converter_required=self._converter_required(context),
         )
         validation_paths = write_validation_outputs(context.state_store.state.output_dir, context.validation_report)
         extended_paths = write_extended_validation_outputs(
@@ -653,6 +718,9 @@ class WorkflowExecutor:
         )
         context.state_store.set_context("claim_check", context.claim_check)
         context.state_store.set_context("validation_paths", {**validation_paths, **extended_paths})
+        context.paper_outputs["submission_ready"] = bool(context.validation_report.passed)
+        context.paper_outputs["execution_mode"] = str((context.execution_decision or {}).get("execution_mode", "literature_only"))
+        context.state_store.set_context("paper_outputs", context.paper_outputs)
         return {
             "unsupported_claims": len(context.claim_check.get("unsupported_claims", [])),
             "event_name": "validation_passed" if context.claim_check.get("passed") else "validation_failed",
@@ -681,6 +749,7 @@ class WorkflowExecutor:
                 reproducibility_check=reproducibility_check,
                 style_check=style_check,
                 converter_error=outputs.get("converter_error"),
+                converter_required=self._converter_required(context),
             )
             write_validation_outputs(context.state_store.state.output_dir, context.validation_report)
             write_extended_validation_outputs(
@@ -691,6 +760,8 @@ class WorkflowExecutor:
                 reproducibility_check=reproducibility_check,
             )
         context.paper_outputs.update(outputs)
+        context.paper_outputs["submission_ready"] = bool(context.validation_report.passed) if context.validation_report else False
+        context.paper_outputs["execution_mode"] = str((context.execution_decision or {}).get("execution_mode", "literature_only"))
         context.state_store.state.report_path = str(outputs.get("markdown"))
         context.state_store.set_context("paper_outputs", context.paper_outputs)
         context.state_store.set_context("report_paths", {"markdown": outputs.get("markdown"), "html": outputs.get("html")})
@@ -705,7 +776,7 @@ class WorkflowExecutor:
         tool_versions_path = supplement_dir / "tool_versions.md"
         methods_path.write_text(
             "# Supplementary Methods\n\n"
-            "This run used an online-first retrieval strategy, ranked sources by trust tier, preserved contradiction metadata, and only invoked pipeline analysis when the request was sequence-oriented.\n",
+            "This run used an online-first retrieval strategy, ranked sources by trust tier, preserved contradiction metadata, and invoked local or Galaxy analysis when the execution router classified the request as computational.\n",
             encoding="utf-8",
         )
         data_path.write_text(
@@ -759,6 +830,12 @@ class WorkflowExecutor:
         context.paper_outputs.update(outputs)
         context.state_store.set_context("paper_outputs", context.paper_outputs)
         return {"repo_export": outputs.get("repo_export"), "event_name": "package_completed"}
+
+    def _converter_required(self, context: WorkflowContext) -> bool:
+        requested_formats = [item.strip().lower() for item in (context.report_formats or []) if item]
+        if not requested_formats:
+            requested_formats = [item.strip().lower() for item in str(context.runtime_options.get("paper_format", "md,html")).split(",") if item.strip()]
+        return any(item in {"docx", "pdf"} for item in requested_formats)
 
     def _build_homology_plan(self, context: WorkflowContext) -> list[dict[str, str]]:
         plan_by_type = context.workflow.homology.plan_by_sequence_type
@@ -838,6 +915,8 @@ class WorkflowExecutor:
         }
 
     def _handle_optional_step_failure(self, context: WorkflowContext, step_name: str, exc: Exception) -> bool:
+        if isinstance(exc, (BlastPrerequisiteError, DomainPrerequisiteError)):
+            return False
         if step_name == "homology_search":
             context.homology = {"plan": [], "hits_by_program": {}, "raw_hits": [], "hits": [], "relaxed_hits": [], "errors": {"homology_search": str(exc)}}
             context.state_store.set_context("homology", context.homology)

@@ -59,9 +59,6 @@ class RetrievalOrchestrator:
         strategy: str | None = None,
         sources: list[str] | None = None,
     ) -> SequenceRecord | None:
-        routed = self._fetch_via_database_router(accession)
-        if routed is not None:
-            return routed
         policy = (self.settings.cache_policy or "refresh_on_stale").lower()
         store = (
             (lambda record: self.local_mirror.store_accession_snapshot(accession, record))
@@ -77,6 +74,7 @@ class RetrievalOrchestrator:
                 "uniprot": self.uniprot.fetch_accession,
             },
             local_store=store,
+            router_loader=lambda key: self._fetch_via_database_router(key),
             strategy=strategy,
             sources=sources,
         )
@@ -88,9 +86,6 @@ class RetrievalOrchestrator:
         strategy: str | None = None,
         sources: list[str] | None = None,
     ) -> SequenceRecord | None:
-        routed = self._fetch_via_database_router(gene_symbol)
-        if routed is not None:
-            return routed
         policy = (self.settings.cache_policy or "refresh_on_stale").lower()
         store = (
             (lambda record: self.local_mirror.store_gene_symbol_snapshot(gene_symbol, organism, record))
@@ -106,6 +101,7 @@ class RetrievalOrchestrator:
                 "uniprot": lambda key: self.uniprot.fetch_gene_symbol(key, organism),
             },
             local_store=store,
+            router_loader=lambda key: self._fetch_via_database_router(key),
             strategy=strategy,
             sources=sources,
         )
@@ -115,6 +111,7 @@ class RetrievalOrchestrator:
         key: str,
         loaders: dict[str, Callable[[str], SequenceRecord | None]],
         local_store,
+        router_loader: Callable[[str], SequenceRecord | None] | None = None,
         strategy: str | None = None,
         sources: list[str] | None = None,
     ) -> SequenceRecord | None:
@@ -125,18 +122,22 @@ class RetrievalOrchestrator:
         # strict_offline never attempts remote sources
         if policy == "strict_offline":
             ordered = [name for name in ordered if name == "local_mirror"]
+        local_preferred = bool(ordered) and ordered[0] == "local_mirror"
 
         local_record: SequenceRecord | None = None
         if "local_mirror" in ordered:
             local_record = loaders.get("local_mirror")(key) if loaders.get("local_mirror") else None
-            if local_record and policy in {"immutable_snapshot", "strict_offline"}:
+            if local_record and policy == "strict_offline":
                 return local_record
-            if local_record and policy == "refresh_on_stale" and not _is_stale(local_record, ttl_seconds):
+            if local_record and policy == "immutable_snapshot" and local_preferred:
                 return local_record
-            if local_record and policy == "refresh_on_stale" and _is_stale(local_record, ttl_seconds):
+            if local_record and policy == "refresh_on_stale" and local_preferred and not _is_stale(local_record, ttl_seconds):
+                return local_record
+            if local_record and policy == "refresh_on_stale" and local_preferred and _is_stale(local_record, ttl_seconds):
                 # Force a remote refresh attempt before falling back to stale cache.
                 ordered = [name for name in ordered if name != "local_mirror"] + ["local_mirror"]
 
+        router_attempted = False
         for source_name in ordered:
             loader = loaders.get(source_name)
             if loader is None:
@@ -145,20 +146,31 @@ class RetrievalOrchestrator:
                 continue
             if source_name != "local_mirror" and not self.settings.remote_fallback:
                 continue
+            if source_name != "local_mirror" and router_loader is not None and not router_attempted:
+                router_attempted = True
+                routed = router_loader(key)
+                if routed:
+                    self._persist_remote_record(routed, local_record, local_store, policy)
+                    return routed
             if source_name == "local_mirror":
                 record = local_record
             else:
                 record = loader(key)
             if record:
-                if source_name != "local_mirror" and self.settings.persist_remote_results:
-                    if policy == "immutable_snapshot":
-                        # only persist when missing (no overwrite)
-                        if local_record is None:
-                            local_store(record)
-                    elif policy != "strict_offline":
-                        local_store(record)
+                if source_name != "local_mirror":
+                    self._persist_remote_record(record, local_record, local_store, policy)
                 return record
         return None
+
+    def _persist_remote_record(self, record: SequenceRecord, local_record: SequenceRecord | None, local_store, policy: str) -> None:
+        if not self.settings.persist_remote_results:
+            return
+        if policy == "immutable_snapshot":
+            # only persist when missing (no overwrite)
+            if local_record is None:
+                local_store(record)
+        elif policy != "strict_offline":
+            local_store(record)
 
     def _ordered_sources(self, strategy: str | None, sources: list[str] | None) -> list[str]:
         selected_sources = list(sources or ["local_mirror", "ncbi", "ensembl", "uniprot"])

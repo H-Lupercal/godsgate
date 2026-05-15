@@ -13,6 +13,8 @@ def build_citations(sources: list[SourceRecord], claims: list[ClaimRecord]) -> l
             sections_by_source.setdefault(source_id, set()).add(claim.paper_section)
     records: list[CitationRecord] = []
     for source in sources:
+        if source.source_id not in sections_by_source:
+            continue
         author_stub = source.authors[0] if source.authors else "Unknown"
         bibtex = (
             f"@misc{{{source.source_id},\n"

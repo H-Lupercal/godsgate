@@ -22,15 +22,25 @@ KEYWORD_DOMAINS = {
 }
 
 
+class DomainPrerequisiteError(RuntimeError):
+    """Raised when real domain annotation is required but prerequisites are missing."""
+
+
 @dataclass
 class DomainAnnotator:
     settings: DomainSettings
 
     def annotate(self, record: SequenceRecord, hits: list[BlastHit]) -> list[DomainAnnotation]:
-        if self.settings.enabled and shutil.which(self.settings.hmmscan_bin) and Path(self.settings.pfam_database).exists():
+        if not self.settings.enabled:
+            return []
+        if shutil.which(self.settings.hmmscan_bin) and Path(self.settings.pfam_database).exists():
             hmmer_hits = self._run_hmmscan(record.sequence)
             if hmmer_hits:
                 return hmmer_hits
+        if not self.settings.heuristic_fallback:
+            raise DomainPrerequisiteError(
+                f"Pfam domain annotation requires hmmscan and {self.settings.pfam_database}, but the local assets are not ready."
+            )
         return self._heuristic_domains(hits)
 
     def _run_hmmscan(self, sequence: str) -> list[DomainAnnotation]:
@@ -87,4 +97,3 @@ class DomainAnnotator:
                         )
                     )
         return annotations
-

@@ -131,6 +131,7 @@ def _make_handler(config_path: str, workflow_path: str) -> type[BaseHTTPRequestH
                     "allow_code_generation": bool(payload.get("allow_code_generation", False)),
                     "citation_style": str(payload.get("citation_style", "apa")),
                     "target_length": str(payload.get("target_length", "standard")),
+                    "paper_format": str(payload.get("paper_format", "md,html")),
                     "include_supplement": bool(payload.get("include_supplement", True)),
                     "include_repo_export": bool(payload.get("include_repo_export", False)),
                     "human_review_gates": bool(payload.get("human_review_gates", False)),

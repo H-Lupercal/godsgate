@@ -28,6 +28,8 @@ class ResearchRunStore:
                     "paper_type": (context.get("research_plan") or {}).get("paper_type"),
                     "has_paper": (run_dir / "final_research_paper.md").exists(),
                     "has_validation": (run_dir / "quality_checks" / "final_validation_report.md").exists(),
+                    "submission_ready": bool((context.get("paper_outputs") or {}).get("submission_ready", False)),
+                    "execution_mode": (context.get("paper_outputs") or {}).get("execution_mode"),
                 }
             )
         return items
@@ -66,11 +68,17 @@ class ResearchRunStore:
             "evidence_graph": _maybe(run_dir / "evidence" / "evidence_graph.json"),
             "database_raw_results": _maybe(run_dir / "evidence" / "database_raw_results.json"),
             "route_plan": _maybe(run_dir / "evidence" / "route_plan.json"),
+            "workflow_decisions": _maybe(run_dir / "analysis" / "workflow_decisions.json"),
+            "execution_summary": _maybe(run_dir / "analysis" / "execution_summary.json"),
+            "galaxy_jobs": _maybe(run_dir / "analysis" / "galaxy_jobs.json"),
+            "capability_status": _maybe(run_dir / "environment" / "capability_status.json"),
             "references": _maybe(run_dir / "manuscript" / "references.bib"),
             "references_md": _maybe(run_dir / "manuscript" / "references.md"),
             "manuscript_dir": _maybe(run_dir / "manuscript"),
             "supplement_dir": _maybe(run_dir / "supplement"),
             "debug_bundle": _maybe(run_dir / "debug_bundle.json"),
+            "submission_bundle": _maybe(run_dir / "submission_bundle.zip"),
+            "submission_readiness": _maybe(run_dir / "quality_checks" / "submission_readiness.json"),
         }
 
     def get_events(self, run_id: str) -> list[dict[str, object]]:
@@ -93,7 +101,7 @@ class ResearchRunStore:
         run_dir = self.output_root / run_id
         if not run_dir.exists():
             raise FileNotFoundError(run_id)
-        zip_path = run_dir / f"{run_id}.zip"
+        zip_path = run_dir / "submission_bundle.zip"
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             for path in run_dir.rglob("*"):
                 if path == zip_path or path.is_dir():

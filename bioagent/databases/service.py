@@ -21,7 +21,17 @@ class DatabaseService:
         return collect_database_evidence(self.classify_task(raw_input), self.registry)
 
     def describe_connectors(self):
-        return [connector.capability_metadata() for connector in self.registry.enabled_connectors()]
+        described = []
+        for connector in self.registry.enabled_connectors():
+            metadata = connector.capability_metadata()
+            if connector.name in self.settings.databases.supported_connectors:
+                metadata["support_level"] = "supported"
+            elif connector.name in self.settings.databases.disabled_connectors:
+                metadata["support_level"] = "disabled"
+            else:
+                metadata["support_level"] = "experimental"
+            described.append(metadata)
+        return described
 
 
 def build_database_service(settings: Settings) -> DatabaseService:

@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from bioagent.config import AlignmentSettings, BlastSettings, PipelineSettings, RetrievalSettings, Settings
+from bioagent.config import AlignmentSettings, BlastSettings, DomainSettings, PipelineSettings, RetrievalSettings, Settings
 from bioagent.controller import AutonomousBioPipeline
 from bioagent.models import BlastHit, FunctionHypothesis, SequenceRecord, SequenceType
 
@@ -115,6 +115,44 @@ class ControllerWorkflowTests(unittest.TestCase):
             self.assertEqual(hermes_result["inference"].confidence, 0.32)
             self.assertEqual(openclaw_result["state"].context["agent_runtime"], "openclaw")
             self.assertEqual(hermes_result["state"].context["agent_runtime"], "hermes")
+
+    def test_homology_search_fails_fast_when_required_blast_db_is_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            root = Path(tempdir)
+            workflow = root / "hermes.yaml"
+            _write_workflow(workflow, output_root=root / "out", confidence_threshold=0.5)
+            settings = Settings(
+                pipeline=PipelineSettings(output_root=tempdir, workflow_root=tempdir, default_agent="hermes"),
+                retrieval=RetrievalSettings(enabled=False, remote_fallback=False),
+                blast=BlastSettings(enabled=True, database_root=str(root / "blast")),
+                domains=DomainSettings(enabled=False),
+                alignment=AlignmentSettings(enabled=False),
+            )
+            pipeline = AutonomousBioPipeline(settings)
+
+            with self.assertRaises(RuntimeError):
+                pipeline.run("MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ", agent_name="hermes", workflow_path=str(workflow))
+
+    def test_domain_annotation_fails_fast_when_heuristic_fallback_is_disabled(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            root = Path(tempdir)
+            workflow = root / "hermes.yaml"
+            _write_workflow(workflow, output_root=root / "out", confidence_threshold=0.5)
+            settings = Settings(
+                pipeline=PipelineSettings(output_root=tempdir, workflow_root=tempdir, default_agent="hermes"),
+                retrieval=RetrievalSettings(enabled=False, remote_fallback=False),
+                blast=BlastSettings(enabled=False),
+                domains=DomainSettings(
+                    enabled=True,
+                    pfam_database=str(root / "domains" / "Pfam-A.hmm"),
+                    heuristic_fallback=False,
+                ),
+                alignment=AlignmentSettings(enabled=False),
+            )
+            pipeline = AutonomousBioPipeline(settings)
+
+            with self.assertRaises(RuntimeError):
+                pipeline.run("MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ", agent_name="hermes", workflow_path=str(workflow))
 
 
 def _write_workflow(path: Path, output_root: Path, confidence_threshold: float) -> None:

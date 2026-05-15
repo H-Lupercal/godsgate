@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from pathlib import Path
+import tempfile
 import unittest
 
-from bioagent.config import Settings
+from bioagent.config import RetrievalSettings, Settings
 from bioagent.databases import build_database_service
 from bioagent.databases.router import classify_task
 from bioagent.databases.connectors import build_connectors
@@ -440,22 +442,23 @@ class DatabaseRouterTests(unittest.TestCase):
 
 class RetrievalRouterTests(unittest.TestCase):
     def test_retrieval_can_use_database_router_without_hitting_remote(self) -> None:
-        settings = Settings()
-        orchestrator = RetrievalOrchestrator(settings=settings.retrieval, default_organism="Homo_sapiens", settings_root=settings)
+        with tempfile.TemporaryDirectory() as tempdir:
+            settings = Settings(retrieval=RetrievalSettings(local_mirror_root=str(Path(tempdir) / "mirror")))
+            orchestrator = RetrievalOrchestrator(settings=settings.retrieval, default_organism="Homo_sapiens", settings_root=settings)
 
-        orchestrator.ncbi.fetch_gene_symbol = lambda gene_symbol, organism="Homo_sapiens": SequenceRecord(
-            identifier="NP_000537.3",
-            sequence="MEEPQSDPSV",
-            sequence_type=SequenceType.PROTEIN,
-            organism="Homo sapiens",
-            source="NCBI",
-            metadata={},
-        )
+            orchestrator.ncbi.fetch_gene_symbol = lambda gene_symbol, organism="Homo_sapiens": SequenceRecord(
+                identifier="NP_000537.3",
+                sequence="MEEPQSDPSV",
+                sequence_type=SequenceType.PROTEIN,
+                organism="Homo sapiens",
+                source="NCBI",
+                metadata={},
+            )
 
-        record = orchestrator.fetch_gene_symbol("TP53", "Homo_sapiens")
-        self.assertIsNotNone(record)
-        self.assertEqual(record.source, "NCBI")
-        self.assertIn("database_router", record.metadata)
+            record = orchestrator.fetch_gene_symbol("TP53", "Homo_sapiens")
+            self.assertIsNotNone(record)
+            self.assertEqual(record.source, "NCBI")
+            self.assertIn("database_router", record.metadata)
 
 
 if __name__ == "__main__":

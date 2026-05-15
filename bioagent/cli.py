@@ -341,6 +341,7 @@ def _paper_runtime_options(args: argparse.Namespace) -> dict[str, object]:
         "allow_code_generation": bool(args.allow_code_generation),
         "citation_style": args.citation_style,
         "target_length": args.target_length,
+        "paper_format": args.paper_format,
         "include_supplement": bool(args.include_supplement),
         "include_repo_export": bool(args.include_repo_export),
         "human_review_gates": bool(args.human_review_gates),
@@ -372,6 +373,9 @@ def _inspect_run(run_path: str) -> dict[str, object]:
         "citations": str(run_dir / "manuscript" / "references.json") if (run_dir / "manuscript" / "references.json").exists() else None,
         "evidence_graph": str(run_dir / "evidence" / "evidence_graph.json") if (run_dir / "evidence" / "evidence_graph.json").exists() else None,
         "manuscript": str(run_dir / "final_research_paper.md") if (run_dir / "final_research_paper.md").exists() else None,
+        "workflow_decisions": str(run_dir / "analysis" / "workflow_decisions.json") if (run_dir / "analysis" / "workflow_decisions.json").exists() else None,
+        "execution_summary": str(run_dir / "analysis" / "execution_summary.json") if (run_dir / "analysis" / "execution_summary.json").exists() else None,
+        "galaxy_jobs": str(run_dir / "analysis" / "galaxy_jobs.json") if (run_dir / "analysis" / "galaxy_jobs.json").exists() else None,
     }
 
 
@@ -385,6 +389,7 @@ def _validate_run(run_path: str) -> dict[str, object]:
         "unsupported_claims": str(run_dir / "quality_checks" / "unsupported_claims.json") if (run_dir / "quality_checks" / "unsupported_claims.json").exists() else None,
         "citation_errors": str(run_dir / "quality_checks" / "citation_errors.json") if (run_dir / "quality_checks" / "citation_errors.json").exists() else None,
         "reproducibility_check": str(run_dir / "quality_checks" / "reproducibility_check.json") if (run_dir / "quality_checks" / "reproducibility_check.json").exists() else None,
+        "submission_readiness": str(run_dir / "quality_checks" / "submission_readiness.json") if (run_dir / "quality_checks" / "submission_readiness.json").exists() else None,
     }
 
 

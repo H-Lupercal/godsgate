@@ -1,12 +1,13 @@
 # Godsgate
 
-`Godsgate` is a workflow-driven, single-user local research-paper system for biology and bioinformatics. It combines routed database access, literature evidence collection, optional sequence analysis, manuscript drafting, validation, and export packaging.
+`Godsgate` is a workflow-driven, single-user local research-paper system for biology and bioinformatics. Hermes is the orchestrator, local Ollama/Qwen powers Hermes, and Hermes runs Godsgate workflows. Godsgate combines routed database access, literature evidence collection, optional local or Galaxy-backed sequence analysis, manuscript drafting, validation, and export packaging.
 
 It is designed around your target stack:
 
 - `Hermes` as the primary default agent runtime
 - `OpenClaw` as an alternate supported agent runtime
 - an external Hermes inference service for structured model-assisted tasks
+- optional Galaxy execution on `usegalaxy.org` through API-first integration
 - local bioinformatics tools such as `BLAST+`, `MAFFT`, `Clustal Omega`, and optionally `HMMER`
 
 The repository gives you:
@@ -82,6 +83,7 @@ python3 -m bioagent.cli validate-run outputs/<run-id>
 - optional domain detection through `hmmscan` or keyword heuristics
 - alignment follow-up on low-confidence runs
 - heuristic function inference with optional Hermes service refinement
+- API-first Galaxy execution for supported external analysis routes when configured
 - literature source collection, source summaries, claims matrix, citation map, contradictions, and evidence graph artifacts
 - Markdown + HTML manuscript compilation with optional DOCX/PDF conversion through `pandoc`
 - validation artifacts including unsupported claims, citation errors, and reproducibility checks
@@ -109,9 +111,11 @@ Each research-paper run now centers on these local artifacts:
 ## What You Need To Wire Locally
 
 - local BLAST databases such as `nt` and `nr` for sequence-search capabilities
-- optional `hmmscan` + `Pfam-A.hmm` for domain annotation features
-- optional `mafft` or `clustalo` for alignment follow-up
+- `hmmscan` + `Pfam-A.hmm` for domain annotation features
+- `mafft` or `clustalo` for alignment follow-up
 - a reachable Hermes inference service configured in `[hermes]` for model-assisted function inference
+- `pandoc` for DOCX/PDF export
+- a Galaxy API key in `[galaxy]` for Galaxy-backed execution
 - your exact Hermes or OpenClaw workflow schema if it differs from the example manifests in `configs/`
 
 ## Notes On "Fully Local"

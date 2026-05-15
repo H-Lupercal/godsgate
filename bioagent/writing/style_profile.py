@@ -35,16 +35,18 @@ def apply_style_profile(draft: str, style_profile: dict[str, object]) -> str:
     return intro + draft.strip() + "\n"
 
 
-def check_style_drift(draft: str, style_profile: dict[str, object]) -> dict[str, object]:
+def check_style_drift(draft: str, style_profile: dict[str, object], *, max_drift: float | None = None) -> dict[str, object]:
     sentences = [item for item in re.split(r"(?<=[.!?])\s+", draft.replace("\n", " ")) if item]
     avg_sentence_length = round(sum(len(item.split()) for item in sentences) / max(len(sentences), 1), 2)
     target = float(style_profile.get("sentence_length", avg_sentence_length))
     drift = round(abs(avg_sentence_length - target), 2)
+    threshold = float(max_drift if max_drift is not None else style_profile.get("max_drift", 8.0))
     return {
         "target_sentence_length": target,
         "observed_sentence_length": avg_sentence_length,
         "drift_score": drift,
-        "within_expected_range": drift <= 8.0,
+        "within_expected_range": drift <= threshold,
+        "max_drift": threshold,
     }
 
 
@@ -61,6 +63,7 @@ def write_style_profile(output_dir: str | Path, style_profile: dict[str, object]
             f"- Target average sentence length: {drift_report['target_sentence_length']}\n"
             f"- Observed average sentence length: {drift_report['observed_sentence_length']}\n"
             f"- Drift score: {drift_report['drift_score']}\n"
+            f"- Max drift: {drift_report.get('max_drift', 8.0)}\n"
             f"- Within expected range: {drift_report['within_expected_range']}\n",
             encoding="utf-8",
         )

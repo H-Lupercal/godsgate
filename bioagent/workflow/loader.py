@@ -130,6 +130,8 @@ def _split_mapping_entry(value: str) -> tuple[str, bool, str]:
 
 
 def _parse_scalar(value: str):
+    if value == "{}":
+        return {}
     if value.startswith("[") and value.endswith("]"):
         inner = value[1:-1].strip()
         if not inner:

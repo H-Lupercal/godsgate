@@ -49,7 +49,11 @@ class OnboardingTests(unittest.TestCase):
 
             self.assertEqual(settings.pipeline.default_agent, "hermes")
             self.assertEqual(settings.hermes.base_url, "http://127.0.0.1:8000")
+            self.assertFalse(settings.databases.seed_fallback)
+            self.assertTrue(settings.alignment.enabled)
+            self.assertEqual(settings.galaxy.base_url, "https://usegalaxy.org")
             self.assertIn("[hermes]", config_path.read_text(encoding="utf-8"))
+            self.assertIn("[galaxy]", config_path.read_text(encoding="utf-8"))
             self.assertNotIn("[ollama]", config_path.read_text(encoding="utf-8"))
             self.assertEqual(args.agent, "hermes")
 

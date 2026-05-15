@@ -268,6 +268,91 @@ def build_tool_registry(pipeline: "AutonomousBioPipeline") -> ToolRegistry:
             handler=lambda top_hits, domains, sequence_type="UNKNOWN": pipeline.summarize_function(top_hits, domains, sequence_type),
         )
     )
+    registry.register(
+        ToolSpec(
+            name="route_analysis_workflow",
+            description="Classify a research topic into literature-only, local pipeline, Galaxy pipeline, or blocked execution.",
+            parameters={"topic": "str"},
+            input_schema={
+                "type": "object",
+                "required": ["topic"],
+                "properties": {"topic": {"type": "string"}},
+                "additionalProperties": False,
+            },
+            output_schema={"type": "object"},
+            handler=lambda topic: pipeline.route_analysis_workflow(topic),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="submit_galaxy_job",
+            description="Submit a Galaxy job using the configured Galaxy host and API key.",
+            parameters={"job_type": "str", "inputs": "dict", "output_dir": "str", "history_name": "str|None"},
+            input_schema={
+                "type": "object",
+                "required": ["job_type", "inputs", "output_dir"],
+                "properties": {
+                    "job_type": {"type": "string"},
+                    "inputs": {"type": "object"},
+                    "output_dir": {"type": "string"},
+                    "history_name": {"type": ["string", "null"]},
+                },
+                "additionalProperties": False,
+            },
+            output_schema={"type": "object"},
+            handler=lambda job_type, inputs, output_dir, history_name=None: pipeline.submit_galaxy_job(job_type, inputs, output_dir, history_name),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="poll_galaxy_job",
+            description="Poll the status of a submitted Galaxy job.",
+            parameters={"history_id": "str", "job_id": "str", "tool_id": "str|None", "output_path": "str|None"},
+            input_schema={
+                "type": "object",
+                "required": ["history_id", "job_id"],
+                "properties": {
+                    "history_id": {"type": "string"},
+                    "job_id": {"type": "string"},
+                    "tool_id": {"type": ["string", "null"]},
+                    "output_path": {"type": ["string", "null"]},
+                },
+                "additionalProperties": False,
+            },
+            output_schema={"type": "object"},
+            handler=lambda history_id, job_id, tool_id=None, output_path=None: pipeline.poll_galaxy_job(history_id, job_id, tool_id or "", output_path),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="download_galaxy_artifact",
+            description="Download a Galaxy dataset artifact for a completed job.",
+            parameters={"history_id": "str", "job_id": "str", "dataset_id": "str", "destination": "str|None"},
+            input_schema={
+                "type": "object",
+                "required": ["history_id", "job_id", "dataset_id"],
+                "properties": {
+                    "history_id": {"type": "string"},
+                    "job_id": {"type": "string"},
+                    "dataset_id": {"type": "string"},
+                    "destination": {"type": ["string", "null"]},
+                },
+                "additionalProperties": False,
+            },
+            output_schema={"type": "object"},
+            handler=lambda history_id, job_id, dataset_id, destination=None: pipeline.download_galaxy_artifact(history_id, job_id, dataset_id, destination),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="inspect_galaxy_histories",
+            description="List histories visible to the configured Galaxy API key.",
+            parameters={},
+            input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+            output_schema={"type": "array", "items": {"type": "object"}},
+            handler=lambda: pipeline.inspect_galaxy_histories(),
+        )
+    )
     return registry
 
 
@@ -301,3 +386,23 @@ def search_databases(topic: str):
 
 def read_source(url: str):
     return get_default_pipeline().read_source(url)
+
+
+def route_analysis_workflow(topic: str):
+    return get_default_pipeline().route_analysis_workflow(topic)
+
+
+def submit_galaxy_job(job_type: str, inputs: dict[str, object], output_dir: str, history_name: str | None = None):
+    return get_default_pipeline().submit_galaxy_job(job_type, inputs, output_dir, history_name)
+
+
+def poll_galaxy_job(history_id: str, job_id: str, tool_id: str | None = None, output_path: str | None = None):
+    return get_default_pipeline().poll_galaxy_job(history_id, job_id, tool_id or "", output_path)
+
+
+def download_galaxy_artifact(history_id: str, job_id: str, dataset_id: str, destination: str | None = None):
+    return get_default_pipeline().download_galaxy_artifact(history_id, job_id, dataset_id, destination)
+
+
+def inspect_galaxy_histories():
+    return get_default_pipeline().inspect_galaxy_histories()

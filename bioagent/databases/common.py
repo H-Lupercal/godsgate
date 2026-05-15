@@ -85,6 +85,7 @@ class SeededConnector(DatabaseConnector):
                 **({"specialty": self.specialty} if self.specialty else {}),
                 **({"overlap_group": self.overlap_group} if self.overlap_group else {}),
                 **({"fallback_tier": self.fallback_tier} if self.fallback_tier else {}),
+                "resolution_status": "placeholder" if raw_result.get("seed_only") else "resolved",
             },
         )
         claim_records = []
@@ -134,6 +135,7 @@ class SeededConnector(DatabaseConnector):
             "fallback_for": [self.fallback_tier] if self.fallback_tier else [],
             "rate_limits": {},
             "requires_api_key": False,
+            "resolution_mode": "seeded-http-wrapper",
         }
 
     def health_check(self) -> ValidationReport:

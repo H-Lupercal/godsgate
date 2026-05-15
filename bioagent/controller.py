@@ -9,6 +9,8 @@ from bioagent.agent.openclaw import OpenClawAdapter
 from bioagent.config import Settings
 from bioagent.databases import build_database_service
 from bioagent.integrations.alignment import AlignmentController
+from bioagent.integrations.blast import BlastPrerequisiteError
+from bioagent.integrations.galaxy import GalaxyClient, GalaxyJobHandle
 from bioagent.models import BlastHit, DomainAnnotation, FunctionHypothesis, SequenceRecord, SequenceType
 from bioagent.pipeline.domains import DomainAnnotator
 from bioagent.pipeline.homology import HomologySearchEngine
@@ -16,7 +18,9 @@ from bioagent.pipeline.inference import FunctionInferenceEngine
 from bioagent.pipeline.input_parser import parse_input
 from bioagent.pipeline.preprocessing import preprocess_sequence
 from bioagent.pipeline.retrieval import RetrievalOrchestrator
+from bioagent.research.planning import build_research_plan
 from bioagent.research.sources import build_database_sources, build_literature_sources
+from bioagent.research.execution import build_capability_status, decide_execution_mode
 
 
 @dataclass
@@ -37,6 +41,7 @@ class AutonomousBioPipeline:
         self.domains = DomainAnnotator(self.settings.domains)
         self.inference = FunctionInferenceEngine(HermesInferenceClient(self.settings.hermes))
         self.alignment = AlignmentController(self.settings.alignment)
+        self.galaxy = GalaxyClient(self.settings.galaxy)
 
     @classmethod
     def from_config(cls, config_path: str | None = None) -> "AutonomousBioPipeline":
@@ -82,6 +87,7 @@ class AutonomousBioPipeline:
         if not selected_program:
             selected_program = "blastp" if query_type == "PROTEIN" else "blastn"
         database = self.settings.blast.nr_database if selected_program in {"blastp", "blastx"} else self.settings.blast.nt_database
+        self.homology.controller.ensure_database_ready(database)
         return self.homology.controller.run(query_sequence, selected_program, database)
 
     def run_alignment(self, sequences: list[tuple[str, str]], program: str | None = None) -> str:
@@ -152,6 +158,78 @@ class AutonomousBioPipeline:
             "title": url.rsplit("/", 1)[-1] or url,
             "summary": "Deferred online retrieval placeholder. The workflow captured the source URL for later inspection.",
         }
+
+    def route_analysis_workflow(self, topic: str) -> dict[str, object]:
+        plan = build_research_plan(topic)
+        return decide_execution_mode(topic, plan, self.settings)
+
+    def submit_galaxy_job(self, job_type: str, inputs: dict[str, object], output_dir: str, history_name: str | None = None) -> dict[str, object]:
+        handle = self.galaxy.submit_job(job_type=job_type, inputs=inputs, output_dir=output_dir, history_name=history_name)
+        return {
+            "history_id": handle.history_id,
+            "job_id": handle.job_id,
+            "tool_id": handle.tool_id,
+            "state": handle.state,
+            "host": handle.host,
+            "output_path": handle.output_path,
+            "metadata": handle.metadata or {},
+        }
+
+    def poll_galaxy_job(self, history_id: str, job_id: str, tool_id: str = "", output_path: str | None = None) -> dict[str, object]:
+        handle = self.galaxy.poll_job(
+            GalaxyJobHandle(
+                history_id=history_id,
+                job_id=job_id,
+                tool_id=tool_id,
+                state="submitted",
+                host=self.settings.galaxy.base_url,
+                output_path=output_path,
+            )
+        )
+        return {
+            "history_id": handle.history_id,
+            "job_id": handle.job_id,
+            "tool_id": handle.tool_id,
+            "state": handle.state,
+            "host": handle.host,
+            "output_path": handle.output_path,
+            "metadata": handle.metadata or {},
+        }
+
+    def download_galaxy_artifact(self, history_id: str, job_id: str, dataset_id: str, destination: str | None = None) -> dict[str, object]:
+        handle = GalaxyJobHandle(
+            history_id=history_id,
+            job_id=job_id,
+            tool_id="",
+            state="ok",
+            host=self.settings.galaxy.base_url,
+            output_path=destination,
+        )
+        path = self.galaxy.download_artifact(handle, dataset_id, destination=destination)
+        return {"dataset_id": dataset_id, "output_path": path, "history_id": history_id, "job_id": job_id}
+
+    def inspect_galaxy_histories(self) -> list[dict[str, object]]:
+        return self.galaxy.inspect_histories()
+
+    def capability_status(self) -> dict[str, object]:
+        return build_capability_status(self.settings)
+
+    def ensure_homology_plan_ready(self, plan: list[dict[str, str]]) -> None:
+        if not self.settings.blast.enabled:
+            return
+        missing: list[str] = []
+        seen: set[str] = set()
+        for item in plan:
+            database = str(item.get("database", "")).strip()
+            if not database or database in seen:
+                continue
+            seen.add(database)
+            try:
+                self.homology.controller.ensure_database_ready(database)
+            except BlastPrerequisiteError as exc:
+                missing.append(str(exc))
+        if missing:
+            raise BlastPrerequisiteError("; ".join(missing))
 
     def _build_alignment_query(
         self,

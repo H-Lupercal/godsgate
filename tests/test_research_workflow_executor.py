@@ -41,6 +41,10 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertTrue((output_dir / "quality_checks" / "unsupported_claims.json").is_file())
             self.assertTrue((output_dir / "quality_checks" / "citation_errors.json").is_file())
             self.assertTrue((output_dir / "quality_checks" / "reproducibility_check.json").is_file())
+            self.assertTrue((output_dir / "quality_checks" / "submission_readiness.json").is_file())
+            self.assertTrue((output_dir / "analysis" / "workflow_decisions.json").is_file())
+            self.assertTrue((output_dir / "analysis" / "execution_summary.json").is_file())
+            self.assertTrue((output_dir / "environment" / "capability_status.json").is_file())
             events = (output_dir / "events.jsonl").read_text(encoding="utf-8")
             self.assertIn("research_plan_created", events)
             self.assertIn("paper_compiled", events)
@@ -76,6 +80,25 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             output_dir = Path(result["state"].output_dir)
             pipeline_state = json.loads((output_dir / "analysis" / "pipeline_state.json").read_text(encoding="utf-8"))
             self.assertFalse(pipeline_state.get("skipped", False))
+            self.assertEqual(pipeline_state.get("mode"), "local_pipeline")
+
+    def test_research_paper_workflow_marks_blocked_when_pipeline_is_required_but_local_dbs_are_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            settings = Settings(
+                pipeline=PipelineSettings(output_root=tempdir, workflow_root="configs", default_agent="hermes"),
+                retrieval=RetrievalSettings(enabled=False, remote_fallback=False),
+                blast=BlastSettings(enabled=True, database_root=str(Path(tempdir) / "blast")),
+                domains=DomainSettings(enabled=True, pfam_database=str(Path(tempdir) / "domains" / "Pfam-A.hmm")),
+                alignment=AlignmentSettings(enabled=True),
+            )
+            pipeline = AutonomousBioPipeline(settings)
+
+            with self.assertRaises(RuntimeError):
+                pipeline.run(
+                    "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ",
+                    agent_name="hermes",
+                    workflow_path="configs/hermes_research_paper_workflow.yaml",
+                )
 
 
 if __name__ == "__main__":

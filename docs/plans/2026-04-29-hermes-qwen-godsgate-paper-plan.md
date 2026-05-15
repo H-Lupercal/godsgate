@@ -2,9 +2,9 @@
 
 > For Hermes: use subagent-driven-development skill to implement this plan task-by-task.
 
-Goal: Run Godsgate from Hermes using a local Ollama-hosted Qwen model, execute a bioinformatics workflow with heavy preference for internet tools and external platforms like Galaxy over handwritten code, and produce a submission-ready research package including manuscript, supplements, provenance, and code.
+Goal: Run Godsgate from Hermes using a local Ollama-hosted Qwen model to power Hermes itself, execute a bioinformatics workflow with heavy preference for internet tools and external platforms like Galaxy over handwritten code, and produce a submission-ready research package including manuscript, supplements, provenance, and code.
 
-Architecture: Keep Hermes as the top-level autonomous orchestrator, use local Ollama only for agent reasoning/writing, keep Godsgate as the domain pipeline/controller, and add a reproducible run-packaging layer that emits a self-contained submission bundle. Prefer browser/web/Galaxy/API actions for analysis steps where possible, and reserve custom code for orchestration, validation, packaging, and glue.
+Architecture: Keep Hermes as the top-level autonomous orchestrator, use local Ollama only to power Hermes reasoning/writing, keep Godsgate as the domain pipeline/controller invoked by Hermes, and add a reproducible run-packaging layer that emits a self-contained submission bundle. Prefer browser/web/Galaxy/API actions for analysis steps where possible, and reserve custom code for orchestration, validation, packaging, and glue.
 
 Tech stack: Hermes Agent, local Ollama, Qwen 3.6 model, Godsgate (Python), Galaxy web/API integration, BLAST/HMMER/alignment tools where needed, GitHub, JSON/Markdown/HTML/IPYNB outputs.
 
