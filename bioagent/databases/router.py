@@ -16,7 +16,10 @@ def classify_task(raw_input: str) -> TaskContext:
         parsed = None
     accessions = _extract_accessions(normalized)
 
-    if _looks_like_gene_symbol(normalized):
+    if parsed is not None and parsed.kind.value == "free_text":
+        biological_object = "unknown"
+        task_intent = "paper_evidence_collection"
+    elif _looks_like_gene_symbol(normalized):
         biological_object = "gene"
         task_intent = "gene_metadata"
     elif parsed is not None and parsed.sequence is not None:
@@ -131,7 +134,11 @@ def collect_database_evidence(task: TaskContext, registry) -> EvidenceBundle:
 
 
 def _extract_accessions(value: str) -> list[str]:
-    return re.findall(r"\b(?:GSE\d+|PRJNA\d+|SRR\d+|[A-Z]{1,2}_\d+(?:\.\d+)?|[OPQ][0-9][A-Z0-9]{3}[0-9])\b", value, flags=re.IGNORECASE)
+    return re.findall(
+        r"\b(?:GSE\d+|PRJNA\d+|SRR\d+|ENSG\d+|ENST\d+|ENSP\d+|[A-Z]{1,2}_\d+(?:\.\d+)?|[OPQ][0-9][A-Z0-9]{3}[0-9])\b",
+        value,
+        flags=re.IGNORECASE,
+    )
 
 
 def _looks_like_gene_symbol(value: str) -> bool:

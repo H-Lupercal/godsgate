@@ -9,6 +9,7 @@ from bioagent.models import BlastHit
 STOPWORDS = {
     "protein", "putative", "hypothetical", "predicted", "fragment", "isoform", "partial",
     "family", "domain", "like", "subunit", "chain", "containing",
+    "smoke", "test", "seed", "hit",
 }
 
 
@@ -46,7 +47,18 @@ def analyze_hits(hits: list[BlastHit]) -> dict[str, object]:
     }
 
 
+def is_placeholder_blast_hit(hit: BlastHit | None) -> bool:
+    if hit is None:
+        return False
+    normalized = " ".join(part.lower() for part in (hit.accession, hit.description, hit.organism) if part)
+    return (
+        hit.accession.upper().startswith("TEST_")
+        or "smoke_test" in normalized
+        or "smoke test" in normalized
+        or "seed" in normalized
+    )
+
+
 def _tokenize(description: str) -> list[str]:
     words = re.findall(r"[A-Za-z][A-Za-z-]{2,}", description.lower())
     return [word for word in words if word not in STOPWORDS]
-

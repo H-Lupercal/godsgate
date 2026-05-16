@@ -19,15 +19,38 @@ class QueryKind(str, Enum):
     ACCESSION = "accession"
     FASTA = "fasta"
     RAW_SEQUENCE = "raw_sequence"
+    FREE_TEXT = "free_text"
+
+
+class IdentifierKind(str, Enum):
+    GENE_SYMBOL = "gene_symbol"
+    ENSEMBL_GENE = "ensembl_gene"
+    ENSEMBL_TRANSCRIPT = "ensembl_transcript"
+    ENSEMBL_PROTEIN = "ensembl_protein"
+    REFSEQ_NUCLEOTIDE = "refseq_nucleotide"
+    REFSEQ_PROTEIN = "refseq_protein"
+    UNIPROT_PROTEIN = "uniprot_protein"
+    GENERIC_ACCESSION = "generic_accession"
+    RAW_SEQUENCE = "raw_sequence"
+    FASTA = "fasta"
+    FREE_TEXT = "free_text"
+    UNKNOWN = "unknown"
 
 
 @dataclass
 class PipelineInput:
     query: str
     kind: QueryKind
+    original_input: str | None = None
     sequence: str | None = None
     header: str | None = None
     sequence_type: SequenceType = SequenceType.UNKNOWN
+    identifier_kind: IdentifierKind = IdentifierKind.UNKNOWN
+    identifier_issue: str | None = None
+    provider_hint: str | None = None
+    target_hint: str | None = None
+    organism_hint: str | None = None
+    is_natural_language: bool = False
 
 
 @dataclass
@@ -144,6 +167,7 @@ class FunctionHypothesis:
     supporting_terms: list[str] = field(default_factory=list)
     recommended_next_steps: list[str] = field(default_factory=list)
     source: str = "heuristic"
+    quality: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "FunctionHypothesis":
@@ -154,6 +178,34 @@ class FunctionHypothesis:
             supporting_terms=list(raw.get("supporting_terms", []) or []),
             recommended_next_steps=list(raw.get("recommended_next_steps", []) or []),
             source=str(raw.get("source", "heuristic")),
+            quality=dict(raw.get("quality", {}) or {}),
+        )
+
+
+@dataclass
+class EntityEvidence:
+    entity_id: str
+    entity_type: str
+    canonical_name: str | None = None
+    description: str | None = None
+    aliases: list[str] = field(default_factory=list)
+    organism: str | None = None
+    source: str = "unknown"
+    reviewed: bool | None = None
+    confidence: float = 0.0
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> "EntityEvidence":
+        return cls(
+            entity_id=str(raw.get("entity_id", "")),
+            entity_type=str(raw.get("entity_type", "unknown")),
+            canonical_name=raw.get("canonical_name"),
+            description=raw.get("description"),
+            aliases=list(raw.get("aliases", []) or []),
+            organism=raw.get("organism"),
+            source=str(raw.get("source", "unknown")),
+            reviewed=raw.get("reviewed"),
+            confidence=float(raw.get("confidence", 0.0)),
         )
 
 
@@ -216,6 +268,7 @@ class EnvironmentCheck:
     status: str
     required: bool
     detail: str
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

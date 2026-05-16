@@ -4,6 +4,7 @@ from pathlib import Path
 import json
 
 from bioagent.config import Settings
+from bioagent.integrations.blast import inspect_blast_database
 from bioagent.models import ResearchPlan
 from bioagent.pipeline.input_parser import parse_input
 
@@ -46,6 +47,15 @@ def decide_execution_mode(topic: str, plan: ResearchPlan, settings: Settings) ->
         }
 
     computational_terms = ("sequence", "protein", "gene", "accession", "motif", "domain", "ortholog", "alignment", "blast", "lncrna", "transcript")
+    if parsed is not None and parsed.kind.value == "free_text":
+        return {
+            "execution_mode": "literature_only",
+            "needs_pipeline": False,
+            "route": "literature_only",
+            "reason": "The request is natural language rather than a sequence-oriented pipeline input.",
+            "blocking_issues": [],
+        }
+
     if any(term in lowered for term in computational_terms):
         route = "galaxy_pipeline" if settings.galaxy.enabled and settings.galaxy.api_key.strip() else "local_pipeline"
         blocking = _pipeline_blockers(settings) if route == "local_pipeline" else []
@@ -68,14 +78,31 @@ def decide_execution_mode(topic: str, plan: ResearchPlan, settings: Settings) ->
 
 
 def build_capability_status(settings: Settings) -> dict[str, object]:
+    from bioagent.agent.hermes_inference import HermesInferenceClient
+
     blast_root = Path(settings.blast.database_root)
     pfam_path = Path(settings.domains.pfam_database)
+    hermes_probe = HermesInferenceClient(settings.hermes).readiness_probe()
+    nt_ready = _blast_db_present(blast_root, settings.blast.nt_database)
+    nr_ready = _blast_db_present(blast_root, settings.blast.nr_database)
+    nt_metadata = inspect_blast_database(str(blast_root), settings.blast.nt_database) if nt_ready else None
+    nr_metadata = inspect_blast_database(str(blast_root), settings.blast.nr_database) if nr_ready else None
     statuses = {
-        "blast_nt": {"configured": settings.blast.enabled, "ready": _blast_db_present(blast_root, settings.blast.nt_database)},
-        "blast_nr": {"configured": settings.blast.enabled, "ready": _blast_db_present(blast_root, settings.blast.nr_database)},
+        "blast_nt": {
+            "configured": settings.blast.enabled,
+            "ready": bool(nt_metadata.get("query_ready")) if nt_metadata else nt_ready,
+            "database": settings.blast.nt_database,
+            "metadata": _blast_metadata_payload(nt_metadata, nt_ready),
+        },
+        "blast_nr": {
+            "configured": settings.blast.enabled,
+            "ready": bool(nr_metadata.get("query_ready")) if nr_metadata else nr_ready,
+            "database": settings.blast.nr_database,
+            "metadata": _blast_metadata_payload(nr_metadata, nr_ready),
+        },
         "pfam": {"configured": settings.domains.enabled, "ready": pfam_path.exists()},
         "alignment": {"configured": settings.alignment.enabled, "ready": settings.alignment.enabled},
-        "hermes_inference": {"configured": settings.hermes.enabled, "ready": settings.hermes.enabled},
+        "hermes_inference": {"configured": settings.hermes.enabled, "ready": bool(hermes_probe.get("ok"))},
         "galaxy": {"configured": settings.galaxy.enabled, "ready": bool(settings.galaxy.api_key.strip())},
     }
     return statuses
@@ -137,3 +164,14 @@ def _blast_db_present(root: Path, db_name: str) -> bool:
     suffixes = [".nhr", ".nin", ".nsq", ".phr", ".pin", ".psq", ".nal", ".pal"]
     base = root / db_name
     return any(base.with_suffix(suffix).exists() for suffix in suffixes)
+
+
+def _blast_metadata_payload(metadata: dict[str, object] | None, present: bool) -> dict[str, object]:
+    payload = dict(metadata or {})
+    payload.setdefault("query_ready", present)
+    payload.setdefault("scientific_quality", "unknown")
+    payload.setdefault("sequence_count", None)
+    payload.setdefault("total_bases_or_residues", payload.get("residue_count"))
+    payload.setdefault("looks_like_smoke_test", False)
+    payload.setdefault("is_tiny", False)
+    return payload

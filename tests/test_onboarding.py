@@ -7,6 +7,7 @@ import unittest
 from bioagent.cli import build_parser
 from bioagent.config import Settings
 from bioagent.onboarding import doctor_report, initialize_workspace, quickstart_guide
+import bioagent.validation as validation
 
 
 class OnboardingTests(unittest.TestCase):
@@ -37,6 +38,7 @@ class OnboardingTests(unittest.TestCase):
             self.assertEqual(quickstart["agent"], "hermes")
             self.assertIn("run", quickstart["suggested_commands"][1])
             self.assertNotIn("--agent openclaw", " ".join(quickstart["suggested_commands"]))
+            self.assertIn("convergence", doctor["workflow"]["steps"])
 
     def test_generated_settings_and_cli_defaults_use_hermes(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
@@ -56,6 +58,38 @@ class OnboardingTests(unittest.TestCase):
             self.assertIn("[galaxy]", config_path.read_text(encoding="utf-8"))
             self.assertNotIn("[ollama]", config_path.read_text(encoding="utf-8"))
             self.assertEqual(args.agent, "hermes")
+
+    def test_doctor_reports_seed_blast_databases_as_scientifically_limited(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            config_path = Path(tempdir) / "configs" / "system.toml"
+            initialize_workspace(config_path)
+            for db_name in ("nt", "nr"):
+                for suffix in (".nhr", ".nin", ".nsq"):
+                    path = Path(tempdir) / "data" / "blast" / f"{db_name}{suffix}"
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("", encoding="utf-8")
+
+            original_inspect = validation.inspect_blast_database
+            validation.inspect_blast_database = lambda root, db_name: {  # type: ignore[method-assign]
+                "database": db_name,
+                "query_ready": True,
+                "scientific_quality": "seed",
+                "sequence_count": 1,
+                "total_bases_or_residues": 39 if db_name == "nt" else 11,
+                "looks_like_smoke_test": True,
+                "is_tiny": True,
+            }
+            try:
+                doctor = doctor_report(config_path)
+            finally:
+                validation.inspect_blast_database = original_inspect
+
+            checks = {item["name"]: item for item in doctor["environment"]["checks"]}
+            nt_check = checks["blast.database.nt"]
+            self.assertEqual(nt_check["status"], "warning")
+            self.assertEqual(nt_check["metadata"]["scientific_quality"], "seed")
+            self.assertTrue(nt_check["metadata"]["query_ready"])
+            self.assertIn("query-ready but only backed by a smoke-test seed database", nt_check["detail"])
 
 
 if __name__ == "__main__":

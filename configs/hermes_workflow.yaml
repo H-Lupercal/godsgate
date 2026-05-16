@@ -78,6 +78,6 @@ branching_rules:
     then:
       action: use_relaxed_hits
   - when: after:function_inference
-    if: confidence < 0.5
+    if: confidence < 0.5 and (strict_hit_count > 0 or relaxed_hit_count > 0)
     then:
       action: run_alignment_followup

@@ -8,7 +8,7 @@ import urllib.request
 
 from bioagent.config import HermesSettings
 from bioagent.models import to_jsonable
-from bioagent.models import AlignmentSummary, BlastHit, DomainAnnotation, FunctionHypothesis, SequenceRecord
+from bioagent.models import AlignmentSummary, BlastHit, DomainAnnotation, EntityEvidence, FunctionHypothesis, SequenceRecord
 from bioagent.agent.prompt import render_system_prompt
 
 
@@ -22,6 +22,7 @@ class HermesInferenceClient:
         hits: list[BlastHit],
         domains: list[DomainAnnotation],
         consensus_terms: list[str],
+        entity_evidence: EntityEvidence | None = None,
         alignment_summary: AlignmentSummary | None = None,
     ) -> FunctionHypothesis | None:
         if not self.settings.enabled:
@@ -34,6 +35,7 @@ class HermesInferenceClient:
                 "top_hits": to_jsonable(hits),
                 "domains": to_jsonable(domains),
                 "consensus_terms": list(consensus_terms),
+                "entity_evidence": to_jsonable(entity_evidence),
                 "alignment_summary": to_jsonable(alignment_summary),
                 "system_prompt": render_system_prompt("hermes"),
                 "temperature": self.settings.temperature,

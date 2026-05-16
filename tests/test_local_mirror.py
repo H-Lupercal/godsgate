@@ -5,9 +5,10 @@ import tempfile
 import unittest
 
 from bioagent.config import DatabaseSettings, RetrievalSettings, Settings
-from bioagent.models import PipelineInput, QueryKind, SequenceRecord, SequenceType
+from bioagent.models import IdentifierKind, PipelineInput, QueryKind, SequenceRecord, SequenceType
 from bioagent.integrations.local_mirror import LocalMirrorClient
-from bioagent.pipeline.retrieval import RetrievalOrchestrator
+from bioagent.pipeline.input_parser import parse_input
+from bioagent.pipeline.retrieval import InvalidIdentifierError, OrganismHintRequiredError, RetrievalOrchestrator
 
 
 class LocalMirrorRetrievalTests(unittest.TestCase):
@@ -42,7 +43,13 @@ class LocalMirrorRetrievalTests(unittest.TestCase):
             )
 
             accession_record = orchestrator.resolve(PipelineInput(query="P01234", kind=QueryKind.ACCESSION))
-            gene_record = orchestrator.resolve(PipelineInput(query="TP53", kind=QueryKind.GENE_SYMBOL))
+            gene_record = orchestrator.resolve(
+                PipelineInput(
+                    query="TP53",
+                    kind=QueryKind.GENE_SYMBOL,
+                    organism_hint="Homo sapiens",
+                )
+            )
 
             self.assertEqual(accession_record.identifier, "P01234")
             self.assertEqual(accession_record.source, "local_mirror")
@@ -87,7 +94,7 @@ class LocalMirrorRetrievalTests(unittest.TestCase):
             )
 
             calls: list[str] = []
-            orchestrator._fetch_via_database_router = lambda raw_input: calls.append(raw_input) or None  # type: ignore[method-assign]
+            orchestrator._fetch_via_database_router = lambda raw_input, identifier_kind=IdentifierKind.UNKNOWN: calls.append(raw_input) or None  # type: ignore[method-assign]
 
             record = orchestrator.fetch_gene_symbol("TP53", "Homo_sapiens", strategy="local_first")
 
@@ -103,7 +110,7 @@ class LocalMirrorRetrievalTests(unittest.TestCase):
         )
 
         calls: list[str] = []
-        orchestrator._fetch_via_database_router = lambda raw_input: calls.append(raw_input) or None  # type: ignore[method-assign]
+        orchestrator._fetch_via_database_router = lambda raw_input, identifier_kind=IdentifierKind.UNKNOWN: calls.append(raw_input) or None  # type: ignore[method-assign]
         orchestrator.local_mirror.fetch_gene_symbol = lambda key, organism: None  # type: ignore[method-assign]
 
         record = orchestrator.fetch_gene_symbol("TP53", "Homo_sapiens", strategy="local_only")
@@ -112,26 +119,446 @@ class LocalMirrorRetrievalTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_remote_first_still_allows_database_router_resolution(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            orchestrator = RetrievalOrchestrator(
+                settings=RetrievalSettings(local_mirror_root=tempdir, prefer_local_mirror=False),
+                settings_root=Settings(
+                    retrieval=RetrievalSettings(local_mirror_root=tempdir, prefer_local_mirror=False),
+                    databases=DatabaseSettings(enabled=True, route_retrieval=True),
+                ),
+                default_organism="Homo_sapiens",
+            )
+
+            expected = SequenceRecord(
+                identifier="NP_000537.3",
+                sequence="MEEPQSDPSVEPPLSQETFSDLWKLLPENNVLSPLPSQAMDDLMLSPDDI"
+                "EQWFTEDPGPDEAPRMPEAAPPVAPAPAAPTPAAPAPSWPLSSSVPSQKTYQGSYGFRLGFLHSGTAKSVT"
+                "CTYSPALNKMFCQLAKTCPVQLWVDSTPPPGTRVRAMAIYKQSQHMTEVVRRCPHHERCSDSDGLAPPQHLIR"
+                "VEGNLRVEYLDDRNTFRHSVVVPYEPPEVGSDCTTIHYNYMCNSSCMGGMNRRPILTIITLEDSSGNLLGRNS"
+                "FEVRVCACPGRDRRTEEENLRKKGEPHHELPPGSTKRALPNNTSSSPQPKKKPLDGEYFTLQIRGRERFEMFRE"
+                "LNEALELKDAQAGKEPGGSRAHSSHLKSKKGQSTSRHKKLMFKTEGPDSD",
+                sequence_type=SequenceType.PROTEIN,
+                organism="Homo sapiens",
+                source="ncbi",
+                annotations={"header": "NP_000537.3 cellular tumor antigen p53 isoform a [Homo sapiens]", "gene_symbol": "TP53"},
+            )
+            calls: list[str] = []
+            orchestrator._fetch_via_database_router = lambda raw_input, identifier_kind=IdentifierKind.UNKNOWN: calls.append(raw_input) or expected  # type: ignore[method-assign]
+
+            record = orchestrator.fetch_gene_symbol("TP53", "Homo_sapiens", strategy="remote_first")
+
+            self.assertIs(record, expected)
+            self.assertEqual(calls, ["TP53"])
+
+    def test_gene_symbol_resolution_skips_placeholder_local_record(self) -> None:
         orchestrator = RetrievalOrchestrator(
-            settings=RetrievalSettings(prefer_local_mirror=False),
-            settings_root=Settings(databases=DatabaseSettings(enabled=True, route_retrieval=True)),
+            settings=RetrievalSettings(prefer_local_mirror=True),
+            settings_root=Settings(databases=DatabaseSettings(enabled=False, route_retrieval=False)),
             default_organism="Homo_sapiens",
         )
 
-        expected = SequenceRecord(
+        orchestrator.local_mirror.fetch_gene_symbol = lambda key, organism: SequenceRecord(  # type: ignore[method-assign]
             identifier="ROUTED",
             sequence="MKTAYIAKQ",
             sequence_type=SequenceType.PROTEIN,
             organism="Homo sapiens",
-            source="ncbi",
+            source="local_mirror",
         )
-        calls: list[str] = []
-        orchestrator._fetch_via_database_router = lambda raw_input: calls.append(raw_input) or expected  # type: ignore[method-assign]
+        expected = SequenceRecord(
+            identifier="NP_000537.3",
+            sequence="MEEPQSDPSVEPPLSQETFSDLWKLLPENNVLSPLPSQAMDDLMLSPDDI"
+            "EQWFTEDPGPDEAPRMPEAAPPVAPAPAAPTPAAPAPSWPLSSSVPSQKTYQGSYGFRLGFLHSGTAKSVT"
+            "CTYSPALNKMFCQLAKTCPVQLWVDSTPPPGTRVRAMAIYKQSQHMTEVVRRCPHHERCSDSDGLAPPQHLIR"
+            "VEGNLRVEYLDDRNTFRHSVVVPYEPPEVGSDCTTIHYNYMCNSSCMGGMNRRPILTIITLEDSSGNLLGRNS"
+            "FEVRVCACPGRDRRTEEENLRKKGEPHHELPPGSTKRALPNNTSSSPQPKKKPLDGEYFTLQIRGRERFEMFRE"
+            "LNEALELKDAQAGKEPGGSRAHSSHLKSKKGQSTSRHKKLMFKTEGPDSD",
+            sequence_type=SequenceType.PROTEIN,
+            organism="Homo sapiens",
+            source="NCBI",
+            annotations={"header": "NP_000537.3 cellular tumor antigen p53 isoform a [Homo sapiens]", "gene_symbol": "TP53"},
+        )
+        orchestrator.ncbi.fetch_gene_symbol = lambda key, organism: expected  # type: ignore[method-assign]
 
-        record = orchestrator.fetch_gene_symbol("TP53", "Homo_sapiens", strategy="remote_first")
+        record = orchestrator.fetch_gene_symbol("TP53", "Homo_sapiens", strategy="local_first")
 
         self.assertIs(record, expected)
-        self.assertEqual(calls, ["TP53"])
+
+    def test_ensembl_gene_accession_is_normalized_to_protein(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            orchestrator = RetrievalOrchestrator(
+                settings=RetrievalSettings(local_mirror_root=tempdir, prefer_local_mirror=False),
+                settings_root=Settings(
+                    retrieval=RetrievalSettings(local_mirror_root=tempdir, prefer_local_mirror=False),
+                    databases=DatabaseSettings(enabled=False, route_retrieval=False),
+                ),
+                default_organism="Homo_sapiens",
+            )
+            orchestrator.ncbi.fetch_accession = lambda accession: None  # type: ignore[method-assign]
+            orchestrator.uniprot.fetch_accession = lambda accession: None  # type: ignore[method-assign]
+            orchestrator.ensembl.fetch_accession = lambda accession: SequenceRecord(  # type: ignore[method-assign]
+                identifier=accession,
+                sequence="ATGGAGGAGCCGCAGTCAGATCCTTCAGAGCCTCTGTCCTCTGACTGCTCTTTTCACTGACTGGAAGTAA",
+                sequence_type=SequenceType.DNA,
+                organism="Homo sapiens",
+                source="Ensembl",
+                annotations={"display_name": "TP53", "gene_symbol": "TP53"},
+            )
+            orchestrator.fetch_gene_symbol = lambda gene_symbol, organism, strategy=None, sources=None: SequenceRecord(  # type: ignore[method-assign]
+                identifier="P04637",
+                sequence="MEEPQSDPSVEPPLSQETFSDLWKLLPENNVLSPLPSQAMDDLMLSPDDI",
+                sequence_type=SequenceType.PROTEIN,
+                organism="Homo sapiens",
+                source="UniProt",
+                annotations={"gene_symbol": gene_symbol, "protein_name": "Cellular tumor antigen p53", "reviewed": True},
+            )
+
+            record = orchestrator.resolve(
+                PipelineInput(query="ENSG00000141510", kind=QueryKind.ACCESSION, identifier_kind=IdentifierKind.ENSEMBL_GENE)
+            )
+
+            self.assertEqual(record.sequence_type, SequenceType.PROTEIN)
+            self.assertEqual(record.identifier, "P04637")
+            self.assertEqual(record.metadata["normalization"]["identifier_kind"], "ensembl_gene")
+
+    def test_invalid_provider_payload_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            orchestrator = RetrievalOrchestrator(
+                settings=RetrievalSettings(local_mirror_root=tempdir, prefer_local_mirror=False),
+                settings_root=Settings(
+                    retrieval=RetrievalSettings(local_mirror_root=tempdir, prefer_local_mirror=False),
+                    databases=DatabaseSettings(enabled=False, route_retrieval=False),
+                ),
+                default_organism="Homo_sapiens",
+            )
+            orchestrator.ncbi.fetch_accession = lambda accession: SequenceRecord(  # type: ignore[method-assign]
+                identifier=accession,
+                sequence="ERROR:FAILEDTOUNDERSTANDID:ENSG00000141510",
+                sequence_type=SequenceType.UNKNOWN,
+                source="NCBI",
+                annotations={"header": None},
+            )
+            orchestrator.ensembl.fetch_accession = lambda accession: None  # type: ignore[method-assign]
+            orchestrator.uniprot.fetch_accession = lambda accession: None  # type: ignore[method-assign]
+
+            with self.assertRaises(LookupError):
+                orchestrator.resolve(
+                    PipelineInput(query="ENSG00000141510", kind=QueryKind.ACCESSION, identifier_kind=IdentifierKind.ENSEMBL_GENE)
+                )
+
+    def test_mixed_case_gene_symbol_prefers_mouse_organism(self) -> None:
+        orchestrator = RetrievalOrchestrator(
+            settings=RetrievalSettings(prefer_local_mirror=False),
+            settings_root=Settings(databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            default_organism="Homo_sapiens",
+        )
+
+        def fake_fetch_gene_symbol(symbol: str, organism: str, strategy=None, sources=None):
+            if organism == "Mus_musculus":
+                return SequenceRecord(
+                    identifier="NP_mouse",
+                    sequence="MEEPQSDPSVEPPLSQETFSDLWKLLPENNVLSPLPSQAMDDLMLSPDDI",
+                    sequence_type=SequenceType.PROTEIN,
+                    organism="Mus musculus",
+                    source="NCBI",
+                    annotations={"gene_symbol": "Trp53", "protein_name": "cellular tumor antigen p53"},
+                )
+            return SequenceRecord(
+                identifier="NP_human",
+                sequence="MEEPQSDPSVEPPLSQETFSDLWKLLPENNVLSPLPSQAMDDLMLSPDDI",
+                sequence_type=SequenceType.PROTEIN,
+                organism="Homo sapiens",
+                source="NCBI",
+                annotations={"gene_symbol": "TP53", "protein_name": "cellular tumor antigen p53"},
+            )
+
+        orchestrator.fetch_gene_symbol = fake_fetch_gene_symbol  # type: ignore[method-assign]
+
+        record = orchestrator.resolve(
+            PipelineInput(
+                query="Trp53",
+                kind=QueryKind.GENE_SYMBOL,
+                identifier_kind=IdentifierKind.GENE_SYMBOL,
+                organism_hint="Mus musculus",
+            )
+        )
+
+        self.assertEqual(record.organism, "Mus musculus")
+        self.assertEqual(record.metadata["normalization"]["selected_organism"], "Mus musculus")
+        self.assertEqual(record.metadata["normalization"]["organism_selection_basis"], "user_supplied_hint")
+
+    def test_uppercase_gene_symbol_still_prefers_default_organism(self) -> None:
+        orchestrator = RetrievalOrchestrator(
+            settings=RetrievalSettings(prefer_local_mirror=False),
+            settings_root=Settings(databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            default_organism="Homo_sapiens",
+        )
+
+        calls: list[str] = []
+
+        def fake_fetch_gene_symbol(symbol: str, organism: str, strategy=None, sources=None):
+            calls.append(organism)
+            return SequenceRecord(
+                identifier="NP_human",
+                sequence="MEEPQSDPSVEPPLSQETFSDLWKLLPENNVLSPLPSQAMDDLMLSPDDI",
+                sequence_type=SequenceType.PROTEIN,
+                organism="Homo sapiens",
+                source="NCBI",
+                annotations={"gene_symbol": "TP53", "protein_name": "cellular tumor antigen p53"},
+            )
+
+        orchestrator.fetch_gene_symbol = fake_fetch_gene_symbol  # type: ignore[method-assign]
+
+        record = orchestrator.resolve(
+            PipelineInput(
+                query="TP53",
+                kind=QueryKind.GENE_SYMBOL,
+                identifier_kind=IdentifierKind.GENE_SYMBOL,
+                organism_hint="Homo sapiens",
+            )
+        )
+
+        self.assertEqual(record.organism, "Homo sapiens")
+        self.assertEqual(calls, ["Homo_sapiens"])
+        self.assertEqual(record.metadata["normalization"]["organism_selection_basis"], "user_supplied_hint")
+
+    def test_gene_symbol_without_organism_hint_requires_disambiguation(self) -> None:
+        orchestrator = RetrievalOrchestrator(
+            settings=RetrievalSettings(prefer_local_mirror=False),
+            settings_root=Settings(databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            default_organism="Homo_sapiens",
+        )
+        with self.assertRaises(OrganismHintRequiredError):
+            orchestrator.resolve(PipelineInput(query="Trp53", kind=QueryKind.GENE_SYMBOL, identifier_kind=IdentifierKind.GENE_SYMBOL))
+
+    def test_malformed_ensembl_identifier_raises_invalid_identifier(self) -> None:
+        orchestrator = RetrievalOrchestrator(
+            settings=RetrievalSettings(prefer_local_mirror=False),
+            settings_root=Settings(databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            default_organism="Homo_sapiens",
+        )
+        with self.assertRaises(InvalidIdentifierError):
+            orchestrator.resolve(
+                PipelineInput(
+                    query="ENSG_FAKE_000000001",
+                    kind=QueryKind.ACCESSION,
+                    identifier_kind=IdentifierKind.UNKNOWN,
+                    identifier_issue="malformed_ensembl_identifier",
+                )
+            )
+
+    def test_gibberish_identifier_does_not_trigger_organism_hint(self) -> None:
+        orchestrator = RetrievalOrchestrator(
+            settings=RetrievalSettings(prefer_local_mirror=False),
+            settings_root=Settings(databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            default_organism="Homo_sapiens",
+        )
+        parsed = parse_input("XYZ_NOT_REAL_123")
+        with self.assertRaises(LookupError) as ctx:
+            orchestrator.resolve(parsed)
+        self.assertNotIsInstance(ctx.exception, OrganismHintRequiredError)
+
+    def test_natural_language_input_does_not_trigger_organism_hint(self) -> None:
+        orchestrator = RetrievalOrchestrator(
+            settings=RetrievalSettings(prefer_local_mirror=False),
+            settings_root=Settings(databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            default_organism="Homo_sapiens",
+        )
+        parsed = parse_input("Compare the roles of APOE4, TREM2, and microglia in Alzheimer's disease progression.")
+        with self.assertRaises(LookupError) as ctx:
+            orchestrator.resolve(parsed)
+        self.assertNotIsInstance(ctx.exception, OrganismHintRequiredError)
+
+    def test_ensembl_protein_resolution_is_enriched_with_ncbi_metadata(self) -> None:
+        orchestrator = RetrievalOrchestrator(
+            settings=RetrievalSettings(prefer_local_mirror=False),
+            settings_root=Settings(retrieval=RetrievalSettings(prefer_local_mirror=False), databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            default_organism="Homo_sapiens",
+        )
+        orchestrator.ncbi.fetch_accession = lambda accession: None  # type: ignore[method-assign]
+        orchestrator.uniprot.fetch_accession = lambda accession: None  # type: ignore[method-assign]
+        orchestrator.ensembl.fetch_accession = lambda accession: SequenceRecord(  # type: ignore[method-assign]
+            identifier=accession,
+            sequence="MEEPQSDPSVEPPLSQETFSDLWKLLPENNVLSPLPSQAMDDLMLSPDDI",
+            sequence_type=SequenceType.PROTEIN,
+            organism="homo sapiens",
+            source="Ensembl",
+            annotations={"display_name": "TP53-201", "gene_symbol": "TP53", "object_type": "Translation"},
+            metadata={"Parent": "ENST00000269305"},
+        )
+        orchestrator.ncbi.fetch_gene_symbol = lambda gene_symbol, organism: SequenceRecord(  # type: ignore[method-assign]
+            identifier="NP_000537.3",
+            sequence="MEEPQSDPSVEPPLSQETFSDLWKLLPENNVLSPLPSQAMDDLMLSPDDI",
+            sequence_type=SequenceType.PROTEIN,
+            organism="Homo sapiens",
+            source="NCBI",
+            annotations={
+                "gene_symbol": "TP53",
+                "protein_name": "cellular tumor antigen p53 isoform a",
+                "entity_summary": "Tumor suppressor involved in cell cycle arrest and DNA repair.",
+                "aliases": ["P53"],
+            },
+            metadata={"gene_metadata": {"summary": "Tumor suppressor involved in cell cycle arrest and DNA repair."}},
+        )
+
+        record = orchestrator.resolve(
+            PipelineInput(query="ENSP00000269305", kind=QueryKind.ACCESSION, identifier_kind=IdentifierKind.ENSEMBL_PROTEIN)
+        )
+
+        entity = record.metadata["entity_evidence"]
+        self.assertEqual(record.annotations["protein_name"], "cellular tumor antigen p53 isoform a")
+        self.assertIn("NCBI", record.metadata["metadata_enriched_from"])
+        self.assertEqual(entity["canonical_name"], "cellular tumor antigen p53 isoform a")
+
+    def test_partial_ensembl_gene_name_is_replaced_by_enriched_name(self) -> None:
+        orchestrator = RetrievalOrchestrator(
+            settings=RetrievalSettings(prefer_local_mirror=False),
+            settings_root=Settings(retrieval=RetrievalSettings(prefer_local_mirror=False), databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            default_organism="Homo_sapiens",
+        )
+        orchestrator.ncbi.fetch_accession = lambda accession: None  # type: ignore[method-assign]
+        orchestrator.uniprot.fetch_accession = lambda accession: None  # type: ignore[method-assign]
+        orchestrator.ensembl.fetch_accession = lambda accession: SequenceRecord(  # type: ignore[method-assign]
+            identifier="ENSP00000275493",
+            sequence="M" * 120,
+            sequence_type=SequenceType.PROTEIN,
+            organism="homo sapiens",
+            source="Ensembl",
+            annotations={"display_name": "EGFR", "gene_symbol": "EGFR", "protein_name": "epidermal growth factor receptor, partial"},
+        )
+        orchestrator.ncbi.fetch_gene_symbol = lambda gene_symbol, organism: SequenceRecord(  # type: ignore[method-assign]
+            identifier="NP_EGFR",
+            sequence="M" * 120,
+            sequence_type=SequenceType.PROTEIN,
+            organism="Homo sapiens",
+            source="NCBI",
+            annotations={
+                "gene_symbol": "EGFR",
+                "protein_name": "epidermal growth factor receptor",
+                "entity_summary": "Receptor tyrosine kinase involved in growth signaling.",
+            },
+            metadata={"gene_metadata": {"summary": "Receptor tyrosine kinase involved in growth signaling."}},
+        )
+
+        record = orchestrator.resolve(
+            PipelineInput(query="ENSG00000146648", kind=QueryKind.ACCESSION, identifier_kind=IdentifierKind.ENSEMBL_GENE)
+        )
+
+        self.assertEqual(record.annotations["protein_name"], "epidermal growth factor receptor")
+        self.assertNotIn("partial", record.annotations["protein_name"].lower())
+        self.assertEqual(record.metadata["entity_evidence"]["canonical_name"], "epidermal growth factor receptor")
+
+    def test_hbb_refseq_transcript_prefers_clean_canonical_name(self) -> None:
+        orchestrator = RetrievalOrchestrator(
+            settings=RetrievalSettings(prefer_local_mirror=False),
+            settings_root=Settings(retrieval=RetrievalSettings(prefer_local_mirror=False), databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            default_organism="Homo_sapiens",
+        )
+        orchestrator.fetch_accession = lambda accession, identifier_kind=IdentifierKind.UNKNOWN, strategy=None, sources=None: SequenceRecord(  # type: ignore[method-assign]
+            identifier="ENSP00000333994",
+            sequence="M" * 147,
+            sequence_type=SequenceType.PROTEIN,
+            organism="Homo sapiens",
+            source="Ensembl",
+            annotations={"display_name": "HBB", "gene_symbol": "HBB", "protein_name": "hemoglobin subunit beta, partial"},
+            metadata={"description": "hemoglobin subunit beta [Source:HGNC Symbol;Acc:HGNC:4827]"},
+        )
+        record = orchestrator.resolve(
+            PipelineInput(query="NM_000518.5", kind=QueryKind.ACCESSION, identifier_kind=IdentifierKind.REFSEQ_NUCLEOTIDE)
+        )
+        self.assertEqual(record.annotations["protein_name"], "hemoglobin subunit beta")
+        self.assertIn("canonical_name_replaced", record.metadata["normalization"]["quality_flags"])
+
+    def test_hla_translation_preserves_full_gene_symbol(self) -> None:
+        orchestrator = RetrievalOrchestrator(
+            settings=RetrievalSettings(prefer_local_mirror=False),
+            settings_root=Settings(retrieval=RetrievalSettings(prefer_local_mirror=False), databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            default_organism="Homo_sapiens",
+        )
+        orchestrator.fetch_accession = lambda accession, identifier_kind=IdentifierKind.UNKNOWN, strategy=None, sources=None: SequenceRecord(  # type: ignore[method-assign]
+            identifier="ENSP00000366005",
+            sequence="M" * 365,
+            sequence_type=SequenceType.PROTEIN,
+            organism="homo sapiens",
+            source="Ensembl",
+            annotations={"display_name": "HLA-A-203", "gene_symbol": "HLA", "protein_name": "MHC class I antigen"},
+            metadata={"display_name": "HLA-A-203"},
+        )
+        record = orchestrator.resolve(
+            PipelineInput(query="ENSP00000366005", kind=QueryKind.ACCESSION, identifier_kind=IdentifierKind.ENSEMBL_PROTEIN)
+        )
+        self.assertEqual(record.annotations["gene_symbol"], "HLA-A")
+
+    def test_refseq_nucleotide_normalization_sets_canonical_organism(self) -> None:
+        orchestrator = RetrievalOrchestrator(
+            settings=RetrievalSettings(prefer_local_mirror=False),
+            settings_root=Settings(retrieval=RetrievalSettings(prefer_local_mirror=False), databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            default_organism="Homo_sapiens",
+        )
+        orchestrator.fetch_accession = lambda accession, identifier_kind=IdentifierKind.UNKNOWN, strategy=None, sources=None: SequenceRecord(  # type: ignore[method-assign]
+            identifier=accession,
+            sequence="ATGGAGGAGCCGCAGTCAGATCCTTCAGAGCCTCTGTCCTCTGACTGCTCTTTTCACTGACTGGAAGTAA",
+            sequence_type=SequenceType.DNA,
+            source="NCBI",
+            annotations={"header": "NM_000546.6 Homo sapiens tumor protein p53 (TP53), transcript variant 1, mRNA"},
+        )
+        orchestrator.fetch_gene_symbol = lambda gene_symbol, organism, strategy=None, sources=None: SequenceRecord(  # type: ignore[method-assign]
+            identifier="ENSP00000269305",
+            sequence="MEEPQSDPSVEPPLSQETFSDLWKLLPENNVLSPLPSQAMDDLMLSPDDI",
+            sequence_type=SequenceType.PROTEIN,
+            source="Ensembl",
+            annotations={"gene_symbol": gene_symbol, "protein_name": "Cellular tumor antigen p53"},
+            metadata={"species": "homo_sapiens"},
+        )
+
+        record = orchestrator.resolve(
+            PipelineInput(query="NM_000546.6", kind=QueryKind.ACCESSION, identifier_kind=IdentifierKind.REFSEQ_NUCLEOTIDE)
+        )
+
+        self.assertEqual(record.organism, "Homo sapiens")
+        self.assertEqual(record.metadata["normalization"]["selected_organism"], "Homo sapiens")
+
+    def test_ensembl_gene_normalization_sets_canonical_organism(self) -> None:
+        orchestrator = RetrievalOrchestrator(
+            settings=RetrievalSettings(prefer_local_mirror=False),
+            settings_root=Settings(retrieval=RetrievalSettings(prefer_local_mirror=False), databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            default_organism="Homo_sapiens",
+        )
+        orchestrator.fetch_accession = lambda accession, identifier_kind=IdentifierKind.UNKNOWN, strategy=None, sources=None: SequenceRecord(  # type: ignore[method-assign]
+            identifier="ENSP00000269305",
+            sequence="MEEPQSDPSVEPPLSQETFSDLWKLLPENNVLSPLPSQAMDDLMLSPDDI",
+            sequence_type=SequenceType.PROTEIN,
+            source="Ensembl",
+            annotations={"display_name": "TP53", "gene_symbol": "TP53", "protein_name": "Cellular tumor antigen p53"},
+            metadata={"species": "homo_sapiens"},
+        )
+
+        record = orchestrator.resolve(
+            PipelineInput(query="ENSG00000141510", kind=QueryKind.ACCESSION, identifier_kind=IdentifierKind.ENSEMBL_GENE)
+        )
+
+        self.assertEqual(record.organism, "Homo sapiens")
+        self.assertEqual(record.metadata["normalization"]["selected_organism"], "Homo sapiens")
+
+    def test_ncbi_protein_accession_sets_canonical_organism(self) -> None:
+        orchestrator = RetrievalOrchestrator(
+            settings=RetrievalSettings(prefer_local_mirror=False),
+            settings_root=Settings(retrieval=RetrievalSettings(prefer_local_mirror=False), databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            default_organism="Homo_sapiens",
+        )
+        orchestrator.fetch_accession = lambda accession, identifier_kind=IdentifierKind.UNKNOWN, strategy=None, sources=None: SequenceRecord(  # type: ignore[method-assign]
+            identifier=accession,
+            sequence="MEEPQSDPSVEPPLSQETFSDLWKLLPENNVLSPLPSQAMDDLMLSPDDI",
+            sequence_type=SequenceType.PROTEIN,
+            source="NCBI",
+            annotations={"header": "NP_000537.3 cellular tumor antigen p53 isoform a [Homo sapiens]"},
+        )
+
+        record = orchestrator.resolve(
+            PipelineInput(query="NP_000537.3", kind=QueryKind.ACCESSION, identifier_kind=IdentifierKind.REFSEQ_PROTEIN)
+        )
+
+        self.assertEqual(record.organism, "Homo sapiens")
+        self.assertEqual(record.metadata["normalization"]["selected_organism"], "Homo sapiens")
 
 
 if __name__ == "__main__":

@@ -54,6 +54,8 @@ class LocalMirrorClient:
             sequence_type_name = str(payload.get("sequence_type", "UNKNOWN"))
             sequence_type = SequenceType[sequence_type_name] if sequence_type_name in SequenceType.__members__ else detect_sequence_type(str(payload.get("sequence", "")))
             annotations = dict(payload.get("annotations", {}))
+            if annotations.get("header") and "protein_name" not in annotations:
+                annotations["protein_name"] = _protein_name_from_header(str(annotations.get("header")))
             annotations["local_path"] = str(path)
             metadata = dict(payload.get("metadata", {}) or {})
             if "cached_at" not in metadata:
@@ -79,7 +81,7 @@ class LocalMirrorClient:
             sequence=sequence,
             sequence_type=detect_sequence_type(sequence),
             source=source,
-            annotations={"local_path": str(path), "header": header},
+            annotations={"local_path": str(path), "header": header, "protein_name": _protein_name_from_header(header or "")},
         )
 
     def _write_record(self, path: Path, record: SequenceRecord, overwrite: bool) -> None:
@@ -128,3 +130,14 @@ class LocalMirrorClient:
 def _mtime_iso(path: Path) -> str:
     ts = path.stat().st_mtime
     return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _protein_name_from_header(header: str) -> str | None:
+    if not header:
+        return None
+    if " RecName: Full=" in header:
+        return header.split(" RecName: Full=", 1)[1].split(";", 1)[0].strip() or None
+    trimmed = header.rsplit("[", 1)[0].strip()
+    if " " in trimmed:
+        trimmed = trimmed.split(" ", 1)[1].strip()
+    return trimmed or None

@@ -148,6 +148,113 @@ class BlastController:
         return self.settings.nr_database if selected_program in {"blastp", "blastx"} else self.settings.nt_database
 
 
+def inspect_blast_database(database_root: str, database_name: str) -> dict[str, object] | None:
+    resolved = _resolve_database_path(database_root, database_name)
+    if resolved is None:
+        return None
+    blastdbcmd = shutil.which("blastdbcmd")
+    if blastdbcmd is None:
+        return _inspect_seed_database_fallback(database_root, database_name)
+    try:
+        completed = subprocess.run(
+            [blastdbcmd, "-db", str(resolved), "-info"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return _inspect_seed_database_fallback(database_root, database_name)
+    return _parse_blastdb_info(completed.stdout, database_name)
+
+
+def _resolve_database_path(database_root: str, database_name: str) -> Path | None:
+    candidate = Path(database_root) / database_name
+    if candidate.exists() or _blast_db_present(candidate):
+        return candidate
+    literal = Path(database_name)
+    if literal.exists() or _blast_db_present(literal):
+        return literal
+    return None
+
+
+def _parse_blastdb_info(raw_output: str, database_name: str) -> dict[str, object]:
+    metadata: dict[str, object] = {
+        "database": database_name,
+        "raw_info": raw_output.strip(),
+        "query_ready": True,
+        "scientific_quality": "unknown",
+        "sequence_count": None,
+        "residue_count": None,
+        "total_bases_or_residues": None,
+        "looks_like_smoke_test": False,
+        "is_tiny": False,
+    }
+    for line in raw_output.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("Database:"):
+            metadata["source"] = stripped.split(":", 1)[1].strip()
+            if "seed.fasta" in stripped or "smoke_test" in stripped.lower():
+                metadata["looks_like_smoke_test"] = True
+        elif "sequences;" in stripped and "total" in stripped:
+            left, right = stripped.split(";", 1)
+            seq_token = left.split()[0]
+            total_token = right.strip().split()[0]
+            try:
+                metadata["sequence_count"] = int(seq_token.replace(",", ""))
+                metadata["residue_count"] = int(total_token.replace(",", ""))
+                metadata["total_bases_or_residues"] = metadata["residue_count"]
+            except ValueError:
+                continue
+    sequence_count = metadata.get("sequence_count")
+    residue_count = metadata.get("residue_count")
+    metadata["is_tiny"] = bool(
+        (isinstance(sequence_count, int) and sequence_count <= 10)
+        or (isinstance(residue_count, int) and residue_count <= 5000)
+    )
+    if metadata["looks_like_smoke_test"]:
+        metadata["scientific_quality"] = "seed"
+    elif metadata["is_tiny"]:
+        metadata["scientific_quality"] = "unknown"
+    else:
+        metadata["scientific_quality"] = "full"
+    return metadata
+
+
+def _inspect_seed_database_fallback(database_root: str, database_name: str) -> dict[str, object] | None:
+    seed_path = Path(database_root) / f"{database_name}_seed.fasta"
+    if not seed_path.exists():
+        return None
+    sequence_count = 0
+    total_letters = 0
+    current_sequence: list[str] = []
+    for raw_line in seed_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith(">"):
+            if current_sequence:
+                sequence_count += 1
+                total_letters += len("".join(current_sequence))
+                current_sequence = []
+            continue
+        current_sequence.append(line)
+    if current_sequence:
+        sequence_count += 1
+        total_letters += len("".join(current_sequence))
+    return {
+        "database": database_name,
+        "source": str(seed_path),
+        "raw_info": f"Fallback seed database inspection from {seed_path}",
+        "query_ready": True,
+        "scientific_quality": "seed",
+        "sequence_count": sequence_count,
+        "residue_count": total_letters,
+        "total_bases_or_residues": total_letters,
+        "looks_like_smoke_test": True,
+        "is_tiny": True,
+    }
+
+
 def _blast_db_present(base: Path) -> bool:
     suffixes = [
         ".nhr",

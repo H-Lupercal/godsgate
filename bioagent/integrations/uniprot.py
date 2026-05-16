@@ -26,6 +26,9 @@ class UniProtClient:
         return self._record_from_result(results[0], gene_symbol)
 
     def fetch_accession(self, accession: str) -> SequenceRecord | None:
+        normalized = accession.strip().upper()
+        if not normalized or "." in normalized:
+            return None
         url = f"{self.base_url}/uniprotkb/{urllib.parse.quote(accession)}.json"
         payload = safe_http_call(http_get_json, url, timeout=self.timeout_seconds)
         if not payload:
@@ -44,13 +47,29 @@ class UniProtClient:
             .get("fullName", {})
             .get("value")
         )
+        gene_names = payload.get("genes", []) or []
+        aliases: list[str] = []
+        for item in gene_names:
+            if not isinstance(item, dict):
+                continue
+            primary = item.get("geneName", {})
+            synonyms = item.get("synonyms", []) or []
+            if isinstance(primary, dict) and primary.get("value"):
+                aliases.append(str(primary["value"]))
+            for synonym in synonyms:
+                if isinstance(synonym, dict) and synonym.get("value"):
+                    aliases.append(str(synonym["value"]))
         return SequenceRecord(
             identifier=accession,
             sequence=sequence,
             sequence_type=detect_sequence_type(sequence),
             organism=organism,
             source="UniProt",
-            annotations={"gene_symbol": gene_symbol, "protein_name": protein_name},
+            annotations={
+                "gene_symbol": gene_symbol,
+                "protein_name": protein_name,
+                "aliases": aliases,
+                "reviewed": payload.get("entryType") == "UniProtKB reviewed (Swiss-Prot)",
+            },
             metadata=payload,
         )
-

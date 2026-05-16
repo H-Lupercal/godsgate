@@ -135,7 +135,7 @@ class AutonomousBioPipeline:
         )
         normalized_hits = [hit if isinstance(hit, BlastHit) else BlastHit(**hit) for hit in top_hits]
         normalized_domains = [domain if isinstance(domain, DomainAnnotation) else DomainAnnotation(**domain) for domain in domains]
-        return self.inference.infer(record, normalized_hits, normalized_domains, [])
+        return self.inference.infer(record, normalized_hits, normalized_domains, [], None)
 
     def agent_manifest(self, agent_name: str = "hermes", workflow_path: str | None = None) -> dict[str, object]:
         return self.agent_adapter(agent_name, workflow_path).export_manifest()

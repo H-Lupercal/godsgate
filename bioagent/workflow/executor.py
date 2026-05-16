@@ -24,15 +24,18 @@ from bioagent.models import (
     PaperValidationReport,
     PipelineState,
     ResearchPlan,
+    EntityEvidence,
     SectionDraft,
     SequenceRecord,
+    SequenceType,
     SourceRecord,
     TablePlan,
     to_jsonable,
 )
 from bioagent.pipeline.alignment_analysis import summarize_alignment_output
+from bioagent.pipeline.convergence import build_evidence_state, summarize_pass_delta
 from bioagent.pipeline.domains import DomainPrerequisiteError
-from bioagent.pipeline.hit_analysis import analyze_hits
+from bioagent.pipeline.hit_analysis import analyze_hits, is_placeholder_blast_hit
 from bioagent.pipeline.input_parser import parse_input
 from bioagent.pipeline.preprocessing import preprocess_sequence
 from bioagent.pipeline.reporting import write_report
@@ -85,9 +88,21 @@ class WorkflowContext:
     analysis: dict[str, object] | None = None
     domains: list[DomainAnnotation] = field(default_factory=list)
     inference: FunctionHypothesis | None = None
+    inference_quality: dict[str, object] = field(default_factory=dict)
+    entity_evidence: EntityEvidence | None = None
     alignment: AlignmentSummary | None = None
+    evidence_quality: dict[str, object] = field(default_factory=dict)
+    environment_warnings: list[dict[str, str]] = field(default_factory=list)
+    alignment_decision: dict[str, object] | None = None
     analysis_mode: str = "strict"
     workflow_iterations: int = 1
+    pass_counters: dict[str, int] = field(default_factory=lambda: {"initial_pass": 1, "convergence_passes_completed": 0, "alignment_followup_passes": 0})
+    evidence_state: dict[str, object] = field(default_factory=dict)
+    evidence_passes: list[dict[str, object]] = field(default_factory=list)
+    contradictions: list[dict[str, object]] = field(default_factory=list)
+    validation_findings: list[dict[str, object]] = field(default_factory=list)
+    convergence_status: str | None = None
+    stop_reason: str | None = None
     pending_steps: list[str] = field(default_factory=list)
     step_attempts: dict[str, int] = field(default_factory=dict)
     report_formats: list[str] | None = None
@@ -151,6 +166,13 @@ class WorkflowExecutor:
             self._apply_rules(context, f"after:{step_name}")
 
         context.state_store.set_context("workflow_iterations", context.workflow_iterations)
+        context.state_store.set_context("pass_counters", context.pass_counters)
+        context.state_store.set_context("evidence_state", context.evidence_state)
+        context.state_store.set_context("evidence_passes", context.evidence_passes)
+        context.state_store.set_context("contradictions", context.contradictions)
+        context.state_store.set_context("validation_findings", context.validation_findings)
+        context.state_store.set_context("convergence_status", context.convergence_status)
+        context.state_store.set_context("stop_reason", context.stop_reason)
         context.state_store.set_context("agent_decisions", context.decisions)
         state_path = context.state_store.persist()
 
@@ -184,7 +206,7 @@ class WorkflowExecutor:
                 agent_name=self.agent_name,
                 workflow=self.workflow,
                 state_store=state_store,
-                pending_steps=list(self.workflow.execution.steps),
+                pending_steps=self._workflow_steps(),
             )
             context.state_store.set_context("agent_runtime", self.agent_name)
             context.state_store.set_context("workflow_name", self.workflow.name)
@@ -214,6 +236,7 @@ class WorkflowExecutor:
 
         restored = dict(loaded_state.context or {})
         context.record = SequenceRecord.from_dict(restored["sequence_record"]) if isinstance(restored.get("sequence_record"), dict) else None
+        context.entity_evidence = EntityEvidence.from_dict(restored["entity_evidence"]) if isinstance(restored.get("entity_evidence"), dict) else None
         context.preprocessing = restored.get("preprocessing") if isinstance(restored.get("preprocessing"), dict) else None
         context.homology = restored.get("homology") if isinstance(restored.get("homology"), dict) else None
         context.analysis = restored.get("analysis") if isinstance(restored.get("analysis"), dict) else None
@@ -224,16 +247,26 @@ class WorkflowExecutor:
         )
         context.inference = FunctionHypothesis.from_dict(restored["inference"]) if isinstance(restored.get("inference"), dict) else None
         context.alignment = AlignmentSummary.from_dict(restored["alignment"]) if isinstance(restored.get("alignment"), dict) else None
+        context.evidence_quality = dict(restored.get("evidence_quality", {}) or {})
+        context.environment_warnings = list(restored.get("environment_warnings", []) or [])
+        context.alignment_decision = dict(restored.get("alignment_decision", {}) or {}) or None
         context.decisions = list(restored.get("agent_decisions", []) or [])
         context.analysis_mode = str(restored.get("analysis", {}).get("mode", restored.get("analysis_mode", "strict"))) if isinstance(restored.get("analysis"), dict) else str(restored.get("analysis_mode", "strict"))
         context.workflow_iterations = int(restored.get("workflow_iterations", 1) or 1)
+        context.pass_counters = dict(restored.get("pass_counters", {}) or context.pass_counters)
+        context.evidence_state = dict(restored.get("evidence_state", {}) or {})
+        context.evidence_passes = list(restored.get("evidence_passes", []) or [])
+        context.contradictions = list(restored.get("contradictions", []) or [])
+        context.validation_findings = list(restored.get("validation_findings", []) or [])
+        context.convergence_status = restored.get("convergence_status")
+        context.stop_reason = restored.get("stop_reason")
         context.step_attempts = {}
 
         context.state_store.set_context("agent_runtime", self.agent_name)
         context.state_store.set_context("workflow_name", self.workflow.name)
 
         completed_by_name = _latest_step_statuses(loaded_state)
-        for step_name in list(self.workflow.execution.steps):
+        for step_name in self._workflow_steps():
             if completed_by_name.get(step_name) == "completed":
                 continue
             context.pending_steps.append(step_name)
@@ -257,11 +290,14 @@ class WorkflowExecutor:
             context.state_store.append_event(str(event_name), event_payload)
             context.state_store.persist()
         except Exception as exc:
+            if self._handle_optional_step_failure(context, step_name, exc):
+                context.state_store.skip_step(step_name, f"{step_name}: {exc}")
+                context.state_store.append_event("step_skipped", {"step": step_name, "reason": str(exc)})
+                context.state_store.persist()
+                return
             context.state_store.fail_step(step_name, f"{step_name}: {exc}")
             context.state_store.append_event("validation_failed", {"step": step_name, "error": str(exc)})
             context.state_store.persist()
-            if self._handle_optional_step_failure(context, step_name, exc):
-                return
             raise
 
     def _call_with_retries(self, step_name: str, handler, context: WorkflowContext) -> tuple[int, dict[str, object]]:
@@ -305,10 +341,29 @@ class WorkflowExecutor:
                 return
             if context.workflow_iterations >= self.workflow.execution.max_iterations:
                 return
+            skip_reason = self._alignment_skip_reason(context)
+            if skip_reason is not None:
+                context.alignment_decision = {
+                    "decision": "skip_alignment_followup",
+                    "reason": skip_reason,
+                }
+                context.decisions.append(
+                    {
+                        "step": "function_inference",
+                        "decision": "skip_alignment_followup",
+                        "reason": skip_reason,
+                    }
+                )
+                context.state_store.set_context("alignment_decision", context.alignment_decision)
+                return
             if "alignment_followup" not in context.pending_steps:
                 insertion_index = context.pending_steps.index("reporting") if "reporting" in context.pending_steps else len(context.pending_steps)
                 context.pending_steps[insertion_index:insertion_index] = ["alignment_followup", "function_refinement"]
                 context.workflow_iterations += 1
+                context.alignment_decision = {
+                    "decision": "run_alignment_followup",
+                    "reason": "confidence_below_threshold",
+                }
                 context.decisions.append(
                     {
                         "step": "function_inference",
@@ -316,9 +371,13 @@ class WorkflowExecutor:
                         "reason": "Workflow rule requested alignment follow-up before final reporting.",
                     }
                 )
+                context.state_store.set_context("alignment_decision", context.alignment_decision)
             return
 
         raise ValueError(f"Unsupported workflow action '{rule.action}'.")
+
+    def _workflow_steps(self) -> list[str]:
+        return self.workflow.effective_steps()
 
     def _step_parse_input(self, context: WorkflowContext) -> dict[str, object]:
         context.parsed = parse_input(context.raw_input)
@@ -330,7 +389,11 @@ class WorkflowExecutor:
             strategy=context.workflow.retrieval.strategy,
             sources=context.workflow.retrieval.sources,
         )
+        raw_entity = (context.record.metadata or {}).get("entity_evidence")
+        context.entity_evidence = EntityEvidence.from_dict(raw_entity) if isinstance(raw_entity, dict) else None
         context.state_store.set_context("sequence_record", context.record)
+        if context.entity_evidence is not None:
+            context.state_store.set_context("entity_evidence", context.entity_evidence)
         return {
             "identifier": context.record.identifier,
             "source": context.record.source,
@@ -360,7 +423,11 @@ class WorkflowExecutor:
         selected_hits = relaxed_hits if context.analysis_mode == "relaxed" and relaxed_hits else homology_hits
         context.analysis = analyze_hits(selected_hits)
         context.analysis["mode"] = context.analysis_mode
+        context.evidence_quality = self._build_evidence_quality(context)
+        context.environment_warnings = self._build_environment_warnings(context)
         context.state_store.set_context("analysis", context.analysis)
+        context.state_store.set_context("evidence_quality", context.evidence_quality)
+        context.state_store.set_context("environment_warnings", context.environment_warnings)
         return {
             "top_hits": len(context.analysis["ranked_hits"]),
             "terms": context.analysis["consensus_terms"][:5],
@@ -369,6 +436,10 @@ class WorkflowExecutor:
 
     def _step_domain_annotation(self, context: WorkflowContext) -> dict[str, object]:
         domain_record = self.pipeline._domain_target_record(context.record, context.preprocessing)
+        if domain_record.sequence_type != SequenceType.PROTEIN:
+            context.domains = []
+            context.state_store.set_context("domains", context.domains)
+            return {"domains": []}
         context.domains = self.pipeline.domains.annotate(domain_record, context.analysis["ranked_hits"])
         context.state_store.set_context("domains", context.domains)
         return {"domains": [domain.name for domain in context.domains]}
@@ -379,9 +450,102 @@ class WorkflowExecutor:
             context.analysis["ranked_hits"],
             context.domains,
             context.analysis["consensus_terms"],
+            context.entity_evidence,
+            evidence_state=context.evidence_state,
         )
+        context.inference_quality = dict(context.inference.quality or {})
+        self._apply_low_information_guidance(context)
         context.state_store.set_context("inference", context.inference)
+        context.state_store.set_context("inference_quality", context.inference_quality)
         return {"confidence": context.inference.confidence, "source": context.inference.source}
+
+    def _step_convergence(self, context: WorkflowContext) -> dict[str, object]:
+        if not self.workflow.convergence.enabled:
+            context.convergence_status = "disabled"
+            context.stop_reason = "disabled"
+            return {"status": context.convergence_status, "stop_reason": context.stop_reason, "passes": 0}
+
+        previous_state: dict[str, object] | None = None
+        max_passes = max(int(self.workflow.convergence.max_passes or 1), 1)
+        min_delta = float(self.workflow.convergence.minimum_improvement_delta or 0.05)
+        for pass_index in range(1, max_passes + 1):
+            context.evidence_state = build_evidence_state(
+                record=context.record,
+                parsed_input=context.parsed,
+                entity_evidence=context.entity_evidence,
+                ranked_hits=list((context.analysis or {}).get("ranked_hits", [])),
+                domains=context.domains,
+                alignment=context.alignment,
+                evidence_quality=context.evidence_quality,
+                environment_warnings=context.environment_warnings,
+                inference=context.inference,
+                pass_index=pass_index,
+            )
+            context.contradictions = list(context.evidence_state.get("contradictions", []))
+            context.validation_findings = list(context.evidence_state.get("validation_findings", []))
+            delta = summarize_pass_delta(previous_state, context.evidence_state, min_delta)
+            pass_record = {
+                "pass_index": pass_index,
+                "evidence_score": context.evidence_state.get("evidence_score"),
+                "support_channels": list(context.evidence_state.get("final_support_channels", [])),
+                "contradictions": len(context.contradictions),
+                "delta": delta,
+                "actions": [],
+            }
+            context.evidence_passes.append(pass_record)
+
+            stop_reason = self._convergence_stop_reason(context, pass_index, max_passes, delta)
+            if stop_reason:
+                context.stop_reason = stop_reason
+                context.convergence_status = "converged" if stop_reason.startswith("converged") else "stalled"
+                break
+
+            action = self._next_convergence_action(context)
+            if action is None:
+                context.stop_reason = "stalled_no_new_signal"
+                context.convergence_status = "stalled"
+                break
+
+            changed = self._execute_convergence_action(context, action)
+            pass_record["actions"].append(action)
+            context.pass_counters["convergence_passes_completed"] = int(context.pass_counters.get("convergence_passes_completed", 0) or 0) + 1
+            context.workflow_iterations += 1
+            if not changed:
+                context.stop_reason = "stalled_no_new_signal"
+                context.convergence_status = "stalled"
+                break
+
+            previous_state = context.evidence_state
+        else:
+            context.stop_reason = "converged_partial" if not context.contradictions else "stalled_unresolved_contradiction"
+            context.convergence_status = "converged" if context.stop_reason == "converged_partial" else "stalled"
+
+        context.state_store.set_context("evidence_state", context.evidence_state)
+        context.state_store.set_context("evidence_passes", context.evidence_passes)
+        context.state_store.set_context("contradictions", context.contradictions)
+        context.state_store.set_context("validation_findings", context.validation_findings)
+        context.state_store.set_context("convergence_status", context.convergence_status)
+        context.state_store.set_context("stop_reason", context.stop_reason)
+        context.state_store.set_context("pass_counters", context.pass_counters)
+        if context.inference is not None:
+            context.inference = self.pipeline.inference.infer(
+                context.record,
+                context.analysis["ranked_hits"],
+                context.domains,
+                context.analysis["consensus_terms"],
+                context.entity_evidence,
+                alignment_summary=context.alignment,
+                evidence_state=context.evidence_state,
+            )
+            context.inference_quality = dict(context.inference.quality or {})
+            self._apply_low_information_guidance(context)
+            context.state_store.set_context("inference", context.inference)
+            context.state_store.set_context("inference_quality", context.inference_quality)
+        return {
+            "status": context.convergence_status,
+            "stop_reason": context.stop_reason,
+            "passes": len(context.evidence_passes),
+        }
 
     def _step_alignment_followup(self, context: WorkflowContext) -> dict[str, object]:
         context.alignment = self._run_alignment_followup(context)
@@ -398,9 +562,14 @@ class WorkflowExecutor:
             context.analysis["ranked_hits"],
             context.domains,
             context.analysis["consensus_terms"],
+            context.entity_evidence,
             alignment_summary=context.alignment,
+            evidence_state=context.evidence_state,
         )
+        context.inference_quality = dict(context.inference.quality or {})
+        self._apply_low_information_guidance(context)
         context.state_store.set_context("inference", context.inference)
+        context.state_store.set_context("inference_quality", context.inference_quality)
         return {"confidence": context.inference.confidence, "source": context.inference.source}
 
     def _step_reporting(self, context: WorkflowContext) -> dict[str, object]:
@@ -415,6 +584,16 @@ class WorkflowExecutor:
             context.domains,
             context.inference,
             context.alignment,
+            environment_warnings=context.environment_warnings,
+            evidence_quality=context.evidence_quality,
+            alignment_decision=context.alignment_decision,
+            evidence_state=context.evidence_state,
+            evidence_passes=context.evidence_passes,
+            contradictions=context.contradictions,
+            validation_findings=context.validation_findings,
+            inference_quality=context.inference_quality,
+            convergence_status=context.convergence_status,
+            stop_reason=context.stop_reason,
             formats=context.report_formats,
         )
         context.state_store.state.report_path = paths["markdown"]
@@ -906,12 +1085,20 @@ class WorkflowExecutor:
         strict_hit_count = len((context.homology or {}).get("hits", []))
         relaxed_hit_count = len((context.homology or {}).get("relaxed_hits", []))
         confidence = context.inference.confidence if context.inference else 0.0
+        evidence_quality = context.evidence_quality or {}
         return {
             "strict_hit_count": strict_hit_count,
             "relaxed_hit_count": relaxed_hit_count,
+            "usable_alignment_hit_count": int(evidence_quality.get("usable_alignment_hit_count", 0) or 0),
+            "placeholder_only_hits": bool(evidence_quality.get("only_placeholder_hits")),
+            "smoke_test_environment": bool(evidence_quality.get("smoke_test_environment")),
             "confidence": confidence,
             "analysis_mode": context.analysis_mode,
             "workflow_iterations": context.workflow_iterations,
+            "contradiction_count": len(context.contradictions),
+            "support_channel_count": int((context.evidence_state or {}).get("support_channel_count", 0) or 0),
+            "best_target_trust_score": float((context.evidence_state or {}).get("best_target_trust_score", 0.0) or 0.0),
+            "environment_limited": bool((context.evidence_state or {}).get("environment_limited")),
         }
 
     def _handle_optional_step_failure(self, context: WorkflowContext, step_name: str, exc: Exception) -> bool:
@@ -927,15 +1114,286 @@ class WorkflowExecutor:
             return True
         if step_name == "alignment_followup":
             context.alignment = None
+            context.alignment_decision = {
+                "decision": "skip_alignment_followup",
+                "reason": "alignment_unavailable",
+            }
             context.decisions.append(
                 {
                     "step": "alignment_followup",
                     "decision": "skip_alignment_followup",
-                    "reason": str(exc),
+                    "reason": "alignment_unavailable",
+                    "detail": str(exc),
                 }
             )
+            context.state_store.set_context("alignment_decision", context.alignment_decision)
             return True
         return False
+
+    def _convergence_stop_reason(
+        self,
+        context: WorkflowContext,
+        pass_index: int,
+        max_passes: int,
+        delta: dict[str, object],
+    ) -> str | None:
+        if not context.record or context.record.sequence_type == SequenceType.UNKNOWN:
+            return "stopped_invalid_target"
+        if any(item.get("code") == "organism_mismatch" for item in context.contradictions):
+            return "stalled_unresolved_contradiction"
+        if context.evidence_state.get("environment_limited") and not context.evidence_state.get("final_support_channels"):
+            return "stalled_environment_limited"
+        if context.contradictions and pass_index > 1 and not delta.get("improved"):
+            return "stalled_unresolved_contradiction"
+        if (
+            self.workflow.convergence.stop_on_high_confidence_convergence
+            and context.inference is not None
+            and context.inference.confidence >= 0.75
+            and not context.contradictions
+            and len(context.evidence_state.get("final_support_channels", [])) >= 2
+        ):
+            return "converged_high_confidence"
+        if pass_index >= max_passes:
+            return "converged_partial" if not context.contradictions else "stalled_unresolved_contradiction"
+        return None
+
+    def _next_convergence_action(self, context: WorkflowContext) -> str | None:
+        if context.analysis_mode == "strict" and len((context.homology or {}).get("hits", [])) == 0 and len((context.homology or {}).get("relaxed_hits", [])) > 0:
+            return "reassess_homology_mode"
+        metadata_enriched_from = (((context.record.metadata or {}).get("normalization", {}) if context.record and isinstance(context.record.metadata, dict) else {}) or {}).get("metadata_enriched_from", [])
+        entity_confidence = context.entity_evidence.confidence if context.entity_evidence is not None else 0.0
+        if context.parsed and context.parsed.kind.value in {"gene_symbol", "accession"} and ("NCBI" not in list(metadata_enriched_from or []) or entity_confidence < 0.75):
+            return "enrich_entity_metadata"
+        if (
+            self.workflow.convergence.allow_target_reselection
+            and context.parsed
+            and context.parsed.kind.value in {"gene_symbol", "accession"}
+            and "partial_record" in list((((context.record.metadata or {}).get("normalization", {}) if context.record and isinstance(context.record.metadata, dict) else {}) or {}).get("quality_flags", []))
+        ):
+            return "refine_target"
+        if context.alignment is None and self._alignment_skip_reason(context) is None and context.inference is not None and context.inference.confidence < self.workflow.follow_up.confidence_threshold:
+            return "run_alignment_followup"
+        return None
+
+    def _execute_convergence_action(self, context: WorkflowContext, action: str) -> bool:
+        if action == "reassess_homology_mode":
+            if context.analysis_mode == "relaxed" or not (context.homology or {}).get("relaxed_hits"):
+                return False
+            context.analysis_mode = "relaxed"
+            context.analysis = analyze_hits(list((context.homology or {}).get("relaxed_hits", [])))
+            context.analysis["mode"] = context.analysis_mode
+            context.evidence_quality = self._build_evidence_quality(context)
+            context.environment_warnings = self._build_environment_warnings(context)
+            context.domains = self.pipeline.domains.annotate(self.pipeline._domain_target_record(context.record, context.preprocessing), context.analysis["ranked_hits"]) if self.pipeline._domain_target_record(context.record, context.preprocessing).sequence_type == SequenceType.PROTEIN else []
+            context.inference = self.pipeline.inference.infer(
+                context.record,
+                context.analysis["ranked_hits"],
+                context.domains,
+                context.analysis["consensus_terms"],
+                context.entity_evidence,
+                alignment_summary=context.alignment,
+                evidence_state=context.evidence_state,
+            )
+            self._apply_low_information_guidance(context)
+            return True
+        if action in {"enrich_entity_metadata", "refine_target"}:
+            before = self._record_fingerprint(context.record)
+            refined = self.pipeline.retrieval.refine_record(
+                context.record,
+                context.parsed,
+                strategy=context.workflow.retrieval.strategy,
+                sources=context.workflow.retrieval.sources,
+                allow_target_reselection=action == "refine_target" and self.workflow.convergence.allow_target_reselection,
+            )
+            context.record = refined
+            raw_entity = (context.record.metadata or {}).get("entity_evidence")
+            context.entity_evidence = EntityEvidence.from_dict(raw_entity) if isinstance(raw_entity, dict) else None
+            context.preprocessing = preprocess_sequence(context.record)
+            if before != self._record_fingerprint(context.record):
+                context.homology = self.pipeline.homology.search_plan(self._build_homology_plan(context), context.workflow.homology.relaxed_filters)
+                selected_hits = list((context.homology or {}).get("relaxed_hits" if context.analysis_mode == "relaxed" else "hits", []))
+                context.analysis = analyze_hits(selected_hits)
+                context.analysis["mode"] = context.analysis_mode
+                context.evidence_quality = self._build_evidence_quality(context)
+                context.environment_warnings = self._build_environment_warnings(context)
+                domain_record = self.pipeline._domain_target_record(context.record, context.preprocessing)
+                context.domains = self.pipeline.domains.annotate(domain_record, context.analysis["ranked_hits"]) if domain_record.sequence_type == SequenceType.PROTEIN else []
+            context.inference = self.pipeline.inference.infer(
+                context.record,
+                context.analysis["ranked_hits"],
+                context.domains,
+                context.analysis["consensus_terms"],
+                context.entity_evidence,
+                alignment_summary=context.alignment,
+                evidence_state=context.evidence_state,
+            )
+            self._apply_low_information_guidance(context)
+            context.state_store.set_context("sequence_record", context.record)
+            if context.entity_evidence is not None:
+                context.state_store.set_context("entity_evidence", context.entity_evidence)
+            context.state_store.set_context("preprocessing", context.preprocessing)
+            context.state_store.set_context("homology", context.homology)
+            context.state_store.set_context("analysis", context.analysis)
+            context.state_store.set_context("domains", context.domains)
+            context.state_store.set_context("inference", context.inference)
+            return True
+        if action == "run_alignment_followup":
+            context.alignment = self._run_alignment_followup(context)
+            context.pass_counters["alignment_followup_passes"] = int(context.pass_counters.get("alignment_followup_passes", 0) or 0) + 1
+            context.alignment_decision = {"decision": "run_alignment_followup", "reason": "convergence_alignment_refinement"}
+            context.inference = self.pipeline.inference.infer(
+                context.record,
+                context.analysis["ranked_hits"],
+                context.domains,
+                context.analysis["consensus_terms"],
+                context.entity_evidence,
+                alignment_summary=context.alignment,
+                evidence_state=context.evidence_state,
+            )
+            self._apply_low_information_guidance(context)
+            context.state_store.set_context("alignment", context.alignment)
+            context.state_store.set_context("alignment_decision", context.alignment_decision)
+            context.state_store.set_context("inference", context.inference)
+            return True
+        return False
+
+    def _record_fingerprint(self, record: SequenceRecord | None) -> tuple[object, ...]:
+        if record is None:
+            return ()
+        return (
+            record.identifier,
+            record.sequence,
+            record.organism,
+            (record.annotations or {}).get("protein_name"),
+            (record.annotations or {}).get("entity_summary"),
+        )
+
+    def _build_evidence_quality(self, context: WorkflowContext) -> dict[str, object]:
+        strict_hits = list((context.homology or {}).get("hits", []))
+        relaxed_hits = list((context.homology or {}).get("relaxed_hits", []))
+        ranked_hits = list((context.analysis or {}).get("ranked_hits", []))
+        comparable_hits = self._usable_alignment_hits(context)
+        blast_environment = self._blast_environment_quality(context)
+        return {
+            "strict_hit_count": len(strict_hits),
+            "relaxed_hit_count": len(relaxed_hits),
+            "selected_hit_count": len(ranked_hits),
+            "usable_alignment_hit_count": len(comparable_hits),
+            "no_filtered_hits": len(strict_hits) == 0,
+            "no_relaxed_hits": len(relaxed_hits) == 0,
+            "only_placeholder_hits": bool(ranked_hits) and all(is_placeholder_blast_hit(hit) for hit in ranked_hits),
+            "smoke_test_environment": blast_environment["smoke_test_environment"],
+            "tiny_blast_databases": blast_environment["tiny_blast_databases"],
+            "hermes_unavailable": not bool((context.capability_status.get("hermes_inference") or {}).get("ready")),
+        }
+
+    def _build_environment_warnings(self, context: WorkflowContext) -> list[dict[str, str]]:
+        warnings: list[dict[str, str]] = []
+        evidence_quality = context.evidence_quality or {}
+        if evidence_quality.get("smoke_test_environment"):
+            warnings.append(
+                {
+                    "code": "smoke_test_blast_databases",
+                    "message": "BLAST databases appear to be smoke-test seed databases, so homology evidence is incomplete.",
+                }
+            )
+        elif evidence_quality.get("tiny_blast_databases"):
+            warnings.append(
+                {
+                    "code": "tiny_blast_databases",
+                    "message": "Configured BLAST databases are very small, so homology evidence may be sparse or misleading.",
+                }
+            )
+        if evidence_quality.get("hermes_unavailable"):
+            warnings.append(
+                {
+                    "code": "hermes_unavailable",
+                    "message": "Hermes inference is unavailable, so this run used heuristic inference only.",
+                }
+            )
+        if (
+            evidence_quality.get("no_filtered_hits")
+            or evidence_quality.get("only_placeholder_hits")
+            or not evidence_quality.get("usable_alignment_hit_count")
+        ):
+            warnings.append(
+                {
+                    "code": "weak_biological_support",
+                    "message": "The current function statement is not strongly supported by biologically useful homolog evidence.",
+                }
+            )
+        return warnings
+
+    def _blast_environment_quality(self, context: WorkflowContext) -> dict[str, bool]:
+        statuses = context.capability_status or {}
+        blast_entries = [statuses.get("blast_nt") or {}, statuses.get("blast_nr") or {}]
+        metadata_items = [entry.get("metadata") or {} for entry in blast_entries if entry.get("configured") and entry.get("ready")]
+        return {
+            "smoke_test_environment": any(
+                metadata.get("scientific_quality") == "seed" or bool(metadata.get("looks_like_smoke_test"))
+                for metadata in metadata_items
+            ),
+            "tiny_blast_databases": any(
+                bool(metadata.get("is_tiny"))
+                or (
+                    metadata.get("scientific_quality") == "unknown"
+                    and metadata.get("total_bases_or_residues") is not None
+                )
+                for metadata in metadata_items
+            ),
+        }
+
+    def _usable_alignment_hits(self, context: WorkflowContext) -> list[BlastHit]:
+        if not context.record or not context.preprocessing or not context.analysis:
+            return []
+        _, _, _, comparable_hits = self.pipeline._build_alignment_query(
+            context.record,
+            context.preprocessing,
+            context.analysis["ranked_hits"],
+        )
+        return [hit for hit in comparable_hits if not is_placeholder_blast_hit(hit)]
+
+    def _alignment_skip_reason(self, context: WorkflowContext) -> str | None:
+        evidence_quality = context.evidence_quality or {}
+        if evidence_quality.get("smoke_test_environment") and evidence_quality.get("only_placeholder_hits"):
+            return "smoke_test_environment"
+        strict_count = int(evidence_quality.get("strict_hit_count", 0) or 0)
+        relaxed_count = int(evidence_quality.get("relaxed_hit_count", 0) or 0)
+        usable_count = int(evidence_quality.get("usable_alignment_hit_count", 0) or 0)
+        if strict_count == 0 and relaxed_count == 0:
+            return "insufficient_homolog_evidence"
+        if usable_count == 0:
+            return "insufficient_homolog_evidence"
+        if evidence_quality.get("only_placeholder_hits"):
+            return "smoke_test_environment"
+        return None
+
+    def _apply_low_information_guidance(self, context: WorkflowContext) -> None:
+        if context.inference is None:
+            return
+        existing_rationale = list(context.inference.rationale)
+        warning_lines = [item["message"] for item in context.environment_warnings if item.get("message")]
+        context.inference.rationale = list(dict.fromkeys(existing_rationale + warning_lines))
+        if context.alignment is not None:
+            return
+        evidence_quality = context.evidence_quality or {}
+        low_information = bool(
+            evidence_quality.get("smoke_test_environment")
+            or evidence_quality.get("only_placeholder_hits")
+            or evidence_quality.get("no_filtered_hits")
+            or not evidence_quality.get("usable_alignment_hit_count")
+        )
+        if not low_information:
+            return
+        next_steps: list[str] = []
+        if evidence_quality.get("smoke_test_environment") or evidence_quality.get("tiny_blast_databases"):
+            next_steps.append("Install full BLAST databases before treating homology results as biologically complete.")
+        normalization = (context.record.metadata or {}).get("normalization", {}) if context.record and isinstance(context.record.metadata, dict) else {}
+        if isinstance(normalization, dict) and normalization.get("parsed_kind") in {"gene_symbol", "accession"}:
+            next_steps.append("Retry with a curated canonical protein accession if you want sequence-first follow-up on a specific product.")
+        next_steps.append("Use `research-paper` for literature, pathway, or gene-level biology questions that are broader than sequence evidence.")
+        next_steps.append("Inspect domains and conserved motifs only as provisional clues until stronger homolog evidence is available.")
+        context.inference.recommended_next_steps = next_steps
 
 
 def _evaluate_condition(expression: str, values: dict[str, Any]) -> bool:

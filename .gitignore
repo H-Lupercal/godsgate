@@ -46,6 +46,7 @@ pipeline_example/logs/
 
 # Local run artifacts (bioagent default output_root / workflow run_directory)
 outputs/
+debug_loops/
 
 # Local SQLite DBs (e.g. dyohelix protein_function_agent default path)
 *.sqlite3

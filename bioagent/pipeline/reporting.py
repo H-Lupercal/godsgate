@@ -16,6 +16,16 @@ def write_report(
     domains: list[DomainAnnotation],
     inference: FunctionHypothesis,
     alignment: AlignmentSummary | None = None,
+    environment_warnings: list[dict[str, str]] | None = None,
+    evidence_quality: dict[str, object] | None = None,
+    alignment_decision: dict[str, object] | None = None,
+    evidence_state: dict[str, object] | None = None,
+    evidence_passes: list[dict[str, object]] | None = None,
+    contradictions: list[dict[str, object]] | None = None,
+    validation_findings: list[dict[str, object]] | None = None,
+    inference_quality: dict[str, object] | None = None,
+    convergence_status: str | None = None,
+    stop_reason: str | None = None,
     formats: list[str] | None = None,
 ) -> dict[str, str]:
     output_dir = Path(state.output_dir)
@@ -29,6 +39,16 @@ def write_report(
         "domains": to_jsonable(domains),
         "alignment": to_jsonable(alignment),
         "inference": to_jsonable(inference),
+        "environment_warnings": to_jsonable(environment_warnings or []),
+        "evidence_quality": to_jsonable(evidence_quality or {}),
+        "alignment_decision": to_jsonable(alignment_decision or {}),
+        "evidence_state": to_jsonable(evidence_state or {}),
+        "evidence_passes": to_jsonable(evidence_passes or []),
+        "contradictions": to_jsonable(contradictions or []),
+        "validation_findings": to_jsonable(validation_findings or []),
+        "inference_quality": to_jsonable(inference_quality or {}),
+        "convergence_status": convergence_status,
+        "stop_reason": stop_reason,
         "state": to_jsonable(state),
     }
 
@@ -38,7 +58,24 @@ def write_report(
 
     paths: dict[str, str] = {}
 
-    markdown_text = _render_markdown(record, preprocessing, analysis, domains, inference, alignment)
+    markdown_text = _render_markdown(
+        record,
+        preprocessing,
+        analysis,
+        domains,
+        inference,
+        alignment,
+        environment_warnings=environment_warnings,
+        evidence_quality=evidence_quality,
+        alignment_decision=alignment_decision,
+        evidence_state=evidence_state,
+        evidence_passes=evidence_passes,
+        contradictions=contradictions,
+        validation_findings=validation_findings,
+        inference_quality=inference_quality,
+        convergence_status=convergence_status,
+        stop_reason=stop_reason,
+    )
     if "json" in requested:
         json_path = output_dir / "report.json"
         json_path.write_text(json.dumps(report_payload, indent=2), encoding="utf-8")
@@ -76,6 +113,16 @@ def _render_markdown(
     domains: list[DomainAnnotation],
     inference: FunctionHypothesis,
     alignment: AlignmentSummary | None,
+    environment_warnings: list[dict[str, str]] | None = None,
+    evidence_quality: dict[str, object] | None = None,
+    alignment_decision: dict[str, object] | None = None,
+    evidence_state: dict[str, object] | None = None,
+    evidence_passes: list[dict[str, object]] | None = None,
+    contradictions: list[dict[str, object]] | None = None,
+    validation_findings: list[dict[str, object]] | None = None,
+    inference_quality: dict[str, object] | None = None,
+    convergence_status: str | None = None,
+    stop_reason: str | None = None,
 ) -> str:
     hit_lines = []
     for hit in analysis.get("ranked_hits", [])[:10]:
@@ -87,6 +134,47 @@ def _render_markdown(
         for domain in domains
     ]
     alignment_lines = []
+    reliability_lines = []
+    normalization_lines = []
+    warning_payload = environment_warnings or []
+    for warning in warning_payload:
+        message = warning.get("message") if isinstance(warning, dict) else str(warning)
+        if message:
+            reliability_lines.append(f"- {message}")
+    quality = evidence_quality or {}
+    inference_quality_payload = inference_quality or {}
+    if quality:
+        reliability_lines.append(
+            "- Evidence quality: "
+            f"strict_hits={quality.get('strict_hit_count', 0)}, "
+            f"relaxed_hits={quality.get('relaxed_hit_count', 0)}, "
+            f"usable_alignment_hits={quality.get('usable_alignment_hit_count', 0)}"
+        )
+    if inference_quality_payload.get("summary_downgraded"):
+        reliability_lines.append(
+            "- Inference specificity was intentionally reduced because the sequence/evidence profile was too weak for a reliable named-function call."
+        )
+    normalization = (record.metadata or {}).get("normalization", {}) if isinstance(record.metadata, dict) else {}
+    if isinstance(normalization, dict) and normalization:
+        if normalization.get("parsed_kind"):
+            normalization_lines.append(f"- Parsed kind: `{normalization['parsed_kind']}`")
+        if normalization.get("identifier_kind"):
+            normalization_lines.append(f"- Identifier kind: `{normalization['identifier_kind']}`")
+        if normalization.get("normalized_target_type"):
+            normalization_lines.append(f"- Normalized target: `{normalization['normalized_target_type']}`")
+        if normalization.get("selected_organism"):
+            normalization_lines.append(f"- Selected organism: `{normalization['selected_organism']}`")
+        if normalization.get("organism_selection_basis"):
+            normalization_lines.append(f"- Organism selection: `{normalization['organism_selection_basis']}`")
+        metadata_enriched_from = normalization.get("metadata_enriched_from", []) or []
+        if metadata_enriched_from:
+            normalization_lines.append(f"- Metadata enriched from: {', '.join(str(item) for item in metadata_enriched_from)}")
+        fallback_path = normalization.get("fallback_path", []) or []
+        if fallback_path:
+            normalization_lines.append(f"- Fallback path: {', '.join(str(item) for item in fallback_path)}")
+        quality_flags = normalization.get("quality_flags", []) or []
+        if quality_flags:
+            normalization_lines.append(f"- Quality flags: {', '.join(str(item) for item in quality_flags)}")
     if alignment:
         alignment_lines.extend(
             [
@@ -100,8 +188,25 @@ def _render_markdown(
             alignment_lines.append(f"- Compared sequences: {', '.join(f'`{item}`' for item in alignment.compared_identifiers)}")
         if alignment.notes:
             alignment_lines.extend(f"- {note}" for note in alignment.notes)
+    elif isinstance(alignment_decision, dict) and alignment_decision.get("decision") == "skip_alignment_followup":
+        alignment_lines.append(f"- Alignment follow-up was skipped: `{alignment_decision.get('reason', 'unspecified')}`.")
     rationale_lines = [f"- {line}" for line in inference.rationale]
     step_lines = [f"- {line}" for line in inference.recommended_next_steps]
+    convergence_lines = []
+    if convergence_status:
+        convergence_lines.append(f"- Status: `{convergence_status}`")
+    if stop_reason:
+        convergence_lines.append(f"- Stop reason: `{stop_reason}`")
+    if evidence_state and evidence_state.get("final_support_channels"):
+        convergence_lines.append(f"- Support channels: {', '.join(str(item) for item in evidence_state.get('final_support_channels', []))}")
+    if evidence_passes:
+        convergence_lines.append(f"- Passes recorded: `{len(evidence_passes)}`")
+    contradiction_lines = [f"- {item.get('message', item)}" for item in (contradictions or [])]
+    validation_lines = [f"- {item.get('message', item)}" for item in (validation_findings or [])]
+    if inference_quality_payload.get("summary_downgraded"):
+        reasons = ", ".join(str(item).replace("_", " ") for item in inference_quality_payload.get("downgrade_reasons", []) or [])
+        if reasons:
+            validation_lines.append(f"- Summary downgraded due to: {reasons}.")
     return (
         "# Bioinformatics Function Report\n\n"
         "## Sequence Summary\n"
@@ -111,10 +216,23 @@ def _render_markdown(
         f"- Length: `{preprocessing.get('length')}`\n"
         f"- Organism: `{record.organism or 'unknown'}`\n"
         f"- GC content: `{preprocessing.get('gc_content', 'n/a')}`\n\n"
+        "## Run Reliability\n"
+        + ("\n".join(reliability_lines) if reliability_lines else "- No environment limitations were detected for this run.")
+        + "\n\n"
+        "## Normalization\n"
+        + ("\n".join(normalization_lines) if normalization_lines else "- Input was used directly without additional normalization.")
+        + "\n\n## Convergence\n"
+        + ("\n".join(convergence_lines) if convergence_lines else "- Convergence loop was not used for this run.")
+        + "\n\n"
         "## Functional Hypothesis\n"
         f"- Summary: {inference.summary}\n"
         f"- Confidence: `{inference.confidence}`\n"
         f"- Source: `{inference.source}`\n\n"
+        "## Validation\n"
+        + ("\n".join(validation_lines) if validation_lines else "- No validation findings recorded.")
+        + "\n\n## Contradictions\n"
+        + ("\n".join(contradiction_lines) if contradiction_lines else "- No unresolved contradictions were recorded.")
+        + "\n\n"
         "## Supporting Evidence\n"
         + ("\n".join(rationale_lines) if rationale_lines else "- No rationale generated.")
         + "\n\n## Top Homologs\n"

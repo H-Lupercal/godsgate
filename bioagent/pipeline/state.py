@@ -55,6 +55,16 @@ class StateStore:
                 step.details["error"] = error
                 break
 
+    def skip_step(self, name: str, reason: str, *, record_error: bool = False) -> None:
+        if record_error:
+            self.state.errors.append(reason)
+        for step in reversed(self.state.steps):
+            if step.name == name and step.status == "running":
+                step.status = "skipped"
+                step.finished_at = PipelineState.now_iso()
+                step.details["reason"] = reason
+                break
+
     def set_context(self, key: str, value) -> None:
         self.state.context[key] = value
 

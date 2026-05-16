@@ -5,6 +5,7 @@ import shutil
 
 from bioagent.agent.hermes_inference import HermesInferenceClient
 from bioagent.config import Settings
+from bioagent.integrations.blast import inspect_blast_database
 from bioagent.integrations.galaxy import GalaxyClient
 from bioagent.models import EnvironmentCheck, to_jsonable
 from bioagent.workflow import load_workflow
@@ -46,10 +47,11 @@ def validate_workflow(path: str | Path) -> dict[str, object]:
         "ok": True,
         "path": str(workflow_path),
         "runtime": workflow.runtime,
-        "steps": workflow.execution.steps,
+        "steps": workflow.effective_steps(),
         "retrieval": to_jsonable(workflow.retrieval),
         "homology": to_jsonable(workflow.homology),
         "follow_up": to_jsonable(workflow.follow_up),
+        "convergence": to_jsonable(workflow.convergence),
         "branching_rules": to_jsonable(workflow.branching_rules),
     }
 
@@ -94,17 +96,35 @@ def _check_blast(settings: Settings) -> list[EnvironmentCheck]:
         )
         for db_name in (settings.blast.nt_database, settings.blast.nr_database):
             present = _blast_db_present(blast_root, db_name)
+            metadata = inspect_blast_database(str(blast_root), db_name) if present else None
+            status = "ok"
+            detail = f"Detected BLAST database files for '{db_name}' under {blast_root}; local BLAST is query-ready."
+            if metadata and metadata.get("scientific_quality") == "seed":
+                status = "warning"
+                detail = (
+                    f"Detected BLAST database files for '{db_name}' under {blast_root}; local BLAST is query-ready but only backed by a smoke-test seed database "
+                    f"({metadata.get('sequence_count')} sequences; {metadata.get('total_bases_or_residues')} total letters). "
+                    "Homology runs will execute, but biological evidence will remain incomplete until a real database is installed."
+                )
+            elif metadata and metadata.get("is_tiny"):
+                status = "warning"
+                detail = (
+                    f"Detected BLAST database files for '{db_name}' under {blast_root}; local BLAST is query-ready but blastdbcmd reports a very small database "
+                    f"({metadata.get('sequence_count')} sequences; {metadata.get('total_bases_or_residues')} total letters). "
+                    "Expect many false negatives unless this tiny database is intentional."
+                )
             checks.append(
                 EnvironmentCheck(
                     name=f"blast.database.{db_name}",
-                    status="ok" if present else "warning",
+                    status=status if present else "warning",
                     required=False,
                     detail=(
-                        f"Detected BLAST database files for '{db_name}' under {blast_root}; local BLAST is query-ready."
+                        detail
                         if present
                         else f"No BLAST database files detected for '{db_name}' under {blast_root}. "
                         f"Run `bioagent datasets blast --database {db_name} --install` to bootstrap when update_blastdb.pl is available."
                     ),
+                    metadata=dict(metadata or {}),
                 )
             )
     else:

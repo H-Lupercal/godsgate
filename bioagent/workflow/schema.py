@@ -12,6 +12,7 @@ DEFAULT_WORKFLOW_STEPS = [
     "hit_analysis",
     "domain_annotation",
     "function_inference",
+    "convergence",
     "reporting",
 ]
 
@@ -138,6 +139,28 @@ class WorkflowFollowUp:
 
 
 @dataclass
+class WorkflowConvergence:
+    enabled: bool = True
+    max_passes: int = 3
+    minimum_improvement_delta: float = 0.05
+    stop_on_high_confidence_convergence: bool = True
+    allow_target_reselection: bool = True
+    trust_policy: str = "conservative"
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any] | None) -> "WorkflowConvergence":
+        raw = raw or {}
+        return cls(
+            enabled=bool(raw.get("enabled", True)),
+            max_passes=int(raw.get("max_passes", 3)),
+            minimum_improvement_delta=float(raw.get("minimum_improvement_delta", 0.05)),
+            stop_on_high_confidence_convergence=bool(raw.get("stop_on_high_confidence_convergence", True)),
+            allow_target_reselection=bool(raw.get("allow_target_reselection", True)),
+            trust_policy=str(raw.get("trust_policy", "conservative")),
+        )
+
+
+@dataclass
 class WorkflowRule:
     when: str
     condition: str
@@ -174,10 +197,18 @@ class WorkflowConfig:
     retrieval: WorkflowRetrieval
     homology: WorkflowHomology
     follow_up: WorkflowFollowUp
+    convergence: WorkflowConvergence
     tools: list[dict[str, Any]] = field(default_factory=list)
     policy: dict[str, Any] = field(default_factory=dict)
     branching_rules: list[WorkflowRule] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
+
+    def effective_steps(self) -> list[str]:
+        steps = list(self.execution.steps)
+        if self.convergence.enabled and "convergence" not in steps and "reporting" in steps:
+            insertion_index = steps.index("reporting")
+            steps.insert(insertion_index, "convergence")
+        return steps
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "WorkflowConfig":
@@ -193,6 +224,7 @@ class WorkflowConfig:
             retrieval=WorkflowRetrieval.from_dict(raw.get("retrieval")),
             homology=WorkflowHomology.from_dict(raw.get("homology")),
             follow_up=WorkflowFollowUp.from_dict(raw.get("follow_up")),
+            convergence=WorkflowConvergence.from_dict(raw.get("convergence")),
             tools=list(raw.get("tools", [])),
             policy=dict(raw.get("policy", {}) or {}),
             branching_rules=[WorkflowRule.from_dict(item) for item in raw.get("branching_rules", [])],

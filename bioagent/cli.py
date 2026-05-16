@@ -8,9 +8,11 @@ from pathlib import Path
 
 from bioagent.app.main import main as serve_main
 from bioagent.controller import AutonomousBioPipeline
+from bioagent.debug_loop_report import load_loop_artifact, render_loop_report, summarize_loop_results
 from bioagent.export.repo_packager import package_repo_export
 from bioagent.models import to_jsonable
 from bioagent.onboarding import doctor_report, initialize_workspace, quickstart_guide
+from bioagent.pipeline.retrieval import InvalidIdentifierError, OrganismHintRequiredError
 from bioagent.tools.registry import build_tool_registry, configure_default_pipeline
 from bioagent.datasets.blast import blast_dataset_status, bootstrap_blast_database, list_blast_databases
 from bioagent.datasets.pfam import bootstrap_pfam, pfam_status
@@ -27,6 +29,7 @@ KNOWN_COMMANDS = {
     "init",
     "doctor",
     "quickstart",
+    "summarize-debug-loop",
     "show-agent-manifest",
     "show-tools",
     "datasets",
@@ -93,6 +96,11 @@ def build_parser() -> argparse.ArgumentParser:
     quickstart_parser = subparsers.add_parser("quickstart", help="Show the shortest path to a first successful run.")
     _add_runtime_arguments(quickstart_parser)
 
+    loop_report_parser = subparsers.add_parser("summarize-debug-loop", help="Summarize a debug-loop artifact directory or results file.")
+    loop_report_parser.add_argument("path", help="Path to a debug-loop directory or a loop_results/baseline_summary JSON file.")
+    loop_report_parser.add_argument("--title", default="Debug Loop Summary", help="Markdown report title.")
+    loop_report_parser.add_argument("--json", action="store_true", help="Print the summary as JSON instead of Markdown.")
+
     manifest_parser = subparsers.add_parser("show-agent-manifest", help="Print the selected agent backend manifest.")
     _add_runtime_arguments(manifest_parser)
 
@@ -136,6 +144,15 @@ def main() -> None:
 
     if args.command == "quickstart":
         print(json.dumps(quickstart_guide(args.config, agent_name=args.agent), indent=2))
+        return
+
+    if args.command == "summarize-debug-loop":
+        results = load_loop_artifact(args.path)
+        summary = summarize_loop_results(results)
+        if args.json:
+            print(json.dumps(summary, indent=2))
+            return
+        print(render_loop_report(summary, title=args.title, source_path=args.path), end="")
         return
 
     if args.command == "datasets":
@@ -256,12 +273,37 @@ def main() -> None:
         return
 
     assert pipeline is not None
-    result = pipeline.agent_adapter(args.agent, workflow_path=args.workflow).run(
-        args.query,
-        resume_state_path=args.resume,
-        resume_allow_input_mismatch=bool(args.resume_allow_input_mismatch),
-        report_formats=[item.strip() for item in str(args.report_format).split(",") if item.strip()],
-    )
+    query = args.query
+    try:
+        while True:
+            try:
+                result = pipeline.agent_adapter(args.agent, workflow_path=args.workflow).run(
+                    query,
+                    resume_state_path=args.resume,
+                    resume_allow_input_mismatch=bool(args.resume_allow_input_mismatch),
+                    report_formats=[item.strip() for item in str(args.report_format).split(",") if item.strip()],
+                )
+                break
+            except OrganismHintRequiredError as exc:
+                if args.json or not sys.stdin.isatty():
+                    raise
+                organism_hint = input(f"{exc}\nOrganism hint: ").strip()
+                if not organism_hint:
+                    raise SystemExit(2) from exc
+                query = _apply_organism_hint(query, organism_hint)
+    except LookupError as exc:
+        payload = {
+            "ok": False,
+            "error": str(exc),
+            "error_type": "lookup_error",
+            "hint": _lookup_error_hint(exc),
+        }
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(payload["error"], file=sys.stderr)
+            print(payload["hint"], file=sys.stderr)
+        raise SystemExit(2) from exc
     if args.json:
         print(json.dumps(to_jsonable(result), indent=2))
         return
@@ -279,6 +321,23 @@ def main() -> None:
             f"{alignment.program} across {alignment.sequence_count} sequences "
             f"({alignment.mean_identity_to_query:.2f}% mean identity to query)"
         )
+
+
+def _apply_organism_hint(query: str, organism_hint: str) -> str:
+    base = query.strip()
+    organism = organism_hint.strip()
+    if not organism:
+        return base
+    return f"{base} [{organism}]"
+
+
+def _lookup_error_hint(exc: LookupError) -> str:
+    if isinstance(exc, (OrganismHintRequiredError, InvalidIdentifierError)):
+        return str(exc)
+    return (
+        "Try a supported sequence-oriented input such as a gene symbol (TP53 [Homo sapiens]), accession (P04637, NM_000546.6), "
+        "or a FASTA/raw DNA or protein sequence. Use `research-paper` for natural-language literature questions."
+    )
 
 
 def _add_runtime_arguments(

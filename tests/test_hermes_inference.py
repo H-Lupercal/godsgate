@@ -5,7 +5,7 @@ import urllib.request
 
 from bioagent.agent.hermes_inference import HermesInferenceClient
 from bioagent.config import HermesSettings
-from bioagent.models import BlastHit, DomainAnnotation, FunctionHypothesis, SequenceRecord, SequenceType
+from bioagent.models import BlastHit, DomainAnnotation, EntityEvidence, FunctionHypothesis, SequenceRecord, SequenceType
 from bioagent.pipeline.inference import FunctionInferenceEngine
 
 
@@ -14,8 +14,8 @@ class _StubHermesInferenceClient:
         self.result = result
         self.calls: list[object] = []
 
-    def infer(self, record, hits, domains, consensus_terms, alignment_summary=None):
-        self.calls.append((record, hits, domains, consensus_terms, alignment_summary))
+    def infer(self, record, hits, domains, consensus_terms, entity_evidence=None, alignment_summary=None):
+        self.calls.append((record, hits, domains, consensus_terms, entity_evidence, alignment_summary))
         return self.result
 
 
@@ -61,6 +61,73 @@ class HermesInferenceTests(unittest.TestCase):
         result = engine.infer(record, hits, [DomainAnnotation(name="ABC", accession=None, description="ATPase domain")], ["ATPase"])
         self.assertEqual(result.source, "heuristic")
         self.assertTrue(result.summary)
+
+    def test_inference_engine_prefers_entity_metadata_summary_when_available(self) -> None:
+        stub = _StubHermesInferenceClient(result=None)
+        engine = FunctionInferenceEngine(hermes=stub)
+        record = SequenceRecord(identifier="P04637", sequence="MKT", sequence_type=SequenceType.PROTEIN)
+        evidence = EntityEvidence(
+            entity_id="7157",
+            entity_type="protein",
+            canonical_name="tumor suppressor p53",
+            description="Tumor suppressor involved in cell cycle arrest, apoptosis, senescence, DNA repair, and changes in metabolism.",
+            organism="Homo sapiens",
+            source="NCBI",
+            confidence=0.9,
+        )
+        result = engine.infer(record, [], [], [], evidence)
+        self.assertEqual(result.source, "heuristic")
+        self.assertIn("Tumor suppressor", result.summary)
+
+    def test_inference_engine_marks_smoke_test_hits_as_non_biological_evidence(self) -> None:
+        stub = _StubHermesInferenceClient(result=None)
+        engine = FunctionInferenceEngine(hermes=stub)
+        record = SequenceRecord(identifier="q", sequence="ATGGCC", sequence_type=SequenceType.DNA)
+        hits = [
+            BlastHit(
+                accession="TEST_NT_001",
+                description="TEST_NT_001 smoke_test_nucleotide_hit",
+                organism="N/A",
+                identity=100.0,
+                coverage=76.0,
+                evalue=1.5e-19,
+                bitscore=73.1,
+                source_program="blastn",
+            )
+        ]
+        result = engine.infer(record, hits, [], ["smoke", "test", "nucleotide"])
+        self.assertEqual(result.source, "heuristic")
+        self.assertEqual(result.summary, "Matched smoke-test BLAST seed data; biological function remains unresolved.")
+        self.assertLessEqual(result.confidence, 0.3)
+        self.assertTrue(any("smoke-test" in line for line in result.rationale))
+
+    def test_low_information_raw_protein_is_downgraded_to_unresolved(self) -> None:
+        stub = _StubHermesInferenceClient(result=None)
+        engine = FunctionInferenceEngine(hermes=stub)
+        record = SequenceRecord(
+            identifier="raw",
+            sequence="MARRKRRQRRRAPQNVGGSSESSSSTKSKKKRKVVVDDDDEE",
+            sequence_type=SequenceType.PROTEIN,
+            source="user_input",
+        )
+        domains = [DomainAnnotation(name="Tat", accession=None, description="Tat-like region")]
+        result = engine.infer(record, [], domains, ["Tat"])
+        self.assertEqual(result.summary, "Function unresolved for this protein sequence.")
+        self.assertLessEqual(result.confidence, 0.35)
+        self.assertTrue(result.quality.get("summary_downgraded"))
+
+    def test_low_complexity_raw_protein_sets_quality_flag(self) -> None:
+        stub = _StubHermesInferenceClient(result=None)
+        engine = FunctionInferenceEngine(hermes=stub)
+        record = SequenceRecord(
+            identifier="raw",
+            sequence="MGGGGGGSSSSSSDEDEDEKKKKQQQQQ",
+            sequence_type=SequenceType.PROTEIN,
+            source="user_input",
+        )
+        result = engine.infer(record, [], [], [])
+        self.assertEqual(result.summary, "Function unresolved for this protein sequence.")
+        self.assertTrue(result.quality.get("low_complexity"))
 
     def test_hermes_client_returns_none_when_disabled(self) -> None:
         client = HermesInferenceClient(HermesSettings(enabled=False))
