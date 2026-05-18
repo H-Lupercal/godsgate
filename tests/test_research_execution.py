@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+import tempfile
 import unittest
 
 from bioagent.agent.hermes_inference import HermesInferenceClient
@@ -55,6 +57,33 @@ class ResearchExecutionTests(unittest.TestCase):
         )
 
         self.assertEqual(decision["galaxy_server"], "imaging")
+
+    def test_decide_execution_mode_routes_bulk_rnaseq_count_matrix_to_executable_branch(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            count_matrix = Path(tempdir) / "counts.tsv"
+            sample_sheet = Path(tempdir) / "samples.tsv"
+            count_matrix.write_text("gene_id\tcontrol_1\tstress_1\nGeneA\t10\t20\nGeneB\t5\t40\n", encoding="utf-8")
+            sample_sheet.write_text("sample_id\tcondition\ncontrol_1\tcontrol\nstress_1\tstress\n", encoding="utf-8")
+
+            topic = "tomato root RNA-seq count matrix drought stress analysis"
+            plan = build_research_plan(topic)
+            settings = Settings()
+            settings.galaxy_servers["base"].enabled = True
+            settings.galaxy_servers["base"].api_key = "token"
+
+            decision = decide_execution_mode(
+                topic,
+                plan,
+                settings,
+                runtime_options={"count_matrix_path": str(count_matrix), "sample_sheet_path": str(sample_sheet)},
+            )
+
+            self.assertEqual(decision["route"], "galaxy_pipeline")
+            self.assertEqual(decision["branch"], "nonsequence_pipeline_bulk_rnaseq")
+            self.assertEqual(decision["execution_mode"], "galaxy_pipeline")
+            self.assertTrue(decision["executable"])
+            self.assertEqual(decision["galaxy_server"], "base")
+            self.assertEqual(decision["analysis_subtype"], "bulk_rnaseq_count_matrix")
 
 
 if __name__ == "__main__":

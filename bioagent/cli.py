@@ -397,6 +397,9 @@ def _add_paper_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--include-repo-export", action="store_true", help="Generate repo_export/ scaffolding.")
     parser.add_argument("--human-review-gates", action="store_true", help="Enable explicit review checkpoints.")
     parser.add_argument("--auto", action="store_true", help="Run without stopping for review gates.")
+    parser.add_argument("--count-matrix", default=None, help="Path to a bulk RNA-seq count matrix (CSV/TSV).")
+    parser.add_argument("--sample-sheet", default=None, help="Path to a sample metadata sheet with sample and condition columns.")
+    parser.add_argument("--contrasts", default=None, help="Optional contrast specification such as 'treated:control'.")
 
 
 def _normalize_argv(argv: list[str]) -> list[str]:
@@ -443,7 +446,16 @@ def _paper_runtime_options(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _runtime_options(args: argparse.Namespace) -> dict[str, object]:
-    return {"galaxy_server": args.galaxy_server} if getattr(args, "galaxy_server", None) else {}
+    options: dict[str, object] = {}
+    if getattr(args, "galaxy_server", None):
+        options["galaxy_server"] = args.galaxy_server
+    if getattr(args, "count_matrix", None):
+        options["count_matrix_path"] = args.count_matrix
+    if getattr(args, "sample_sheet", None):
+        options["sample_sheet_path"] = args.sample_sheet
+    if getattr(args, "contrasts", None):
+        options["contrasts"] = args.contrasts
+    return options
 
 
 def _interactive_research_intent(topic: str, runtime_options: dict[str, object]) -> dict[str, object]:

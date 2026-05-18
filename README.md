@@ -126,6 +126,7 @@ Each research-paper run now centers on these local artifacts:
 - a reachable Hermes inference service configured in `[hermes]` for model-assisted function inference
 - `pandoc` for DOCX/PDF export
 - one or more Galaxy API keys in `galaxy_servers.<name>` for Galaxy-backed execution
+- for bulk RNA-seq count-matrix runs, a Galaxy workflow mapping plus `--count-matrix` and `--sample-sheet` inputs; Hermes can now try to discover and choose a matching server workflow first, then fall back to that configured mapping
 - your exact Hermes or OpenClaw workflow schema if it differs from the example manifests in `configs/`
 
 ## Notes On "Fully Local"

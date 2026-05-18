@@ -176,6 +176,36 @@ def _default_galaxy_tool_map() -> dict[str, str]:
     }
 
 
+def _default_galaxy_workflow_map() -> dict[str, dict[str, object]]:
+    return {
+        "bulk_rnaseq_count_matrix": {
+            "workflow_id": "bulk_rnaseq_count_matrix",
+            "description": "Bulk RNA-seq analysis from a count matrix and sample sheet.",
+            "selection_keywords": [
+                "bulk rna-seq",
+                "rna-seq",
+                "count matrix",
+                "expression matrix",
+                "differential expression",
+                "deseq",
+                "enrichment",
+            ],
+            "preferred_workflow_names": [],
+            "minimum_selection_confidence": 0.7,
+            "input_roles": {
+                "count_matrix": "count_matrix",
+                "sample_sheet": "sample_sheet",
+            },
+            "output_roles": {
+                "qc_summary": "qc_summary",
+                "differential_expression": "differential_expression",
+                "enrichment": "enrichment",
+                "contrasts": "contrasts",
+            },
+        }
+    }
+
+
 @dataclass
 class GalaxySettings:
     enabled: bool = False
@@ -183,6 +213,7 @@ class GalaxySettings:
     api_key: str = ""
     history_name_prefix: str = "godsgate"
     default_tools: dict[str, str] = field(default_factory=_default_galaxy_tool_map)
+    workflow_mappings: dict[str, dict[str, object]] = field(default_factory=_default_galaxy_workflow_map)
     poll_interval_seconds: int = 10
     download_dir: str = "analysis/galaxy"
     browser_fallback: bool = True
@@ -196,6 +227,7 @@ class GalaxyServerSettings:
     history_name_prefix: str = "godsgate"
     domains: list[str] = field(default_factory=list)
     default_tools: dict[str, str] = field(default_factory=_default_galaxy_tool_map)
+    workflow_mappings: dict[str, dict[str, object]] = field(default_factory=dict)
     poll_interval_seconds: int = 10
     download_dir: str = "analysis/galaxy"
     browser_fallback: bool = True
@@ -210,6 +242,7 @@ def _default_galaxy_servers() -> dict[str, GalaxyServerSettings]:
         "base": GalaxyServerSettings(
             url="https://usegalaxy.org",
             domains=["general_genomics", "rnaseq", "variant_calling", "basic_workflows"],
+            workflow_mappings=_default_galaxy_workflow_map(),
             download_dir="analysis/galaxy/base",
         ),
         "singlecell": GalaxyServerSettings(

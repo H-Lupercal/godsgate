@@ -33,6 +33,7 @@ from bioagent.models import (
     to_jsonable,
 )
 from bioagent.pipeline.alignment_analysis import summarize_alignment_output
+from bioagent.pipeline.bulk_rnaseq import load_bulk_rnaseq_contract
 from bioagent.pipeline.convergence import build_evidence_state, summarize_pass_delta
 from bioagent.pipeline.domains import DomainPrerequisiteError
 from bioagent.pipeline.hit_analysis import analyze_hits, is_placeholder_blast_hit
@@ -714,6 +715,7 @@ class WorkflowExecutor:
             context.research_plan or build_research_plan(context.raw_input),
             context.sources,
             pipeline_used=bool((context.execution_decision or context.pipeline_decision or {}).get("needs_pipeline")),
+            analysis_summary=context.analysis,
         )
         context.citations = build_citations(context.sources, context.claims)
         claim_paths = write_claim_outputs(context.state_store.state.output_dir, context.claims)
@@ -833,6 +835,8 @@ class WorkflowExecutor:
         return {"skipped": False, "mode": "local_pipeline", "hit_count": len(hits), "event_name": "pipeline_started"}
 
     def _run_nonsequence_pipeline_branch(self, context: WorkflowContext, branch: str) -> dict[str, object]:
+        if branch == "nonsequence_pipeline_bulk_rnaseq":
+            return self._run_bulk_rnaseq_pipeline_branch(context, branch)
         analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
         required_prerequisites = list((context.execution_decision or {}).get("required_prerequisites", []) or [])
         summary = {
@@ -861,6 +865,83 @@ class WorkflowExecutor:
         context.state_store.set_context("analysis_pipeline_summary", summary)
         return {"skipped": False, "mode": "planned_not_executed", "branch": branch, "event_name": "pipeline_planned"}
 
+    def _run_bulk_rnaseq_pipeline_branch(self, context: WorkflowContext, branch: str) -> dict[str, object]:
+        analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
+        contract = load_bulk_rnaseq_contract(context.runtime_options)
+        result = self.pipeline.run_bulk_rnaseq_analysis(
+            contract=contract,
+            output_dir=str(analysis_dir / "galaxy"),
+            galaxy_server=str((context.execution_decision or {}).get("galaxy_server") or ""),
+            runtime_options=context.runtime_options,
+            history_name=f"godsgate-{context.state_store.state.run_id}",
+            topic=context.raw_input,
+        )
+        context.analysis = dict(result.get("analysis_summary", {}) or {})
+        galaxy_job = {
+            "server_name": result.get("server_name"),
+            "history_id": result.get("history_id"),
+            "job_id": result.get("job_id"),
+            "invocation_id": result.get("invocation_id"),
+            "workflow_id": result.get("workflow_id"),
+            "workflow_resolution": result.get("workflow_resolution", {}),
+            "state": result.get("state"),
+            "host": result.get("host"),
+            "output_path": result.get("output_path"),
+            "metadata": result.get("metadata", {}),
+            "downloaded_outputs": result.get("downloaded_outputs", {}),
+        }
+        context.galaxy_jobs.append(galaxy_job)
+        summary = {
+            "skipped": False,
+            "mode": "galaxy_pipeline",
+            "branch": branch,
+            "route": (context.execution_decision or {}).get("route"),
+            "scientific_goal": (context.execution_decision or {}).get("scientific_goal"),
+            "analysis_subtype": (context.execution_decision or {}).get("analysis_subtype"),
+            "galaxy_server": result.get("server_name"),
+            "history_id": result.get("history_id"),
+            "job_id": result.get("job_id"),
+            "invocation_id": result.get("invocation_id"),
+            "workflow_id": result.get("workflow_id"),
+            "state": result.get("state"),
+            "workflow_selection_mode": ((result.get("workflow_resolution", {}) or {}).get("selection_mode")),
+            "workflow_selection_confidence": ((result.get("workflow_resolution", {}) or {}).get("workflow_selection_confidence")),
+            "workflow_selection_reason": ((result.get("workflow_resolution", {}) or {}).get("workflow_selection_reason")),
+            "fallback_reason": ((result.get("workflow_resolution", {}) or {}).get("fallback_reason")),
+            "workflow_candidates_considered": ((result.get("workflow_resolution", {}) or {}).get("workflow_candidates_considered", [])),
+            "validated_input_contract": {
+                "count_matrix_path": contract.get("count_matrix_path"),
+                "sample_sheet_path": contract.get("sample_sheet_path"),
+                "sample_count": contract.get("sample_count"),
+                "gene_count": contract.get("gene_count"),
+                "conditions": contract.get("conditions"),
+                "contrasts": contract.get("contrasts"),
+                "gene_identifier_type": contract.get("gene_identifier_type"),
+            },
+            "downloaded_outputs": result.get("downloaded_outputs", {}),
+            "analysis_artifacts": ((context.analysis or {}).get("artifacts", {}) if isinstance(context.analysis, dict) else {}),
+        }
+        (analysis_dir / "pipeline_state.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        (analysis_dir / "report.md").write_text(
+            "# Pipeline Summary\n\n"
+            f"- Branch: {branch}\n"
+            f"- Mode: galaxy_pipeline\n"
+            f"- Galaxy server: {result.get('server_name', 'unknown')}\n"
+            f"- Workflow: {result.get('workflow_id', 'unknown')}\n"
+            f"- History ID: {result.get('history_id', 'unknown')}\n"
+            f"- Contrasts: {', '.join(item.get('name', '') for item in list(contract.get('contrasts', []) or [])) or 'none'}\n",
+            encoding="utf-8",
+        )
+        write_execution_artifacts(
+            context.state_store.state.output_dir,
+            execution_decision=context.execution_decision or {},
+            capability_status=context.capability_status,
+            galaxy_jobs=context.galaxy_jobs,
+        )
+        context.state_store.set_context("analysis_pipeline_summary", summary)
+        context.state_store.set_context("analysis_summary", context.analysis)
+        return {"skipped": False, "mode": "galaxy_pipeline", "branch": branch, "event_name": "pipeline_started"}
+
     def _step_figure_table_planning(self, context: WorkflowContext) -> dict[str, object]:
         analysis_dir = Path(context.state_store.state.output_dir) / "analysis"
         figure_plan_path = analysis_dir / "figure_plan.json"
@@ -880,6 +961,9 @@ class WorkflowExecutor:
             generate_evidence_summary_figure(context.state_store.state.output_dir, context.sources, context.claims),
         ]
         context.generated_tables = generate_tables(context.state_store.state.output_dir, context.sources, context.claims)
+        if isinstance(context.analysis, dict):
+            context.generated_figures.extend(list(context.analysis.get("figures", []) or []))
+            context.generated_tables.extend(list(context.analysis.get("tables", []) or []))
         return {
             "figure_count": len(context.generated_figures),
             "table_count": len(context.generated_tables),
@@ -897,6 +981,7 @@ class WorkflowExecutor:
             context.sources,
             context.pipeline_decision or {},
             figure_paths=context.generated_figures + context.generated_tables,
+            analysis_summary=context.analysis,
         )
         evidence_paths = write_evidence_artifacts(
             context.state_store.state.output_dir,
@@ -940,8 +1025,8 @@ class WorkflowExecutor:
 
     def _step_claim_validation(self, context: WorkflowContext) -> dict[str, object]:
         context.claim_check = validate_claims(context.claims, context.sources)
-        methods_check = validate_methods(context.sources, context.database_raw_results)
-        results_check = validate_results(context.section_drafts, context.generated_figures, context.generated_tables)
+        methods_check = validate_methods(context.sources, context.database_raw_results, execution_decision=context.execution_decision, analysis_summary=context.analysis)
+        results_check = validate_results(context.section_drafts, context.generated_figures, context.generated_tables, execution_decision=context.execution_decision, analysis_summary=context.analysis)
         limitations_check = validate_limitations(context.section_drafts)
         reproducibility_check = validate_reproducibility(context.state_store.state.output_dir)
         style_check = validate_style(context.style_report or {})
@@ -984,8 +1069,8 @@ class WorkflowExecutor:
             references_bib_path=references_bib if Path(references_bib).exists() else None,
         )
         if context.validation_report is not None:
-            methods_check = validate_methods(context.sources, context.database_raw_results)
-            results_check = validate_results(context.section_drafts, context.generated_figures, context.generated_tables)
+            methods_check = validate_methods(context.sources, context.database_raw_results, execution_decision=context.execution_decision, analysis_summary=context.analysis)
+            results_check = validate_results(context.section_drafts, context.generated_figures, context.generated_tables, execution_decision=context.execution_decision, analysis_summary=context.analysis)
             limitations_check = validate_limitations(context.section_drafts)
             reproducibility_check = validate_reproducibility(context.state_store.state.output_dir)
             style_check = validate_style(context.style_report or {})

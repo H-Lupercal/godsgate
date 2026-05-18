@@ -70,6 +70,7 @@ base_url = "https://usegalaxy.org"
 api_key = ""
 history_name_prefix = "godsgate"
 default_tools = { blastp = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastp_wrapper/2.13.0+galaxy0", blastn = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastn_wrapper/2.13.0+galaxy0" }
+workflow_mappings = { bulk_rnaseq_count_matrix = { workflow_id = "bulk_rnaseq_count_matrix", description = "Bulk RNA-seq analysis from a count matrix and sample sheet.", selection_keywords = ["bulk rna-seq", "rna-seq", "count matrix", "expression matrix", "differential expression", "deseq", "enrichment"], preferred_workflow_names = [], minimum_selection_confidence = 0.7, input_roles = { count_matrix = "count_matrix", sample_sheet = "sample_sheet" }, output_roles = { qc_summary = "qc_summary", differential_expression = "differential_expression", enrichment = "enrichment", contrasts = "contrasts" } } }
 poll_interval_seconds = 10
 download_dir = "analysis/galaxy"
 browser_fallback = true
@@ -81,6 +82,7 @@ api_key = ""
 history_name_prefix = "godsgate"
 domains = ["general_genomics", "rnaseq", "variant_calling", "basic_workflows"]
 default_tools = { blastp = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastp_wrapper/2.13.0+galaxy0", blastn = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastn_wrapper/2.13.0+galaxy0" }
+workflow_mappings = { bulk_rnaseq_count_matrix = { workflow_id = "bulk_rnaseq_count_matrix", description = "Bulk RNA-seq analysis from a count matrix and sample sheet.", selection_keywords = ["bulk rna-seq", "rna-seq", "count matrix", "expression matrix", "differential expression", "deseq", "enrichment"], preferred_workflow_names = [], minimum_selection_confidence = 0.7, input_roles = { count_matrix = "count_matrix", sample_sheet = "sample_sheet" }, output_roles = { qc_summary = "qc_summary", differential_expression = "differential_expression", enrichment = "enrichment", contrasts = "contrasts" } } }
 poll_interval_seconds = 10
 download_dir = "analysis/galaxy/base"
 browser_fallback = true

@@ -4,6 +4,7 @@ from pathlib import Path
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from bioagent.config import AlignmentSettings, BlastSettings, DomainSettings, PipelineSettings, RetrievalSettings, Settings
 from bioagent.controller import AutonomousBioPipeline
@@ -131,6 +132,152 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertEqual(pipeline_state.get("branch"), "nonsequence_pipeline_singlecell")
             self.assertEqual(execution_summary.get("branch"), "nonsequence_pipeline_singlecell")
             self.assertFalse(execution_summary.get("executable"))
+
+    def test_research_paper_workflow_executes_bulk_rnaseq_branch_and_writes_analysis_artifacts(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            count_matrix = Path(tempdir) / "counts.tsv"
+            sample_sheet = Path(tempdir) / "samples.tsv"
+            count_matrix.write_text("gene_id\tcontrol_1\tcontrol_2\tstress_1\tstress_2\nGeneA\t10\t12\t30\t28\nGeneB\t40\t42\t8\t10\n", encoding="utf-8")
+            sample_sheet.write_text(
+                "sample_id\tcondition\ncontrol_1\tcontrol\ncontrol_2\tcontrol\nstress_1\tstress\nstress_2\tstress\n",
+                encoding="utf-8",
+            )
+            settings = Settings(
+                pipeline=PipelineSettings(output_root=tempdir, workflow_root="configs", default_agent="hermes"),
+                retrieval=RetrievalSettings(enabled=False, remote_fallback=False),
+                blast=BlastSettings(enabled=False),
+                domains=DomainSettings(enabled=False),
+                alignment=AlignmentSettings(enabled=False),
+            )
+            settings.galaxy_servers["base"].enabled = True
+            settings.galaxy_servers["base"].api_key = "token"
+            pipeline = AutonomousBioPipeline(settings)
+
+            def _fake_bulk_runner(*, contract, output_dir, galaxy_server=None, runtime_options=None, history_name=None, topic=""):
+                analysis_dir = Path(output_dir).parent
+                artifact_dir = analysis_dir
+                figure_dir = analysis_dir / "figures"
+                table_dir = analysis_dir / "tables"
+                figure_dir.mkdir(parents=True, exist_ok=True)
+                table_dir.mkdir(parents=True, exist_ok=True)
+                qc_path = artifact_dir / "qc_summary.json"
+                de_path = artifact_dir / "differential_expression.json"
+                enrichment_path = artifact_dir / "enrichment.json"
+                contrasts_path = artifact_dir / "contrasts.json"
+                methods_path = artifact_dir / "methods_provenance.json"
+                qc_path.write_text(json.dumps({"sample_count": 4, "gene_count": 2}, indent=2), encoding="utf-8")
+                de_path.write_text(
+                    json.dumps(
+                        {
+                            "contrasts": [
+                                {
+                                    "contrast_name": "stress_vs_control",
+                                    "upregulated_gene_count": 1,
+                                    "downregulated_gene_count": 1,
+                                    "top_genes": [{"gene_id": "GeneA"}, {"gene_id": "GeneB"}],
+                                }
+                            ]
+                        },
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
+                enrichment_path.write_text(
+                    json.dumps({"contrasts": [{"contrast_name": "stress_vs_control", "themes": [{"theme": "Stress response"}]}]}, indent=2),
+                    encoding="utf-8",
+                )
+                contrasts_path.write_text(json.dumps({"contrasts": contract["contrasts"]}, indent=2), encoding="utf-8")
+                methods_path.write_text(
+                    json.dumps(
+                        {
+                            "input_files": {"count_matrix_path": contract["count_matrix_path"], "sample_sheet_path": contract["sample_sheet_path"]},
+                            "selected_server": "base",
+                            "workflow_id": "wf-1",
+                            "contrasts": contract["contrasts"],
+                            "analysis_origin": "downloaded_galaxy_outputs",
+                            "downloaded_outputs": {"qc_summary": str(qc_path)},
+                        },
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
+                qc_figure = figure_dir / "figure_3_bulk_rnaseq_qc.json"
+                qc_figure.write_text(qc_path.read_text(encoding="utf-8"), encoding="utf-8")
+                de_figure = figure_dir / "figure_4_bulk_rnaseq_differential_expression.json"
+                de_figure.write_text(de_path.read_text(encoding="utf-8"), encoding="utf-8")
+                de_table = table_dir / "table_3_bulk_rnaseq_differential_expression.csv"
+                de_table.write_text("contrast_name,gene_id\nstress_vs_control,GeneA\n", encoding="utf-8")
+                enrichment_table = table_dir / "table_4_bulk_rnaseq_enrichment.csv"
+                enrichment_table.write_text("contrast_name,theme\nstress_vs_control,Stress response\n", encoding="utf-8")
+                analysis_summary = {
+                    "analysis_subtype": "bulk_rnaseq_count_matrix",
+                    "artifacts": {
+                        "qc_summary": str(qc_path),
+                        "differential_expression": str(de_path),
+                        "enrichment": str(enrichment_path),
+                        "contrasts": str(contrasts_path),
+                        "methods_provenance": str(methods_path),
+                    },
+                    "methods_provenance": {
+                        **json.loads(methods_path.read_text(encoding="utf-8")),
+                        "workflow_selection_mode": "hermes_selected",
+                        "workflow_selection_confidence": 0.91,
+                        "workflow_selection_reason": "Best fit for count-matrix differential expression.",
+                        "workflow_candidates_considered": [{"candidate_id": "wf-1"}, {"candidate_id": "wf-2"}],
+                        "fallback_reason": None,
+                    },
+                    "differential_expression": json.loads(de_path.read_text(encoding="utf-8")),
+                    "enrichment": json.loads(enrichment_path.read_text(encoding="utf-8")),
+                    "figures": [str(qc_figure), str(de_figure)],
+                    "tables": [str(de_table), str(enrichment_table)],
+                }
+                return {
+                    "server_name": "base",
+                    "history_id": "hist-1",
+                    "job_id": "job-1",
+                    "invocation_id": "inv-1",
+                    "workflow_id": "wf-1",
+                    "state": "ok",
+                    "host": "https://usegalaxy.org",
+                    "output_path": str(artifact_dir / "bulk_rnaseq.json"),
+                    "metadata": {},
+                    "downloaded_outputs": {"qc_summary": str(qc_path)},
+                    "workflow_resolution": {
+                        "selection_mode": "hermes_selected",
+                        "selected_workflow_id": "wf-1",
+                        "workflow_selection_confidence": 0.91,
+                        "workflow_selection_reason": "Best fit for count-matrix differential expression.",
+                        "fallback_reason": None,
+                        "workflow_candidates_considered": [{"candidate_id": "wf-1"}, {"candidate_id": "wf-2"}],
+                    },
+                    "analysis_summary": analysis_summary,
+                }
+
+            with patch.object(pipeline, "run_bulk_rnaseq_analysis", side_effect=_fake_bulk_runner):
+                result = pipeline.run(
+                    "tomato root RNA-seq count matrix drought stress analysis",
+                    agent_name="hermes",
+                    workflow_path="configs/hermes_research_paper_workflow.yaml",
+                    runtime_options={
+                        "count_matrix_path": str(count_matrix),
+                        "sample_sheet_path": str(sample_sheet),
+                        "paper_format": "md",
+                    },
+                )
+
+            output_dir = Path(result["state"].output_dir)
+            pipeline_state = json.loads((output_dir / "analysis" / "pipeline_state.json").read_text(encoding="utf-8"))
+            execution_summary = json.loads((output_dir / "analysis" / "execution_summary.json").read_text(encoding="utf-8"))
+            submission_readiness = json.loads((output_dir / "quality_checks" / "submission_readiness.json").read_text(encoding="utf-8"))
+
+            self.assertEqual(pipeline_state.get("mode"), "galaxy_pipeline")
+            self.assertEqual(pipeline_state.get("branch"), "nonsequence_pipeline_bulk_rnaseq")
+            self.assertEqual(execution_summary.get("analysis_subtype"), "bulk_rnaseq_count_matrix")
+            self.assertEqual(execution_summary.get("workflow_selection_mode"), "hermes_selected")
+            self.assertTrue((output_dir / "analysis" / "qc_summary.json").is_file())
+            self.assertTrue((output_dir / "analysis" / "differential_expression.json").is_file())
+            self.assertTrue((output_dir / "analysis" / "enrichment.json").is_file())
+            self.assertNotIn("methods_complete", submission_readiness.get("blocking_checks", []))
 
 
 if __name__ == "__main__":

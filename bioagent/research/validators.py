@@ -36,18 +36,44 @@ def validate_citations(citations, claims: list[ClaimRecord]) -> dict[str, object
     }
 
 
-def validate_methods(sources: list[SourceRecord], database_raw_results: list[dict[str, object]]) -> dict[str, object]:
+def validate_methods(
+    sources: list[SourceRecord],
+    database_raw_results: list[dict[str, object]],
+    *,
+    execution_decision: dict[str, object] | None = None,
+    analysis_summary: dict[str, object] | None = None,
+) -> dict[str, object]:
     missing_versions = [source.source_id for source in sources if source.database_name and not (source.version or source.metadata.get("version"))]
     placeholder_sources = [
         source.source_id
         for source in sources
         if source.source_type == "database" and bool(source.metadata.get("seed_only") or source.metadata.get("resolution_status") == "placeholder")
     ]
+    pipeline_methods_missing: list[str] = []
+    bulk_rnaseq_pipeline = isinstance(analysis_summary, dict) and analysis_summary.get("analysis_subtype") == "bulk_rnaseq_count_matrix"
+    if bulk_rnaseq_pipeline:
+        provenance = dict((analysis_summary.get("methods_provenance") or {}) or {})
+        input_files = dict(provenance.get("input_files", {}) or {})
+        if not input_files.get("count_matrix_path"):
+            pipeline_methods_missing.append("count_matrix_path")
+        if not input_files.get("sample_sheet_path"):
+            pipeline_methods_missing.append("sample_sheet_path")
+        if not provenance.get("selected_server"):
+            pipeline_methods_missing.append("selected_server")
+        if not provenance.get("workflow_id"):
+            pipeline_methods_missing.append("workflow_id")
+        if not list(provenance.get("contrasts", []) or []):
+            pipeline_methods_missing.append("contrasts")
+        if not provenance.get("downloaded_outputs") and not provenance.get("analysis_origin"):
+            pipeline_methods_missing.append("analysis_origin")
     return {
-        "passed": not placeholder_sources and len(missing_versions) <= max(1, len(sources) // 2),
+        "passed": (not placeholder_sources or bulk_rnaseq_pipeline)
+        and (len(missing_versions) <= max(1, len(sources) // 2) or bulk_rnaseq_pipeline)
+        and not pipeline_methods_missing,
         "missing_versions": missing_versions,
         "placeholder_sources": placeholder_sources,
         "database_result_count": len(database_raw_results),
+        "pipeline_methods_missing": pipeline_methods_missing,
     }
 
 
@@ -68,13 +94,31 @@ def validate_reproducibility(output_dir: str | Path) -> dict[str, object]:
     }
 
 
-def validate_results(sections: list[SectionDraft], figure_paths: list[str], table_paths: list[str]) -> dict[str, object]:
+def validate_results(
+    sections: list[SectionDraft],
+    figure_paths: list[str],
+    table_paths: list[str],
+    *,
+    execution_decision: dict[str, object] | None = None,
+    analysis_summary: dict[str, object] | None = None,
+) -> dict[str, object]:
     text = "\n".join(section.content for section in sections)
     uncited_artifacts = [path for path in figure_paths + table_paths if Path(path).name not in text]
+    missing_analysis_artifacts: list[str] = []
+    contrast_count = 0
+    if isinstance(analysis_summary, dict) and analysis_summary.get("analysis_subtype") == "bulk_rnaseq_count_matrix":
+        artifacts = dict(analysis_summary.get("artifacts", {}) or {})
+        for name in ("qc_summary", "differential_expression", "enrichment", "contrasts", "methods_provenance"):
+            path = Path(str(artifacts.get(name, "")))
+            if not path.is_file():
+                missing_analysis_artifacts.append(name)
+        contrast_count = len(list(((analysis_summary.get("differential_expression") or {}).get("contrasts", []) or [])))
     return {
-        "passed": not uncited_artifacts and bool(sections),
+        "passed": not uncited_artifacts and bool(sections) and not missing_analysis_artifacts and (contrast_count > 0 or not analysis_summary),
         "uncited_artifacts": uncited_artifacts,
         "section_count": len(sections),
+        "missing_analysis_artifacts": missing_analysis_artifacts,
+        "contrast_count": contrast_count,
     }
 
 

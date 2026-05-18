@@ -16,6 +16,9 @@ NONSEQUENCE_BRANCHES = {
     "biodiversity_genomics": "nonsequence_pipeline_biodiversity",
     "imaging": "nonsequence_pipeline_imaging",
 }
+EXECUTABLE_NONSEQUENCE_BRANCHES = {
+    "bulk_rnaseq_count_matrix": "nonsequence_pipeline_bulk_rnaseq",
+}
 
 
 def build_intent_profile(topic: str, runtime_options: dict[str, object] | None = None) -> dict[str, object]:
@@ -115,6 +118,7 @@ def decide_execution_mode(
     looks_like_single_symbol = parsed is not None and parsed.kind.value == "gene_symbol" and " " not in normalized
     branch = "literature_only"
     route = "literature_only"
+    execution_mode = "literature_only"
     executable = False
     required_prerequisites: list[str] = []
     wants_research = work_mode != "pipeline_only" and (research_mode == "always" or research_mode == "auto" or is_review_request)
@@ -135,6 +139,16 @@ def decide_execution_mode(
             branch = "blocked"
             executable = False
             required_prerequisites = blocking
+    elif pipeline_requested and classification["analysis_subtype"] in EXECUTABLE_NONSEQUENCE_BRANCHES:
+        branch = EXECUTABLE_NONSEQUENCE_BRANCHES[classification["analysis_subtype"]]
+        route = "galaxy_pipeline"
+        branch_reason = f"analysis_subtype:{classification['analysis_subtype']}"
+        required_prerequisites = _bulk_rnaseq_prerequisites(runtime_options, settings, selected_server)
+        executable = not required_prerequisites
+        if executable:
+            execution_mode = "galaxy_pipeline"
+        else:
+            execution_mode = "blocked"
     elif pipeline_requested and classification["scientific_goal"] in NONSEQUENCE_BRANCHES:
         branch = NONSEQUENCE_BRANCHES[classification["scientific_goal"]]
         route = "nonsequence_pipeline"
@@ -150,9 +164,8 @@ def decide_execution_mode(
     elif pipeline_requested and classification["input_type"] == "generic_text":
         branch_reason = "forced_godsgate_for_general_request" if pipeline_mode == "always" else "no_computational_trigger"
 
-    execution_mode = "literature_only"
     needs_pipeline = branch not in {"literature_only"}
-    blocking_issues = required_prerequisites if branch == "blocked" else []
+    blocking_issues = required_prerequisites if execution_mode == "blocked" or branch == "blocked" else []
     if branch == "sequence_pipeline_galaxy":
         execution_mode = "galaxy_pipeline"
     elif branch == "sequence_pipeline_local":
@@ -214,6 +227,7 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
                     "ready": bool(server.enabled and server.api_key.strip()),
                     "url": server.url,
                     "domains": list(server.domains),
+                    "workflow_mappings": sorted(list(server.workflow_mappings)),
                 }
                 for name, server in settings.galaxy_servers.items()
             },
@@ -238,6 +252,9 @@ def write_execution_artifacts(
     summary_path = analysis_dir / "execution_summary.json"
     galaxy_jobs_path = analysis_dir / "galaxy_jobs.json"
     capability_path = environment_dir / "capability_status.json"
+    latest_workflow_resolution = {}
+    if galaxy_jobs:
+        latest_workflow_resolution = dict((galaxy_jobs[-1] or {}).get("workflow_resolution", {}) or {})
 
     decisions_path.write_text(json.dumps(execution_decision, indent=2), encoding="utf-8")
     summary_path.write_text(
@@ -248,6 +265,7 @@ def write_execution_artifacts(
                 "galaxy_server": execution_decision.get("galaxy_server"),
                 "routing_reason": execution_decision.get("routing_reason"),
                 "input_type": execution_decision.get("input_type"),
+                "analysis_subtype": execution_decision.get("analysis_subtype"),
                 "scientific_goal": execution_decision.get("scientific_goal"),
                 "branch": execution_decision.get("branch"),
                 "executable": execution_decision.get("executable"),
@@ -258,6 +276,10 @@ def write_execution_artifacts(
                 "user_controlled": execution_decision.get("user_controlled"),
                 "intent_profile": execution_decision.get("intent_profile"),
                 "blocking_issues": execution_decision.get("blocking_issues", []),
+                "workflow_selection_mode": latest_workflow_resolution.get("selection_mode"),
+                "workflow_selection_confidence": latest_workflow_resolution.get("workflow_selection_confidence"),
+                "workflow_selection_reason": latest_workflow_resolution.get("workflow_selection_reason"),
+                "workflow_fallback_reason": latest_workflow_resolution.get("fallback_reason"),
             },
             indent=2,
         ),
@@ -304,31 +326,44 @@ def _blast_metadata_payload(metadata: dict[str, object] | None, present: bool) -
 
 def _classify_project(normalized: str, lowered: str, parsed) -> dict[str, str]:
     input_type = "generic_text"
+    analysis_subtype = "generic_text"
     if parsed is not None and parsed.sequence is not None:
         input_type = "sequence"
+        analysis_subtype = "sequence"
     elif parsed is not None and parsed.kind.value == "accession":
         input_type = "sequence"
+        analysis_subtype = "sequence"
     elif any(token in lowered for token in ("fastq", "bam", "vcf")):
         input_type = "reads_or_alignments"
+        analysis_subtype = "reads_or_alignments"
     elif any(token in lowered for token in ("count matrix", "counts matrix", "10x", "scrna", "scRNA".lower(), "spatial transcriptomics")):
         input_type = "count_matrix"
+        analysis_subtype = "bulk_rnaseq_count_matrix"
     elif any(token in lowered for token in ("assembly", "contig", "scaffold", "genome annotation")):
         input_type = "assembly"
+        analysis_subtype = "assembly"
     elif any(token in lowered for token in ("image", "microscopy", "segmentation", "phenotyping")):
         input_type = "image"
+        analysis_subtype = "imaging"
     elif any(token in lowered for token in ("taxonomy table", "metagenome", "microbiome", "isolate")):
         input_type = "taxonomy_or_metagenomics"
+        analysis_subtype = "taxonomy_or_metagenomics"
 
     scientific_goal = "general_genomics"
     if any(token in lowered for token in ("single-cell", "single cell", "scrna", "scRNA".lower(), "spatial omics", "spatial transcriptomics", "cell clustering", "marker gene")):
         scientific_goal = "singlecell"
+        if input_type == "count_matrix":
+            analysis_subtype = "singlecell_count_matrix"
     elif any(token in lowered for token in ("microbiome", "metagenomics", "microbial genomics", "taxonomy", "taxonomic", "isolate", "pathogen")):
         scientific_goal = "microbiology"
     elif any(token in lowered for token in ("genome assembly", "genome annotation", "non-model", "biodiversity", "wild species", "braker", "maker", "funannotate")):
         scientific_goal = "biodiversity_genomics"
     elif any(token in lowered for token in ("microscopy", "image analysis", "image segmentation", "segmentation", "bioimage", "phenotyping")):
         scientific_goal = "imaging"
-    return {"input_type": input_type, "scientific_goal": scientific_goal}
+    elif input_type == "count_matrix":
+        scientific_goal = "general_genomics"
+        analysis_subtype = "bulk_rnaseq_count_matrix"
+    return {"input_type": input_type, "scientific_goal": scientific_goal, "analysis_subtype": analysis_subtype}
 
 
 def _selected_galaxy_server(settings: Settings, scientific_goal: str, runtime_options: dict[str, object] | None) -> str:
@@ -371,6 +406,7 @@ def _decision(
         "routing_reason": routing_reason,
         "galaxy_server": selected_server,
         "input_type": classification["input_type"],
+        "analysis_subtype": classification["analysis_subtype"],
         "scientific_goal": classification["scientific_goal"],
         "blocking_issues": blocking_issues,
         "required_prerequisites": required_prerequisites,
@@ -436,6 +472,30 @@ def _nonsequence_prerequisites(scientific_goal: str, settings: Settings, selecte
     ]
 
 
+def _bulk_rnaseq_prerequisites(runtime_options: dict[str, object], settings: Settings, selected_server: str) -> list[str]:
+    prerequisites: list[str] = []
+    count_matrix_path = str(runtime_options.get("count_matrix_path", "")).strip()
+    sample_sheet_path = str(runtime_options.get("sample_sheet_path", "")).strip()
+    if not count_matrix_path:
+        prerequisites.append("Missing required runtime option: count_matrix_path")
+    elif not Path(count_matrix_path).is_file():
+        prerequisites.append(f"Count matrix file does not exist: {count_matrix_path}")
+    if not sample_sheet_path:
+        prerequisites.append("Missing required runtime option: sample_sheet_path")
+    elif not Path(sample_sheet_path).is_file():
+        prerequisites.append(f"Sample sheet file does not exist: {sample_sheet_path}")
+    if not _galaxy_server_ready(settings, selected_server):
+        prerequisites.append(f"Galaxy server '{selected_server}' is not ready for bulk RNA-seq execution.")
+    server = settings.galaxy_servers.get(selected_server)
+    if server is None and selected_server == "legacy":
+        workflow_mappings = settings.galaxy.workflow_mappings
+    else:
+        workflow_mappings = dict((server.workflow_mappings if server is not None else {}) or {})
+    if "bulk_rnaseq_count_matrix" not in workflow_mappings:
+        prerequisites.append(f"No Galaxy workflow mapping is configured for bulk RNA-seq on server '{selected_server}'.")
+    return prerequisites
+
+
 def _decision_reason(branch: str, routing_reason: str, intent_profile: dict[str, object]) -> str:
     if branch == "literature_only":
         if intent_profile.get("work_mode") == "research_only":
@@ -447,6 +507,8 @@ def _decision_reason(branch: str, routing_reason: str, intent_profile: dict[str,
         return "Sequence-like input requires real analysis, but local prerequisites are missing."
     if branch in {"sequence_pipeline_local", "sequence_pipeline_galaxy"}:
         return "Sequence-like input requires computational analysis."
+    if branch == "nonsequence_pipeline_bulk_rnaseq":
+        return "Bulk RNA-seq count-matrix analysis requires a Galaxy-backed non-sequence execution branch with validated metadata."
     if branch.startswith("nonsequence_pipeline_"):
         return "A non-sequence pipeline branch was selected, but V1 only records the planned branch and prerequisites unless a supported executable tool mapping exists."
     return "Execution branch selected."

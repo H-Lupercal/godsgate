@@ -12,6 +12,7 @@ def build_claims_matrix(
     sources: list[SourceRecord],
     *,
     pipeline_used: bool,
+    analysis_summary: dict[str, object] | None = None,
 ) -> list[ClaimRecord]:
     literature_sources = [source for source in sources if source.source_type in {"paper", "preprint", "website"}][:4]
     database_sources = [source for source in sources if source.source_type == "database"][:6]
@@ -45,16 +46,31 @@ def build_claims_matrix(
         ),
     ]
     if pipeline_used:
+        result_claim = "Sequence-level or accession-level pipeline outputs were incorporated only after the workflow determined they were necessary and evidence-sufficient."
+        result_notes = "Pipeline usage should be cross-checked against analysis/pipeline_state.json."
+        confidence = "medium"
+        if isinstance(analysis_summary, dict) and analysis_summary.get("analysis_subtype") == "bulk_rnaseq_count_matrix":
+            contrasts = list(((analysis_summary.get("differential_expression") or {}).get("contrasts", []) or []))
+            contrast = contrasts[0] if contrasts else None
+            if contrast:
+                top_genes = [str(item.get("gene_id", "")) for item in list(contrast.get("top_genes", []) or [])[:3] if item.get("gene_id")]
+                contrast_name = str(contrast.get("contrast_name", "the primary contrast"))
+                result_claim = (
+                    f"Bulk RNA-seq analysis of {contrast_name} produced ranked differential expression results"
+                    + (f", led by {', '.join(top_genes)}." if top_genes else ".")
+                )
+                result_notes = "Bulk RNA-seq results claim is grounded in normalized differential_expression.json and enrichment.json artifacts."
+                confidence = "high"
         claims.append(
             ClaimRecord(
                 claim_id="C-003",
-                claim="Sequence-level or accession-level pipeline outputs were incorporated only after the workflow determined they were necessary and evidence-sufficient.",
-                supporting_sources=result_ids[:2],
+                claim=result_claim,
+                supporting_sources=[] if isinstance(analysis_summary, dict) and analysis_summary.get("analysis_subtype") == "bulk_rnaseq_count_matrix" else result_ids[:2],
                 contradicting_sources=contradiction_ids[:1],
                 evidence_type="pipeline_result",
-                confidence="medium",
+                confidence=confidence,
                 paper_section="Results",
-                notes="Pipeline usage should be cross-checked against analysis/pipeline_state.json.",
+                notes=result_notes,
             )
         )
     else:

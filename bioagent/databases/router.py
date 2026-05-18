@@ -16,10 +16,7 @@ def classify_task(raw_input: str) -> TaskContext:
         parsed = None
     accessions = _extract_accessions(normalized)
 
-    if parsed is not None and parsed.kind.value == "free_text":
-        biological_object = "unknown"
-        task_intent = "paper_evidence_collection"
-    elif _looks_like_gene_symbol(normalized):
+    if _looks_like_gene_symbol(normalized):
         biological_object = "gene"
         task_intent = "gene_metadata"
     elif parsed is not None and parsed.sequence is not None:

@@ -16,6 +16,25 @@ from bioagent.agent.prompt import render_system_prompt
 class HermesInferenceClient:
     settings: HermesSettings
 
+    def _request_task(self, payload: dict[str, Any]) -> dict[str, Any] | None:
+        if not self.settings.enabled:
+            return None
+        body = json.dumps(payload).encode("utf-8")
+        base_url = self.settings.base_url.rstrip("/")
+        inference_path = "/" + self.settings.inference_path.lstrip("/")
+        request = urllib.request.Request(
+            f"{base_url}{inference_path}",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.settings.timeout_seconds) as response:
+                returned = json.loads(response.read().decode("utf-8"))
+        except Exception:
+            return None
+        return returned if isinstance(returned, dict) else None
+
     def infer(
         self,
         record: SequenceRecord,
@@ -25,9 +44,7 @@ class HermesInferenceClient:
         entity_evidence: EntityEvidence | None = None,
         alignment_summary: AlignmentSummary | None = None,
     ) -> FunctionHypothesis | None:
-        if not self.settings.enabled:
-            return None
-        body = json.dumps(
+        payload = self._request_task(
             {
                 "task": "function_inference",
                 "runtime": "hermes",
@@ -40,20 +57,7 @@ class HermesInferenceClient:
                 "system_prompt": render_system_prompt("hermes"),
                 "temperature": self.settings.temperature,
             }
-        ).encode("utf-8")
-        base_url = self.settings.base_url.rstrip("/")
-        inference_path = "/" + self.settings.inference_path.lstrip("/")
-        request = urllib.request.Request(
-            f"{base_url}{inference_path}",
-            data=body,
-            headers={"Content-Type": "application/json"},
-            method="POST",
         )
-        try:
-            with urllib.request.urlopen(request, timeout=self.settings.timeout_seconds) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-        except Exception:
-            return None
         if not isinstance(payload, dict) or "hypothesis" not in payload:
             return None
         rationale = payload.get("rationale", [])
@@ -70,6 +74,50 @@ class HermesInferenceClient:
             recommended_next_steps=list(next_steps),
             source="hermes",
         )
+
+    def select_workflow(
+        self,
+        *,
+        topic: str,
+        server_name: str,
+        analysis_subtype: str,
+        contract_summary: dict[str, Any],
+        candidates: list[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        payload = self._request_task(
+            {
+                "task": "workflow_selection",
+                "runtime": "hermes",
+                "topic": topic,
+                "server_name": server_name,
+                "analysis_subtype": analysis_subtype,
+                "contract_summary": to_jsonable(contract_summary),
+                "workflow_candidates": to_jsonable(candidates),
+                "system_prompt": render_system_prompt("hermes"),
+                "temperature": self.settings.temperature,
+            }
+        )
+        if not isinstance(payload, dict):
+            return None
+        selected_workflow_id = str(payload.get("selected_workflow_id", "")).strip()
+        if not selected_workflow_id:
+            return None
+        rationale = payload.get("rationale", [])
+        if isinstance(rationale, str):
+            rationale = [rationale]
+        rejected = payload.get("rejected_candidates", [])
+        if isinstance(rejected, str):
+            rejected = [rejected]
+        try:
+            confidence = float(payload.get("confidence", 0.0))
+        except Exception:
+            return None
+        return {
+            "selected_workflow_id": selected_workflow_id,
+            "confidence": confidence,
+            "rationale": list(rationale),
+            "rejected_candidates": list(rejected),
+        }
 
     def readiness_probe(self) -> dict[str, Any]:
         if not self.settings.enabled:

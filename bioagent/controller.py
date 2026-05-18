@@ -17,10 +17,12 @@ from bioagent.pipeline.homology import HomologySearchEngine
 from bioagent.pipeline.inference import FunctionInferenceEngine
 from bioagent.pipeline.input_parser import parse_input
 from bioagent.pipeline.preprocessing import preprocess_sequence
+from bioagent.pipeline.bulk_rnaseq import analyze_bulk_rnaseq_contract
 from bioagent.pipeline.retrieval import RetrievalOrchestrator
 from bioagent.research.planning import build_research_plan
 from bioagent.research.sources import build_database_sources, build_literature_sources
 from bioagent.research.execution import build_capability_status, decide_execution_mode
+from bioagent.research.galaxy_workflow_selector import select_bulk_rnaseq_workflow
 
 
 @dataclass
@@ -245,6 +247,87 @@ class AutonomousBioPipeline:
 
     def capability_status(self) -> dict[str, object]:
         return build_capability_status(self.settings)
+
+    def run_bulk_rnaseq_analysis(
+        self,
+        *,
+        contract: dict[str, object],
+        output_dir: str,
+        galaxy_server: str | None = None,
+        runtime_options: dict[str, object] | None = None,
+        history_name: str | None = None,
+        topic: str = "",
+    ) -> dict[str, object]:
+        server_name, client = self.galaxy.client_for(requested=galaxy_server, runtime_options=runtime_options)
+        workflow_mapping = dict(client.settings.workflow_mappings.get("bulk_rnaseq_count_matrix", {}) or {})
+        try:
+            discovered_candidates = client.discover_workflow_candidates("bulk_rnaseq_count_matrix")
+            workflow_resolution = select_bulk_rnaseq_workflow(
+                topic=topic or "bulk RNA-seq count matrix analysis",
+                server_name=server_name,
+                workflow_mapping=workflow_mapping,
+                contract=contract,
+                discovered_candidates=discovered_candidates,
+                hermes=HermesInferenceClient(self.settings.hermes),
+            )
+        except Exception as exc:
+            workflow_resolution = {
+                "selection_mode": "fallback_configured_mapping",
+                "selected_workflow_id": str(workflow_mapping.get("workflow_id", "")).strip(),
+                "workflow_selection_confidence": 0.0,
+                "workflow_selection_reason": "Workflow discovery failed; using configured fallback mapping.",
+                "fallback_reason": f"workflow_discovery_failed:{exc}",
+                "workflow_candidates_considered": [],
+                "selected_candidate": None,
+            }
+        handle = client.submit_workflow_run(
+            analysis_type="bulk_rnaseq_count_matrix",
+            input_paths={
+                "count_matrix": str(contract["count_matrix_path"]),
+                "sample_sheet": str(contract["sample_sheet_path"]),
+            },
+            output_dir=output_dir,
+            history_name=history_name,
+            parameters={
+                "contrasts": list(contract.get("contrasts", []) or []),
+                "gene_identifier_type": str(contract.get("gene_identifier_type", "unknown")),
+            },
+            workflow_resolution=workflow_resolution,
+        )
+        handle = client.poll_job(handle)
+        downloaded_outputs = client.collect_workflow_outputs(handle, analysis_type="bulk_rnaseq_count_matrix", destination_dir=output_dir)
+        analysis_summary = analyze_bulk_rnaseq_contract(
+            contract,
+            output_dir=Path(output_dir).parent,
+            provenance={
+                "server_name": server_name,
+                "history_id": handle.history_id,
+                "job_id": handle.job_id,
+                "invocation_id": handle.invocation_id,
+                "workflow_id": handle.workflow_id,
+                "state": handle.state,
+                "workflow_selection_mode": workflow_resolution.get("selection_mode"),
+                "workflow_selection_confidence": workflow_resolution.get("workflow_selection_confidence"),
+                "workflow_selection_reason": workflow_resolution.get("workflow_selection_reason"),
+                "workflow_candidates_considered": workflow_resolution.get("workflow_candidates_considered", []),
+                "fallback_reason": workflow_resolution.get("fallback_reason"),
+            },
+            downloaded_outputs=downloaded_outputs,
+        )
+        return {
+            "server_name": server_name,
+            "history_id": handle.history_id,
+            "job_id": handle.job_id,
+            "invocation_id": handle.invocation_id,
+            "workflow_id": handle.workflow_id,
+            "state": handle.state,
+            "host": handle.host,
+            "output_path": handle.output_path,
+            "metadata": handle.metadata or {},
+            "downloaded_outputs": downloaded_outputs,
+            "workflow_resolution": workflow_resolution,
+            "analysis_summary": analysis_summary,
+        }
 
     def ensure_homology_plan_ready(self, plan: list[dict[str, str]]) -> None:
         if not self.settings.blast.enabled:
