@@ -1,5 +1,6 @@
 from bioagent.research.claims import build_claims_matrix, write_claim_outputs
 from bioagent.research.citations import build_citations, write_citation_outputs
+from bioagent.research.execution import build_intent_profile
 from bioagent.research.literature_review import summarize_sources
 from bioagent.research.methods_planner import decide_pipeline_need
 from bioagent.research.planning import build_research_plan
@@ -11,6 +12,7 @@ __all__ = [
     "build_citations",
     "build_database_evidence_bundle",
     "build_database_sources",
+    "build_intent_profile",
     "build_literature_sources",
     "build_research_plan",
     "decide_pipeline_need",

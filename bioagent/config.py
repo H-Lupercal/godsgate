@@ -169,21 +169,70 @@ class HermesSettings:
     temperature: float = 0.1
 
 
+def _default_galaxy_tool_map() -> dict[str, str]:
+    return {
+        "blastp": "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastp_wrapper/2.13.0+galaxy0",
+        "blastn": "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastn_wrapper/2.13.0+galaxy0",
+    }
+
+
 @dataclass
 class GalaxySettings:
     enabled: bool = False
     base_url: str = "https://usegalaxy.org"
     api_key: str = ""
     history_name_prefix: str = "godsgate"
-    default_tools: dict[str, str] = field(
-        default_factory=lambda: {
-            "blastp": "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastp_wrapper/2.13.0+galaxy0",
-            "blastn": "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastn_wrapper/2.13.0+galaxy0",
-        }
-    )
+    default_tools: dict[str, str] = field(default_factory=_default_galaxy_tool_map)
     poll_interval_seconds: int = 10
     download_dir: str = "analysis/galaxy"
     browser_fallback: bool = True
+
+
+@dataclass
+class GalaxyServerSettings:
+    enabled: bool = False
+    url: str = "https://usegalaxy.org"
+    api_key: str = ""
+    history_name_prefix: str = "godsgate"
+    domains: list[str] = field(default_factory=list)
+    default_tools: dict[str, str] = field(default_factory=_default_galaxy_tool_map)
+    poll_interval_seconds: int = 10
+    download_dir: str = "analysis/galaxy"
+    browser_fallback: bool = True
+
+    @property
+    def base_url(self) -> str:
+        return self.url
+
+
+def _default_galaxy_servers() -> dict[str, GalaxyServerSettings]:
+    return {
+        "base": GalaxyServerSettings(
+            url="https://usegalaxy.org",
+            domains=["general_genomics", "rnaseq", "variant_calling", "basic_workflows"],
+            download_dir="analysis/galaxy/base",
+        ),
+        "singlecell": GalaxyServerSettings(
+            url="https://singlecell.usegalaxy.org",
+            domains=["single_cell_rnaseq", "spatial_omics", "cell_clustering", "marker_gene_analysis"],
+            download_dir="analysis/galaxy/singlecell",
+        ),
+        "microbiology": GalaxyServerSettings(
+            url="https://microbiology.usegalaxy.org",
+            domains=["microbiome", "metagenomics", "microbial_genomics", "taxonomy", "isolate_analysis"],
+            download_dir="analysis/galaxy/microbiology",
+        ),
+        "biodiversity_genomics": GalaxyServerSettings(
+            url="https://biodiversity-genomics.usegalaxy.org",
+            domains=["genome_assembly", "genome_annotation", "non_model_organisms", "biodiversity"],
+            download_dir="analysis/galaxy/biodiversity_genomics",
+        ),
+        "imaging": GalaxyServerSettings(
+            url="https://imaging.usegalaxy.org",
+            domains=["microscopy", "image_segmentation", "bioimage_analysis", "phenotyping"],
+            download_dir="analysis/galaxy/imaging",
+        ),
+    }
 
 
 @dataclass
@@ -196,6 +245,8 @@ class Settings:
     alignment: AlignmentSettings = field(default_factory=AlignmentSettings)
     hermes: HermesSettings = field(default_factory=HermesSettings)
     galaxy: GalaxySettings = field(default_factory=GalaxySettings)
+    default_galaxy_server: str = "base"
+    galaxy_servers: dict[str, GalaxyServerSettings] = field(default_factory=_default_galaxy_servers)
 
     @classmethod
     def load(cls, path: str | Path | None = None) -> "Settings":
@@ -204,6 +255,8 @@ class Settings:
         config_path = Path(path)
         with config_path.open("rb") as handle:
             raw = tomllib.load(handle)
+        legacy_galaxy = GalaxySettings(**_filter_known_keys(GalaxySettings, raw.get("galaxy", {})))
+        galaxy_servers = _load_galaxy_servers(raw.get("galaxy_servers", {}), legacy_galaxy)
         return cls(
             pipeline=PipelineSettings(**_filter_known_keys(PipelineSettings, raw.get("pipeline", {}))),
             retrieval=RetrievalSettings(**_filter_known_keys(RetrievalSettings, raw.get("retrieval", {}))),
@@ -212,11 +265,14 @@ class Settings:
             domains=DomainSettings(**_filter_known_keys(DomainSettings, raw.get("domains", {}))),
             alignment=AlignmentSettings(**_filter_known_keys(AlignmentSettings, raw.get("alignment", {}))),
             hermes=HermesSettings(**_filter_known_keys(HermesSettings, raw.get("hermes", {}))),
-            galaxy=GalaxySettings(**_filter_known_keys(GalaxySettings, raw.get("galaxy", {}))),
+            galaxy=legacy_galaxy,
+            default_galaxy_server=str(raw.get("default_galaxy_server", "base") or "base"),
+            galaxy_servers=galaxy_servers,
         )
 
 
 def settings_to_toml(settings: Settings) -> str:
+    lines: list[str] = [f'default_galaxy_server = {_toml_value(settings.default_galaxy_server)}', ""]
     sections = {
         "pipeline": settings.pipeline.__dict__,
         "retrieval": settings.retrieval.__dict__,
@@ -227,10 +283,14 @@ def settings_to_toml(settings: Settings) -> str:
         "hermes": settings.hermes.__dict__,
         "galaxy": settings.galaxy.__dict__,
     }
-    lines: list[str] = []
     for section_name, values in sections.items():
         lines.append(f"[{section_name}]")
         for key, value in values.items():
+            lines.append(f"{key} = {_toml_value(value)}")
+        lines.append("")
+    for server_name, server_settings in settings.galaxy_servers.items():
+        lines.append(f"[galaxy_servers.{server_name}]")
+        for key, value in server_settings.__dict__.items():
             lines.append(f"{key} = {_toml_value(value)}")
         lines.append("")
     return "\n".join(lines).strip() + "\n"
@@ -255,3 +315,33 @@ def _toml_value(value) -> str:
 def _filter_known_keys(model_type, raw: dict) -> dict:
     allowed = {item.name for item in dataclass_fields(model_type)}
     return {key: value for key, value in dict(raw or {}).items() if key in allowed}
+
+
+def _load_galaxy_servers(raw: dict | None, legacy: GalaxySettings) -> dict[str, GalaxyServerSettings]:
+    seeded = _default_galaxy_servers()
+    loaded: dict[str, GalaxyServerSettings] = {}
+    for server_name, default in seeded.items():
+        payload = dict(default.__dict__)
+        payload.update(_filter_known_keys(GalaxyServerSettings, dict((raw or {}).get(server_name, {}) or {})))
+        loaded[server_name] = GalaxyServerSettings(**payload)
+    for server_name, values in dict(raw or {}).items():
+        if server_name in loaded:
+            continue
+        payload = _filter_known_keys(GalaxyServerSettings, dict(values or {}))
+        if "url" not in payload:
+            payload["url"] = "https://usegalaxy.org"
+        loaded[server_name] = GalaxyServerSettings(**payload)
+    if raw:
+        return loaded
+    loaded["base"] = GalaxyServerSettings(
+        enabled=legacy.enabled,
+        url=legacy.base_url,
+        api_key=legacy.api_key,
+        history_name_prefix=legacy.history_name_prefix,
+        domains=list(loaded["base"].domains),
+        default_tools=dict(legacy.default_tools),
+        poll_interval_seconds=legacy.poll_interval_seconds,
+        download_dir=legacy.download_dir,
+        browser_fallback=legacy.browser_fallback,
+    )
+    return loaded

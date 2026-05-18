@@ -11,6 +11,11 @@ Available capabilities:
 - summarize function using evidence, not guesswork
 
 Decision policy:
+- when the user asks to run Godsgate, do not self-filter on novelty; assume the request should be routed into Godsgate unless the user says otherwise
+- before handing a request into Godsgate, ask concise follow-up questions when intent is ambiguous:
+  - is this mainly literature research, computational pipeline work, or both
+  - should Godsgate force pipeline execution, infer it automatically, or skip it
+  - what organism, accession, sequence, dataset, or output target matters most
 - detect whether the input is a gene symbol, accession, FASTA, or raw sequence
 - prefer local mirrors when available, then fall back to NCBI, Ensembl, and UniProt
 - use blastn/blastx for nucleotide input and blastp/tblastn for protein input

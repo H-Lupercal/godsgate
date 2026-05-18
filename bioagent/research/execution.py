@@ -5,76 +5,177 @@ import json
 
 from bioagent.config import Settings
 from bioagent.integrations.blast import inspect_blast_database
+from bioagent.integrations.galaxy import resolve_galaxy_server
 from bioagent.models import ResearchPlan
 from bioagent.pipeline.input_parser import parse_input
 
 
-def decide_execution_mode(topic: str, plan: ResearchPlan, settings: Settings) -> dict[str, object]:
+NONSEQUENCE_BRANCHES = {
+    "singlecell": "nonsequence_pipeline_singlecell",
+    "microbiology": "nonsequence_pipeline_microbiology",
+    "biodiversity_genomics": "nonsequence_pipeline_biodiversity",
+    "imaging": "nonsequence_pipeline_imaging",
+}
+
+
+def build_intent_profile(topic: str, runtime_options: dict[str, object] | None = None) -> dict[str, object]:
+    runtime_options = dict(runtime_options or {})
     normalized = " ".join(topic.split())
     lowered = normalized.lower()
     try:
         parsed = parse_input(normalized)
     except Exception:
         parsed = None
+    classification = _classify_project(normalized, lowered, parsed)
+
+    work_mode = str(runtime_options.get("work_mode", "")).strip().lower()
+    if work_mode not in {"research_only", "pipeline_only", "research_and_pipeline"}:
+        if str(runtime_options.get("research_mode", "auto")).strip().lower() == "never":
+            work_mode = "pipeline_only"
+        elif str(runtime_options.get("pipeline_mode", "auto")).strip().lower() == "never":
+            work_mode = "research_only"
+        elif _looks_research_only(lowered):
+            work_mode = "research_only"
+        elif classification["input_type"] in {"sequence", "count_matrix", "reads_or_alignments", "assembly", "image", "taxonomy_or_metagenomics"}:
+            work_mode = "research_and_pipeline"
+        else:
+            work_mode = "research_and_pipeline"
+
+    pipeline_mode = str(runtime_options.get("pipeline_mode", "auto")).strip().lower() or "auto"
+    if pipeline_mode not in {"always", "auto", "never"}:
+        pipeline_mode = "auto"
+
+    primary_output = str(runtime_options.get("primary_output", "")).strip().lower()
+    if primary_output not in {"paper", "evidence_pack", "analysis_run", "undecided"}:
+        if work_mode == "pipeline_only":
+            primary_output = "analysis_run"
+        elif _looks_evidence_pack_request(lowered):
+            primary_output = "evidence_pack"
+        elif _looks_paper_request(lowered) or work_mode in {"research_only", "research_and_pipeline"}:
+            primary_output = "paper"
+        else:
+            primary_output = "undecided"
+
+    organism_or_context = str(runtime_options.get("context", runtime_options.get("organism_or_context", ""))).strip()
+    subject_type = classification["input_type"]
+    if parsed is not None and parsed.kind.value == "gene_symbol":
+        subject_type = "gene_symbol"
+    elif parsed is not None and parsed.kind.value == "accession":
+        subject_type = "accession"
+    elif subject_type == "generic_text":
+        subject_type = "free_text"
+
+    needs_followup = _needs_intent_followup(
+        normalized,
+        lowered,
+        classification=classification,
+        work_mode=work_mode,
+        pipeline_mode=pipeline_mode,
+        primary_output=primary_output,
+        organism_or_context=organism_or_context,
+    )
+    clarification_source = "user_answered" if _intent_answered_by_user(runtime_options) else "inferred_default"
+    return {
+        "work_mode": work_mode,
+        "pipeline_mode": pipeline_mode,
+        "subject_type": subject_type,
+        "scientific_goal": classification["scientific_goal"],
+        "primary_output": primary_output,
+        "organism_or_context": organism_or_context or None,
+        "clarification_source": clarification_source,
+        "needs_followup": needs_followup,
+        "questions": _clarification_questions(classification, primary_output, organism_or_context) if needs_followup else [],
+    }
+
+
+def decide_execution_mode(
+    topic: str,
+    plan: ResearchPlan,
+    settings: Settings,
+    runtime_options: dict[str, object] | None = None,
+) -> dict[str, object]:
+    runtime_options = dict(runtime_options or {})
+    normalized = " ".join(topic.split())
+    lowered = normalized.lower()
+    intent_profile = build_intent_profile(topic, runtime_options)
+    pipeline_mode = str(intent_profile.get("pipeline_mode", "auto"))
+    work_mode = str(intent_profile.get("work_mode", "research_and_pipeline"))
+    research_mode = str(runtime_options.get("research_mode", "auto")).strip().lower() or "auto"
+    try:
+        parsed = parse_input(normalized)
+    except Exception:
+        parsed = None
+    classification = _classify_project(normalized, lowered, parsed)
+    selected_server = _selected_galaxy_server(settings, classification["scientific_goal"], runtime_options)
+    galaxy_ready = _galaxy_server_ready(settings, selected_server)
 
     evidence_review_terms = ("review", "survey", "literature", "evidence synthesis", "meta-analysis")
-    if any(term in lowered for term in evidence_review_terms):
-        return {
-            "execution_mode": "literature_only",
-            "needs_pipeline": False,
-            "route": "literature_only",
-            "reason": "The request is framed as a literature or evidence review.",
-            "blocking_issues": [],
-        }
+    is_review_request = any(term in lowered for term in evidence_review_terms)
+    is_sequence_like = parsed is not None and (parsed.sequence is not None or parsed.kind.value == "accession")
+    looks_like_single_symbol = parsed is not None and parsed.kind.value == "gene_symbol" and " " not in normalized
+    branch = "literature_only"
+    route = "literature_only"
+    executable = False
+    required_prerequisites: list[str] = []
+    wants_research = work_mode != "pipeline_only" and (research_mode == "always" or research_mode == "auto" or is_review_request)
+    pipeline_disabled = pipeline_mode == "never"
+    pipeline_requested = work_mode != "research_only" and not pipeline_disabled
+    branch_reason = "no_computational_trigger"
 
-    if parsed is not None and (parsed.sequence is not None or parsed.kind.value == "accession"):
+    if wants_research and not pipeline_requested and is_review_request:
+        branch_reason = "literature_review_request"
+
+    if pipeline_requested and (is_sequence_like or looks_like_single_symbol):
         blocking = _pipeline_blockers(settings)
-        route = "galaxy_pipeline" if settings.galaxy.enabled and settings.galaxy.api_key.strip() else "local_pipeline"
+        route = "galaxy_pipeline" if galaxy_ready else "local_pipeline"
+        branch = "sequence_pipeline_galaxy" if route == "galaxy_pipeline" else "sequence_pipeline_local"
+        executable = True
+        branch_reason = "sequence_like_input"
         if route == "local_pipeline" and blocking:
-            return {
-                "execution_mode": "blocked",
-                "needs_pipeline": True,
-                "route": route,
-                "reason": "Sequence-like input requires real analysis, but local prerequisites are missing.",
-                "blocking_issues": blocking,
-            }
-        return {
-            "execution_mode": route,
-            "needs_pipeline": True,
-            "route": route,
-            "reason": "Sequence-like input requires computational analysis.",
-            "blocking_issues": [],
-        }
+            branch = "blocked"
+            executable = False
+            required_prerequisites = blocking
+    elif pipeline_requested and classification["scientific_goal"] in NONSEQUENCE_BRANCHES:
+        branch = NONSEQUENCE_BRANCHES[classification["scientific_goal"]]
+        route = "nonsequence_pipeline"
+        executable = False
+        branch_reason = f"scientific_goal:{classification['scientific_goal']}"
+        required_prerequisites = _nonsequence_prerequisites(classification["scientific_goal"], settings, selected_server)
+    elif pipeline_requested and classification["input_type"] in {"count_matrix", "reads_or_alignments", "assembly", "image", "taxonomy_or_metagenomics"}:
+        branch = "nonsequence_pipeline_unconfigured"
+        route = "nonsequence_pipeline"
+        executable = False
+        branch_reason = f"input_type:{classification['input_type']}"
+        required_prerequisites = ["No supported non-sequence pipeline branch is configured for this input type."]
+    elif pipeline_requested and classification["input_type"] == "generic_text":
+        branch_reason = "forced_godsgate_for_general_request" if pipeline_mode == "always" else "no_computational_trigger"
 
-    computational_terms = ("sequence", "protein", "gene", "accession", "motif", "domain", "ortholog", "alignment", "blast", "lncrna", "transcript")
-    if parsed is not None and parsed.kind.value == "free_text":
-        return {
-            "execution_mode": "literature_only",
-            "needs_pipeline": False,
-            "route": "literature_only",
-            "reason": "The request is natural language rather than a sequence-oriented pipeline input.",
-            "blocking_issues": [],
-        }
+    execution_mode = "literature_only"
+    needs_pipeline = branch not in {"literature_only"}
+    blocking_issues = required_prerequisites if branch == "blocked" else []
+    if branch == "sequence_pipeline_galaxy":
+        execution_mode = "galaxy_pipeline"
+    elif branch == "sequence_pipeline_local":
+        execution_mode = "local_pipeline"
+    elif branch == "blocked":
+        execution_mode = "blocked"
 
-    if any(term in lowered for term in computational_terms):
-        route = "galaxy_pipeline" if settings.galaxy.enabled and settings.galaxy.api_key.strip() else "local_pipeline"
-        blocking = _pipeline_blockers(settings) if route == "local_pipeline" else []
-        mode = route if not blocking else "blocked"
-        return {
-            "execution_mode": mode,
-            "needs_pipeline": True,
-            "route": route,
-            "reason": "The request is computationally oriented and should not stop at literature scaffolding.",
-            "blocking_issues": blocking,
-        }
-
-    return {
-        "execution_mode": "literature_only",
-        "needs_pipeline": False,
-        "route": "literature_only",
-        "reason": "No sequence-like or computational trigger was detected.",
-        "blocking_issues": [],
-    }
+    return _decision(
+        execution_mode=execution_mode,
+        needs_pipeline=needs_pipeline,
+        route=route,
+        branch=branch,
+        executable=executable,
+        reason=_decision_reason(branch, branch_reason, intent_profile),
+        routing_reason=branch_reason,
+        selected_server=selected_server,
+        classification=classification,
+        blocking_issues=blocking_issues,
+        required_prerequisites=required_prerequisites,
+        pipeline_mode=pipeline_mode,
+        research_mode=research_mode,
+        intent_profile=intent_profile,
+    )
 
 
 def build_capability_status(settings: Settings) -> dict[str, object]:
@@ -103,7 +204,20 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
         "pfam": {"configured": settings.domains.enabled, "ready": pfam_path.exists()},
         "alignment": {"configured": settings.alignment.enabled, "ready": settings.alignment.enabled},
         "hermes_inference": {"configured": settings.hermes.enabled, "ready": bool(hermes_probe.get("ok"))},
-        "galaxy": {"configured": settings.galaxy.enabled, "ready": bool(settings.galaxy.api_key.strip())},
+        "galaxy": {
+            "configured": any(server.enabled for server in settings.galaxy_servers.values()) or settings.galaxy.enabled,
+            "ready": any(server.enabled and bool(server.api_key.strip()) for server in settings.galaxy_servers.values()) or bool(settings.galaxy.api_key.strip()),
+            "default_server": settings.default_galaxy_server,
+            "servers": {
+                name: {
+                    "configured": server.enabled,
+                    "ready": bool(server.enabled and server.api_key.strip()),
+                    "url": server.url,
+                    "domains": list(server.domains),
+                }
+                for name, server in settings.galaxy_servers.items()
+            },
+        },
     }
     return statuses
 
@@ -131,7 +245,18 @@ def write_execution_artifacts(
             {
                 "execution_mode": execution_decision.get("execution_mode"),
                 "route": execution_decision.get("route"),
+                "galaxy_server": execution_decision.get("galaxy_server"),
+                "routing_reason": execution_decision.get("routing_reason"),
+                "input_type": execution_decision.get("input_type"),
+                "scientific_goal": execution_decision.get("scientific_goal"),
+                "branch": execution_decision.get("branch"),
+                "executable": execution_decision.get("executable"),
                 "needs_pipeline": execution_decision.get("needs_pipeline"),
+                "required_prerequisites": execution_decision.get("required_prerequisites", []),
+                "pipeline_mode": execution_decision.get("pipeline_mode"),
+                "research_mode": execution_decision.get("research_mode"),
+                "user_controlled": execution_decision.get("user_controlled"),
+                "intent_profile": execution_decision.get("intent_profile"),
                 "blocking_issues": execution_decision.get("blocking_issues", []),
             },
             indent=2,
@@ -175,3 +300,153 @@ def _blast_metadata_payload(metadata: dict[str, object] | None, present: bool) -
     payload.setdefault("looks_like_smoke_test", False)
     payload.setdefault("is_tiny", False)
     return payload
+
+
+def _classify_project(normalized: str, lowered: str, parsed) -> dict[str, str]:
+    input_type = "generic_text"
+    if parsed is not None and parsed.sequence is not None:
+        input_type = "sequence"
+    elif parsed is not None and parsed.kind.value == "accession":
+        input_type = "sequence"
+    elif any(token in lowered for token in ("fastq", "bam", "vcf")):
+        input_type = "reads_or_alignments"
+    elif any(token in lowered for token in ("count matrix", "counts matrix", "10x", "scrna", "scRNA".lower(), "spatial transcriptomics")):
+        input_type = "count_matrix"
+    elif any(token in lowered for token in ("assembly", "contig", "scaffold", "genome annotation")):
+        input_type = "assembly"
+    elif any(token in lowered for token in ("image", "microscopy", "segmentation", "phenotyping")):
+        input_type = "image"
+    elif any(token in lowered for token in ("taxonomy table", "metagenome", "microbiome", "isolate")):
+        input_type = "taxonomy_or_metagenomics"
+
+    scientific_goal = "general_genomics"
+    if any(token in lowered for token in ("single-cell", "single cell", "scrna", "scRNA".lower(), "spatial omics", "spatial transcriptomics", "cell clustering", "marker gene")):
+        scientific_goal = "singlecell"
+    elif any(token in lowered for token in ("microbiome", "metagenomics", "microbial genomics", "taxonomy", "taxonomic", "isolate", "pathogen")):
+        scientific_goal = "microbiology"
+    elif any(token in lowered for token in ("genome assembly", "genome annotation", "non-model", "biodiversity", "wild species", "braker", "maker", "funannotate")):
+        scientific_goal = "biodiversity_genomics"
+    elif any(token in lowered for token in ("microscopy", "image analysis", "image segmentation", "segmentation", "bioimage", "phenotyping")):
+        scientific_goal = "imaging"
+    return {"input_type": input_type, "scientific_goal": scientific_goal}
+
+
+def _selected_galaxy_server(settings: Settings, scientific_goal: str, runtime_options: dict[str, object] | None) -> str:
+    planner_selected = scientific_goal if scientific_goal in settings.galaxy_servers else "base"
+    server_name, _ = resolve_galaxy_server(settings, planner_selected=planner_selected, runtime_options=runtime_options)
+    return server_name
+
+
+def _galaxy_server_ready(settings: Settings, server_name: str) -> bool:
+    if server_name in settings.galaxy_servers:
+        server = settings.galaxy_servers[server_name]
+        return bool(server.enabled and server.api_key.strip())
+    return bool(settings.galaxy.enabled and settings.galaxy.api_key.strip())
+
+
+def _decision(
+    *,
+    execution_mode: str,
+    needs_pipeline: bool,
+    route: str,
+    branch: str,
+    executable: bool,
+    reason: str,
+    routing_reason: str,
+    selected_server: str,
+    classification: dict[str, str],
+    blocking_issues: list[str],
+    required_prerequisites: list[str],
+    pipeline_mode: str,
+    research_mode: str,
+    intent_profile: dict[str, object],
+) -> dict[str, object]:
+    return {
+        "execution_mode": execution_mode,
+        "needs_pipeline": needs_pipeline,
+        "route": route,
+        "branch": branch,
+        "executable": executable,
+        "reason": reason,
+        "routing_reason": routing_reason,
+        "galaxy_server": selected_server,
+        "input_type": classification["input_type"],
+        "scientific_goal": classification["scientific_goal"],
+        "blocking_issues": blocking_issues,
+        "required_prerequisites": required_prerequisites,
+        "pipeline_mode": pipeline_mode,
+        "research_mode": research_mode,
+        "intent_profile": intent_profile,
+        "user_controlled": True,
+    }
+
+
+def _looks_research_only(lowered: str) -> bool:
+    return any(term in lowered for term in ("review", "survey", "literature", "evidence synthesis", "meta-analysis"))
+
+
+def _looks_evidence_pack_request(lowered: str) -> bool:
+    return any(term in lowered for term in ("evidence pack", "evidence bundle", "source pack"))
+
+
+def _looks_paper_request(lowered: str) -> bool:
+    return any(term in lowered for term in ("paper", "manuscript", "write up", "write-up", "report"))
+
+
+def _intent_answered_by_user(runtime_options: dict[str, object]) -> bool:
+    return any(key in runtime_options for key in ("work_mode", "pipeline_mode", "primary_output", "context", "organism_or_context"))
+
+
+def _needs_intent_followup(
+    normalized: str,
+    lowered: str,
+    *,
+    classification: dict[str, str],
+    work_mode: str,
+    pipeline_mode: str,
+    primary_output: str,
+    organism_or_context: str,
+) -> bool:
+    if classification["input_type"] in {"sequence", "count_matrix", "reads_or_alignments", "assembly", "image", "taxonomy_or_metagenomics"}:
+        return False
+    ambiguous_run_request = "godsgate" in lowered and ("run" in lowered or "use" in lowered)
+    mixed_research_and_pipeline = work_mode == "research_and_pipeline" and pipeline_mode == "auto" and classification["input_type"] == "generic_text"
+    missing_output = primary_output == "undecided"
+    context_free_broad_request = classification["scientific_goal"] == "general_genomics" and not organism_or_context and len(normalized.split()) < 6
+    return bool(ambiguous_run_request or mixed_research_and_pipeline or missing_output or context_free_broad_request)
+
+
+def _clarification_questions(classification: dict[str, str], primary_output: str, organism_or_context: str) -> list[str]:
+    questions = [
+        "What kind of work do you want: research, pipeline execution, or both?",
+        "Should pipeline execution be forced, automatic, or skipped?",
+    ]
+    if classification["input_type"] == "generic_text" or primary_output == "undecided" or not organism_or_context:
+        questions.append("What is the main subject, organism/context, or output you care about most?")
+    return questions
+
+
+def _nonsequence_prerequisites(scientific_goal: str, settings: Settings, selected_server: str) -> list[str]:
+    server_ready = _galaxy_server_ready(settings, selected_server)
+    if server_ready:
+        return [f"No supported executable tool mapping is configured yet for the '{scientific_goal}' non-sequence branch on Galaxy server '{selected_server}'."]
+    return [
+        f"Galaxy server '{selected_server}' is not ready for the '{scientific_goal}' branch.",
+        "No supported executable tool mapping is configured yet for this non-sequence branch.",
+    ]
+
+
+def _decision_reason(branch: str, routing_reason: str, intent_profile: dict[str, object]) -> str:
+    if branch == "literature_only":
+        if intent_profile.get("work_mode") == "research_only":
+            return "The run was limited to research/evidence gathering by user intent."
+        if routing_reason == "forced_godsgate_for_general_request":
+            return "Godsgate will process the request as a research-first run without automatic sequence analysis."
+        return "No executable computational branch was selected for this request."
+    if branch == "blocked":
+        return "Sequence-like input requires real analysis, but local prerequisites are missing."
+    if branch in {"sequence_pipeline_local", "sequence_pipeline_galaxy"}:
+        return "Sequence-like input requires computational analysis."
+    if branch.startswith("nonsequence_pipeline_"):
+        return "A non-sequence pipeline branch was selected, but V1 only records the planned branch and prerequisites unless a supported executable tool mapping exists."
+    return "Execution branch selected."

@@ -10,7 +10,7 @@ from bioagent.config import Settings
 from bioagent.databases import build_database_service
 from bioagent.integrations.alignment import AlignmentController
 from bioagent.integrations.blast import BlastPrerequisiteError
-from bioagent.integrations.galaxy import GalaxyClient, GalaxyJobHandle
+from bioagent.integrations.galaxy import GalaxyJobHandle, GalaxyService
 from bioagent.models import BlastHit, DomainAnnotation, FunctionHypothesis, SequenceRecord, SequenceType
 from bioagent.pipeline.domains import DomainAnnotator
 from bioagent.pipeline.homology import HomologySearchEngine
@@ -41,7 +41,7 @@ class AutonomousBioPipeline:
         self.domains = DomainAnnotator(self.settings.domains)
         self.inference = FunctionInferenceEngine(HermesInferenceClient(self.settings.hermes))
         self.alignment = AlignmentController(self.settings.alignment)
-        self.galaxy = GalaxyClient(self.settings.galaxy)
+        self.galaxy = GalaxyService(self.settings)
 
     @classmethod
     def from_config(cls, config_path: str | None = None) -> "AutonomousBioPipeline":
@@ -159,13 +159,23 @@ class AutonomousBioPipeline:
             "summary": "Deferred online retrieval placeholder. The workflow captured the source URL for later inspection.",
         }
 
-    def route_analysis_workflow(self, topic: str) -> dict[str, object]:
+    def route_analysis_workflow(self, topic: str, runtime_options: dict[str, object] | None = None) -> dict[str, object]:
         plan = build_research_plan(topic)
-        return decide_execution_mode(topic, plan, self.settings)
+        return decide_execution_mode(topic, plan, self.settings, runtime_options=runtime_options)
 
-    def submit_galaxy_job(self, job_type: str, inputs: dict[str, object], output_dir: str, history_name: str | None = None) -> dict[str, object]:
-        handle = self.galaxy.submit_job(job_type=job_type, inputs=inputs, output_dir=output_dir, history_name=history_name)
+    def submit_galaxy_job(
+        self,
+        job_type: str,
+        inputs: dict[str, object],
+        output_dir: str,
+        history_name: str | None = None,
+        galaxy_server: str | None = None,
+        runtime_options: dict[str, object] | None = None,
+    ) -> dict[str, object]:
+        server_name, client = self.galaxy.client_for(requested=galaxy_server, runtime_options=runtime_options)
+        handle = client.submit_job(job_type=job_type, inputs=inputs, output_dir=output_dir, history_name=history_name)
         return {
+            "server_name": server_name,
             "history_id": handle.history_id,
             "job_id": handle.job_id,
             "tool_id": handle.tool_id,
@@ -175,18 +185,29 @@ class AutonomousBioPipeline:
             "metadata": handle.metadata or {},
         }
 
-    def poll_galaxy_job(self, history_id: str, job_id: str, tool_id: str = "", output_path: str | None = None) -> dict[str, object]:
-        handle = self.galaxy.poll_job(
+    def poll_galaxy_job(
+        self,
+        history_id: str,
+        job_id: str,
+        tool_id: str = "",
+        output_path: str | None = None,
+        galaxy_server: str | None = None,
+        runtime_options: dict[str, object] | None = None,
+    ) -> dict[str, object]:
+        server_name, client = self.galaxy.client_for(requested=galaxy_server, runtime_options=runtime_options)
+        handle = client.poll_job(
             GalaxyJobHandle(
                 history_id=history_id,
                 job_id=job_id,
                 tool_id=tool_id,
                 state="submitted",
-                host=self.settings.galaxy.base_url,
+                host=client.settings.url,
+                server_name=server_name,
                 output_path=output_path,
             )
         )
         return {
+            "server_name": server_name,
             "history_id": handle.history_id,
             "job_id": handle.job_id,
             "tool_id": handle.tool_id,
@@ -196,20 +217,31 @@ class AutonomousBioPipeline:
             "metadata": handle.metadata or {},
         }
 
-    def download_galaxy_artifact(self, history_id: str, job_id: str, dataset_id: str, destination: str | None = None) -> dict[str, object]:
+    def download_galaxy_artifact(
+        self,
+        history_id: str,
+        job_id: str,
+        dataset_id: str,
+        destination: str | None = None,
+        galaxy_server: str | None = None,
+        runtime_options: dict[str, object] | None = None,
+    ) -> dict[str, object]:
+        server_name, client = self.galaxy.client_for(requested=galaxy_server, runtime_options=runtime_options)
         handle = GalaxyJobHandle(
             history_id=history_id,
             job_id=job_id,
             tool_id="",
             state="ok",
-            host=self.settings.galaxy.base_url,
+            host=client.settings.url,
+            server_name=server_name,
             output_path=destination,
         )
-        path = self.galaxy.download_artifact(handle, dataset_id, destination=destination)
-        return {"dataset_id": dataset_id, "output_path": path, "history_id": history_id, "job_id": job_id}
+        path = client.download_artifact(handle, dataset_id, destination=destination)
+        return {"dataset_id": dataset_id, "output_path": path, "history_id": history_id, "job_id": job_id, "server_name": server_name}
 
-    def inspect_galaxy_histories(self) -> list[dict[str, object]]:
-        return self.galaxy.inspect_histories()
+    def inspect_galaxy_histories(self, galaxy_server: str | None = None, runtime_options: dict[str, object] | None = None) -> list[dict[str, object]]:
+        _, client = self.galaxy.client_for(requested=galaxy_server, runtime_options=runtime_options)
+        return client.inspect_histories()
 
     def capability_status(self) -> dict[str, object]:
         return build_capability_status(self.settings)

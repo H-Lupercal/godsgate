@@ -46,6 +46,7 @@ from bioagent.research import (
     build_database_evidence_bundle,
     build_database_sources,
     build_literature_sources,
+    build_intent_profile,
     build_research_plan,
     decide_pipeline_need,
     rank_sources,
@@ -130,6 +131,8 @@ class WorkflowContext:
     citation_check: dict[str, object] | None = None
     claim_check: dict[str, object] | None = None
     runtime_options: dict[str, object] = field(default_factory=dict)
+    intent_profile: dict[str, object] | None = None
+    clarification_transcript: list[dict[str, str]] = field(default_factory=list)
 
 
 class WorkflowExecutor:
@@ -247,6 +250,8 @@ class WorkflowExecutor:
         )
         context.inference = FunctionHypothesis.from_dict(restored["inference"]) if isinstance(restored.get("inference"), dict) else None
         context.alignment = AlignmentSummary.from_dict(restored["alignment"]) if isinstance(restored.get("alignment"), dict) else None
+        context.intent_profile = dict(restored.get("intent_profile", {}) or {}) or None
+        context.clarification_transcript = list(restored.get("clarification_transcript", []) or [])
         context.evidence_quality = dict(restored.get("evidence_quality", {}) or {})
         context.environment_warnings = list(restored.get("environment_warnings", []) or [])
         context.alignment_decision = dict(restored.get("alignment_decision", {}) or {}) or None
@@ -601,15 +606,33 @@ class WorkflowExecutor:
         return paths
 
     def _step_understand_request(self, context: WorkflowContext) -> dict[str, object]:
+        runtime_options = context.runtime_options or {}
+        inferred_intent = context.intent_profile or build_intent_profile(context.raw_input, runtime_options)
         memory_snapshot = {
             "topic": context.raw_input,
             "workflow_name": context.workflow.name,
             "policy": context.workflow.policy,
+            "runtime_options": runtime_options,
+            "user_intent": inferred_intent,
         }
         memory_path = Path(context.state_store.state.output_dir) / "memory_snapshot.json"
         memory_path.write_text(json.dumps(memory_snapshot, indent=2), encoding="utf-8")
         context.state_store.set_context("memory_snapshot", str(memory_path))
         return {"memory_snapshot": str(memory_path), "event_name": "research_request_understood"}
+
+    def _step_clarify_intent(self, context: WorkflowContext) -> dict[str, object]:
+        context.intent_profile = build_intent_profile(context.raw_input, context.runtime_options)
+        transcript: list[dict[str, str]] = []
+        for question in list(context.intent_profile.get("questions", []) or []):
+            transcript.append({"question": str(question), "answer": "inferred_default"})
+        context.clarification_transcript = transcript
+        context.state_store.set_context("intent_profile", context.intent_profile)
+        context.state_store.set_context("clarification_transcript", context.clarification_transcript)
+        return {
+            "intent_profile": context.intent_profile,
+            "needs_followup": bool(context.intent_profile.get("needs_followup")),
+            "event_name": "intent_clarified",
+        }
 
     def _step_build_research_plan(self, context: WorkflowContext) -> dict[str, object]:
         policy = context.workflow.policy
@@ -621,7 +644,14 @@ class WorkflowExecutor:
             online_first=bool(runtime_options.get("online_first", policy.get("online_first", True))),
             allow_code_generation=bool(runtime_options.get("allow_code_generation", policy.get("generate_new_code_by_default", False))),
         )
-        context.execution_decision = decide_execution_mode(context.raw_input, context.research_plan, self.pipeline.settings)
+        context.execution_decision = decide_execution_mode(
+            context.raw_input,
+            context.research_plan,
+            self.pipeline.settings,
+            runtime_options=context.runtime_options,
+        )
+        context.intent_profile = dict((context.execution_decision or {}).get("intent_profile", {}) or {}) or context.intent_profile
+        context.state_store.set_context("intent_profile", context.intent_profile)
         context.state_store.set_context("research_plan", context.research_plan)
         context.state_store.set_context("execution_decision", context.execution_decision)
         return {
@@ -669,8 +699,8 @@ class WorkflowExecutor:
             context.state_store.state.output_dir,
             context.sources,
             context.source_summaries,
-            raw_results=context.database_raw_results or None,
-            route_plan=context.database_route_plan or None,
+            raw_results=context.database_raw_results,
+            route_plan=context.database_route_plan,
         )
         context.state_store.set_context("source_output_paths", output_paths)
         return {"summary_count": len(context.source_summaries), "event_name": "evidence_extracted"}
@@ -705,6 +735,7 @@ class WorkflowExecutor:
                 context.raw_input,
                 context.research_plan or build_research_plan(context.raw_input),
                 self.pipeline.settings,
+                runtime_options=context.runtime_options,
             )
         context.pipeline_decision = context.execution_decision
         artifact_paths = write_execution_artifacts(
@@ -719,6 +750,7 @@ class WorkflowExecutor:
             "needs_pipeline": bool(context.execution_decision.get("needs_pipeline")),
             "reason": str(context.execution_decision.get("reason", "")),
             "execution_mode": str(context.execution_decision.get("execution_mode", "literature_only")),
+            "branch": str(context.execution_decision.get("branch", "literature_only")),
             "event_name": "pipeline_needed" if context.execution_decision.get("needs_pipeline") else "pipeline_skipped",
         }
 
@@ -730,6 +762,12 @@ class WorkflowExecutor:
             return {"skipped": True, "event_name": "pipeline_skipped"}
         if context.execution_decision.get("execution_mode") == "blocked":
             raise RuntimeError("; ".join(context.execution_decision.get("blocking_issues", [])) or "pipeline blocked by missing prerequisites")
+        branch = str(context.execution_decision.get("branch", "literature_only"))
+        if branch.startswith("nonsequence_pipeline_"):
+            return self._run_nonsequence_pipeline_branch(context, branch)
+        return self._run_sequence_pipeline_branch(context)
+
+    def _run_sequence_pipeline_branch(self, context: WorkflowContext) -> dict[str, object]:
         analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
         if context.execution_decision.get("route") == "galaxy_pipeline":
             handle = self.pipeline.submit_galaxy_job(
@@ -737,6 +775,8 @@ class WorkflowExecutor:
                 {"query": context.raw_input},
                 str(analysis_dir / "galaxy"),
                 history_name=f"godsgate-{context.state_store.state.run_id}",
+                galaxy_server=str(context.execution_decision.get("galaxy_server") or ""),
+                runtime_options=context.runtime_options,
             )
             context.galaxy_jobs.append(handle)
             write_execution_artifacts(
@@ -791,6 +831,35 @@ class WorkflowExecutor:
         )
         context.state_store.set_context("analysis_pipeline_summary", summary)
         return {"skipped": False, "mode": "local_pipeline", "hit_count": len(hits), "event_name": "pipeline_started"}
+
+    def _run_nonsequence_pipeline_branch(self, context: WorkflowContext, branch: str) -> dict[str, object]:
+        analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
+        required_prerequisites = list((context.execution_decision or {}).get("required_prerequisites", []) or [])
+        summary = {
+            "skipped": False,
+            "mode": "planned_not_executed",
+            "branch": branch,
+            "route": (context.execution_decision or {}).get("route"),
+            "scientific_goal": (context.execution_decision or {}).get("scientific_goal"),
+            "galaxy_server": (context.execution_decision or {}).get("galaxy_server"),
+            "intent_profile": (context.execution_decision or {}).get("intent_profile"),
+            "required_prerequisites": required_prerequisites,
+            "next_actions": required_prerequisites or ["Add a supported executable tool mapping for this non-sequence branch."],
+        }
+        json_path = analysis_dir / "pipeline_state.json"
+        md_path = analysis_dir / "report.md"
+        json_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        md_path.write_text(
+            "# Pipeline Summary\n\n"
+            f"- Branch: {branch}\n"
+            f"- Mode: planned_not_executed\n"
+            f"- Scientific goal: {(context.execution_decision or {}).get('scientific_goal', 'unknown')}\n"
+            f"- Galaxy server: {(context.execution_decision or {}).get('galaxy_server', 'none')}\n"
+            f"- Next actions: {', '.join(summary['next_actions']) if summary['next_actions'] else 'none'}\n",
+            encoding="utf-8",
+        )
+        context.state_store.set_context("analysis_pipeline_summary", summary)
+        return {"skipped": False, "mode": "planned_not_executed", "branch": branch, "event_name": "pipeline_planned"}
 
     def _step_figure_table_planning(self, context: WorkflowContext) -> dict[str, object]:
         analysis_dir = Path(context.state_store.state.output_dir) / "analysis"
@@ -899,6 +968,7 @@ class WorkflowExecutor:
         context.state_store.set_context("validation_paths", {**validation_paths, **extended_paths})
         context.paper_outputs["submission_ready"] = bool(context.validation_report.passed)
         context.paper_outputs["execution_mode"] = str((context.execution_decision or {}).get("execution_mode", "literature_only"))
+        context.paper_outputs["execution_branch"] = str((context.execution_decision or {}).get("branch", "literature_only"))
         context.state_store.set_context("paper_outputs", context.paper_outputs)
         return {
             "unsupported_claims": len(context.claim_check.get("unsupported_claims", [])),
@@ -941,6 +1011,7 @@ class WorkflowExecutor:
         context.paper_outputs.update(outputs)
         context.paper_outputs["submission_ready"] = bool(context.validation_report.passed) if context.validation_report else False
         context.paper_outputs["execution_mode"] = str((context.execution_decision or {}).get("execution_mode", "literature_only"))
+        context.paper_outputs["execution_branch"] = str((context.execution_decision or {}).get("branch", "literature_only"))
         context.state_store.state.report_path = str(outputs.get("markdown"))
         context.state_store.set_context("paper_outputs", context.paper_outputs)
         context.state_store.set_context("report_paths", {"markdown": outputs.get("markdown"), "html": outputs.get("html")})

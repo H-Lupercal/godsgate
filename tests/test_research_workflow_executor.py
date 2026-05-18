@@ -26,7 +26,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
                 "Resurrection plant lncRNA evidence synthesis",
                 agent_name="hermes",
                 workflow_path="configs/hermes_research_paper_workflow.yaml",
-                runtime_options={"include_repo_export": False, "target_length": "short"},
+                runtime_options={"include_repo_export": False, "target_length": "short", "pipeline_mode": "always", "research_mode": "always"},
             )
 
             output_dir = Path(result["state"].output_dir)
@@ -45,6 +45,10 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertTrue((output_dir / "analysis" / "workflow_decisions.json").is_file())
             self.assertTrue((output_dir / "analysis" / "execution_summary.json").is_file())
             self.assertTrue((output_dir / "environment" / "capability_status.json").is_file())
+            execution_summary = json.loads((output_dir / "analysis" / "execution_summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(execution_summary["pipeline_mode"], "always")
+            self.assertEqual(execution_summary["research_mode"], "always")
+            self.assertTrue(execution_summary["user_controlled"])
             events = (output_dir / "events.jsonl").read_text(encoding="utf-8")
             self.assertIn("research_plan_created", events)
             self.assertIn("paper_compiled", events)
@@ -99,6 +103,34 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
                     agent_name="hermes",
                     workflow_path="configs/hermes_research_paper_workflow.yaml",
                 )
+
+    def test_research_paper_workflow_records_nonsequence_branch_without_fake_blast_execution(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            settings = Settings(
+                pipeline=PipelineSettings(output_root=tempdir, workflow_root="configs", default_agent="hermes"),
+                retrieval=RetrievalSettings(enabled=False, remote_fallback=False),
+                blast=BlastSettings(enabled=False),
+                domains=DomainSettings(enabled=False),
+                alignment=AlignmentSettings(enabled=False),
+            )
+            settings.galaxy_servers["singlecell"].enabled = True
+            settings.galaxy_servers["singlecell"].api_key = "token"
+            pipeline = AutonomousBioPipeline(settings)
+
+            result = pipeline.run(
+                "single-cell RNA-seq count matrix marker gene analysis",
+                agent_name="hermes",
+                workflow_path="configs/hermes_research_paper_workflow.yaml",
+            )
+
+            output_dir = Path(result["state"].output_dir)
+            pipeline_state = json.loads((output_dir / "analysis" / "pipeline_state.json").read_text(encoding="utf-8"))
+            execution_summary = json.loads((output_dir / "analysis" / "execution_summary.json").read_text(encoding="utf-8"))
+
+            self.assertEqual(pipeline_state.get("mode"), "planned_not_executed")
+            self.assertEqual(pipeline_state.get("branch"), "nonsequence_pipeline_singlecell")
+            self.assertEqual(execution_summary.get("branch"), "nonsequence_pipeline_singlecell")
+            self.assertFalse(execution_summary.get("executable"))
 
 
 if __name__ == "__main__":

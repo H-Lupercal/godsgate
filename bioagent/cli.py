@@ -250,10 +250,11 @@ def main() -> None:
     if args.command == "research-paper":
         assert pipeline is not None
         workflow_path = args.workflow or str(Path("configs") / "hermes_research_paper_workflow.yaml")
+        runtime_options = _interactive_research_intent(args.topic, _paper_runtime_options(args))
         result = pipeline.agent_adapter(args.agent, workflow_path=workflow_path).run(
             args.topic,
             report_formats=[item.strip() for item in str(args.paper_format).split(",") if item.strip()],
-            runtime_options=_paper_runtime_options(args),
+            runtime_options=runtime_options,
         )
         if args.json:
             print(json.dumps(to_jsonable(result), indent=2))
@@ -282,6 +283,7 @@ def main() -> None:
                     resume_state_path=args.resume,
                     resume_allow_input_mismatch=bool(args.resume_allow_input_mismatch),
                     report_formats=[item.strip() for item in str(args.report_format).split(",") if item.strip()],
+                    runtime_options=_runtime_options(args),
                 )
                 break
             except OrganismHintRequiredError as exc:
@@ -355,12 +357,38 @@ def _add_runtime_arguments(
         )
     if include_workflow:
         parser.add_argument("--workflow", default=None, help="Override the workflow YAML path for the selected agent.")
+    parser.add_argument("--galaxy-server", default=None, help="Override the Galaxy server profile to use for Galaxy-backed routing.")
 
 
 def _add_paper_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--style", default="final_research_paper", help="Named style profile to use.")
     parser.add_argument("--online-first", dest="online_first", action="store_true", default=True, help="Prefer online literature/database tools.")
     parser.add_argument("--offline-first", dest="online_first", action="store_false", help="Disable online-first behavior.")
+    parser.add_argument(
+        "--pipeline-mode",
+        default="auto",
+        choices=("always", "auto", "never"),
+        help="Control whether Godsgate should force computational routing, infer it automatically, or skip it.",
+    )
+    parser.add_argument(
+        "--research-mode",
+        default="auto",
+        choices=("always", "auto", "never"),
+        help="Control whether literature/evidence gathering should be forced, inferred automatically, or skipped.",
+    )
+    parser.add_argument(
+        "--work-mode",
+        default=None,
+        choices=("research_only", "pipeline_only", "research_and_pipeline"),
+        help="Explicitly choose whether the run should focus on research, pipeline execution, or both.",
+    )
+    parser.add_argument(
+        "--primary-output",
+        default=None,
+        choices=("paper", "evidence_pack", "analysis_run", "undecided"),
+        help="Optional primary output target used by the intent clarification layer.",
+    )
+    parser.add_argument("--context", default=None, help="Optional organism, dataset, or domain context for intent clarification.")
     parser.add_argument("--allow-code-generation", action="store_true", help="Allow policy-gated code generation/export.")
     parser.add_argument("--paper-format", default="md,html", help="Comma-separated paper formats (md,html,docx,pdf).")
     parser.add_argument("--citation-style", default="apa", choices=("apa", "nature", "cell", "mla"))
@@ -394,9 +422,15 @@ def _ensure_config_exists(config_path: str, agent_name: str) -> None:
 
 def _paper_runtime_options(args: argparse.Namespace) -> dict[str, object]:
     return {
+        **_runtime_options(args),
         "style_name": args.style,
         "style_reference": "pipeline_example/final_research_paper.txt",
         "online_first": bool(args.online_first),
+        "pipeline_mode": args.pipeline_mode,
+        "research_mode": args.research_mode,
+        "work_mode": args.work_mode,
+        "primary_output": args.primary_output,
+        "context": args.context,
         "allow_code_generation": bool(args.allow_code_generation),
         "citation_style": args.citation_style,
         "target_length": args.target_length,
@@ -406,6 +440,46 @@ def _paper_runtime_options(args: argparse.Namespace) -> dict[str, object]:
         "human_review_gates": bool(args.human_review_gates),
         "auto": bool(args.auto),
     }
+
+
+def _runtime_options(args: argparse.Namespace) -> dict[str, object]:
+    return {"galaxy_server": args.galaxy_server} if getattr(args, "galaxy_server", None) else {}
+
+
+def _interactive_research_intent(topic: str, runtime_options: dict[str, object]) -> dict[str, object]:
+    from bioagent.research.execution import build_intent_profile
+
+    if not sys.stdin.isatty():
+        return runtime_options
+    profile = build_intent_profile(topic, runtime_options)
+    if not profile.get("needs_followup"):
+        return runtime_options
+
+    updated = dict(runtime_options)
+    if not updated.get("work_mode"):
+        updated["work_mode"] = _prompt_choice(
+            "What kind of work do you want? [research/pipeline/both] ",
+            {"research": "research_only", "pipeline": "pipeline_only", "both": "research_and_pipeline"},
+            default="both",
+        )
+    if str(updated.get("pipeline_mode", "auto")).strip().lower() == "auto":
+        updated["pipeline_mode"] = _prompt_choice(
+            "Should pipeline execution be forced, automatic, or skipped? [force/auto/skip] ",
+            {"force": "always", "auto": "auto", "skip": "never"},
+            default="auto",
+        )
+    if not updated.get("context") and any("main subject" in str(question).lower() for question in profile.get("questions", [])):
+        response = input("What is the main subject, organism/context, or output you care about most? ").strip()
+        if response:
+            updated["context"] = response
+    return updated
+
+
+def _prompt_choice(prompt: str, choices: dict[str, str], *, default: str) -> str:
+    response = input(prompt).strip().lower()
+    if not response:
+        response = default
+    return choices.get(response, choices[default])
 
 
 def _paper_from_run(run_path: str, *, include_repo_export: bool) -> dict[str, object]:

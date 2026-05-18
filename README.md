@@ -7,7 +7,7 @@ It is designed around your target stack:
 - `Hermes` as the primary default agent runtime
 - `OpenClaw` as an alternate supported agent runtime
 - an external Hermes inference service for structured model-assisted tasks
-- optional Galaxy execution on `usegalaxy.org` through API-first integration
+- optional Galaxy execution through domain-routed Galaxy server profiles such as `usegalaxy.org`, `singlecell.usegalaxy.org`, `microbiology.usegalaxy.org`, `biodiversity-genomics.usegalaxy.org`, and `imaging.usegalaxy.org`
 - local bioinformatics tools such as `BLAST+`, `MAFFT`, `Clustal Omega`, and optionally `HMMER`
 
 The repository gives you:
@@ -59,6 +59,16 @@ python3 -m bioagent.cli run "TP53" --config configs/system.toml
 
 You can also pass a FASTA string or a raw nucleotide/protein sequence.
 
+For the research-paper workflow, user intent now drives routing more explicitly:
+
+```bash
+python3 -m bioagent.cli research-paper "Desiccation stress signaling in resurrection plants" \
+  --pipeline-mode always \
+  --research-mode always
+```
+
+Use `--pipeline-mode always|auto|never` to control computational routing and `--research-mode always|auto|never` to control literature/evidence gathering.
+
 Useful support commands:
 
 ```bash
@@ -83,7 +93,7 @@ python3 -m bioagent.cli validate-run outputs/<run-id>
 - optional domain detection through `hmmscan` or keyword heuristics
 - alignment follow-up on low-confidence runs
 - heuristic function inference with optional Hermes service refinement
-- API-first Galaxy execution for supported external analysis routes when configured
+- BioBlend-first Galaxy execution and domain-routed server selection for supported external analysis routes when configured
 - literature source collection, source summaries, claims matrix, citation map, contradictions, and evidence graph artifacts
 - Markdown + HTML manuscript compilation with optional DOCX/PDF conversion through `pandoc`
 - validation artifacts including unsupported claims, citation errors, and reproducibility checks
@@ -115,7 +125,7 @@ Each research-paper run now centers on these local artifacts:
 - `mafft` or `clustalo` for alignment follow-up
 - a reachable Hermes inference service configured in `[hermes]` for model-assisted function inference
 - `pandoc` for DOCX/PDF export
-- a Galaxy API key in `[galaxy]` for Galaxy-backed execution
+- one or more Galaxy API keys in `galaxy_servers.<name>` for Galaxy-backed execution
 - your exact Hermes or OpenClaw workflow schema if it differs from the example manifests in `configs/`
 
 ## Notes On "Fully Local"

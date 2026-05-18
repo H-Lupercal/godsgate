@@ -54,8 +54,11 @@ class OnboardingTests(unittest.TestCase):
             self.assertFalse(settings.databases.seed_fallback)
             self.assertTrue(settings.alignment.enabled)
             self.assertEqual(settings.galaxy.base_url, "https://usegalaxy.org")
+            self.assertEqual(settings.default_galaxy_server, "base")
+            self.assertIn("singlecell", settings.galaxy_servers)
             self.assertIn("[hermes]", config_path.read_text(encoding="utf-8"))
             self.assertIn("[galaxy]", config_path.read_text(encoding="utf-8"))
+            self.assertIn("[galaxy_servers.base]", config_path.read_text(encoding="utf-8"))
             self.assertNotIn("[ollama]", config_path.read_text(encoding="utf-8"))
             self.assertEqual(args.agent, "hermes")
 

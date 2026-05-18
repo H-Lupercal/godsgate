@@ -3,11 +3,10 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
-from bioagent.config import GalaxySettings
-from bioagent.integrations.galaxy import GalaxyClient
+from bioagent.config import GalaxyServerSettings, GalaxySettings, Settings
+from bioagent.integrations.galaxy import GalaxyClient, GalaxyService
 
 
 class GalaxyIntegrationTests(unittest.TestCase):
@@ -17,22 +16,30 @@ class GalaxyIntegrationTests(unittest.TestCase):
         self.assertEqual(probe["provider"], "galaxy")
 
     def test_submit_job_records_expected_metadata(self) -> None:
-        client = GalaxyClient(GalaxySettings(enabled=True, api_key="token"))
-
-        def fake_request(path: str, *, method: str = "GET", payload=None):
-            if path == "/api/histories" and method == "POST":
-                return {"id": "hist-1"}
-            if path == "/api/tools" and method == "POST":
-                return {"jobs": [{"id": "job-1", "state": "queued"}], "outputs": [{"id": "dataset-1"}]}
-            raise AssertionError(path)
+        client = GalaxyClient(GalaxyServerSettings(enabled=True, api_key="token"))
 
         with tempfile.TemporaryDirectory() as tempdir:
-            with patch.object(client, "_request_json", side_effect=fake_request):
+            with patch.object(client._backend, "tool_exists", return_value=True), patch.object(client._backend, "create_history", return_value={"id": "hist-1"}), patch.object(
+                client._backend,
+                "run_tool",
+                return_value={"jobs": [{"id": "job-1", "state": "queued"}], "outputs": [{"id": "dataset-1"}]},
+            ):
                 handle = client.submit_job(job_type="blastp", inputs={"query": "TP53"}, output_dir=tempdir)
             self.assertEqual(handle.history_id, "hist-1")
             self.assertEqual(handle.job_id, "job-1")
             self.assertEqual(handle.state, "queued")
             self.assertTrue(str(handle.output_path).endswith(".json"))
+
+    def test_service_resolves_requested_profile(self) -> None:
+        settings = Settings()
+        settings.galaxy_servers["microbiology"].enabled = True
+        settings.galaxy_servers["microbiology"].api_key = "token"
+        service = GalaxyService(settings)
+
+        server_name, client = service.client_for(requested="microbiology")
+
+        self.assertEqual(server_name, "microbiology")
+        self.assertEqual(client.settings.url, "https://microbiology.usegalaxy.org")
 
 
 if __name__ == "__main__":

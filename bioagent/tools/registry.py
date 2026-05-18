@@ -272,22 +272,25 @@ def build_tool_registry(pipeline: "AutonomousBioPipeline") -> ToolRegistry:
         ToolSpec(
             name="route_analysis_workflow",
             description="Classify a research topic into literature-only, local pipeline, Galaxy pipeline, or blocked execution.",
-            parameters={"topic": "str"},
+            parameters={"topic": "str", "galaxy_server": "str|None"},
             input_schema={
                 "type": "object",
                 "required": ["topic"],
-                "properties": {"topic": {"type": "string"}},
+                "properties": {"topic": {"type": "string"}, "galaxy_server": {"type": ["string", "null"]}},
                 "additionalProperties": False,
             },
             output_schema={"type": "object"},
-            handler=lambda topic: pipeline.route_analysis_workflow(topic),
+            handler=lambda topic, galaxy_server=None: pipeline.route_analysis_workflow(
+                topic,
+                runtime_options={"galaxy_server": galaxy_server} if galaxy_server else None,
+            ),
         )
     )
     registry.register(
         ToolSpec(
             name="submit_galaxy_job",
-            description="Submit a Galaxy job using the configured Galaxy host and API key.",
-            parameters={"job_type": "str", "inputs": "dict", "output_dir": "str", "history_name": "str|None"},
+            description="Submit a Galaxy job using the configured Galaxy server profile and API key.",
+            parameters={"job_type": "str", "inputs": "dict", "output_dir": "str", "history_name": "str|None", "galaxy_server": "str|None"},
             input_schema={
                 "type": "object",
                 "required": ["job_type", "inputs", "output_dir"],
@@ -296,18 +299,25 @@ def build_tool_registry(pipeline: "AutonomousBioPipeline") -> ToolRegistry:
                     "inputs": {"type": "object"},
                     "output_dir": {"type": "string"},
                     "history_name": {"type": ["string", "null"]},
+                    "galaxy_server": {"type": ["string", "null"]},
                 },
                 "additionalProperties": False,
             },
             output_schema={"type": "object"},
-            handler=lambda job_type, inputs, output_dir, history_name=None: pipeline.submit_galaxy_job(job_type, inputs, output_dir, history_name),
+            handler=lambda job_type, inputs, output_dir, history_name=None, galaxy_server=None: pipeline.submit_galaxy_job(
+                job_type,
+                inputs,
+                output_dir,
+                history_name,
+                galaxy_server=galaxy_server,
+            ),
         )
     )
     registry.register(
         ToolSpec(
             name="poll_galaxy_job",
             description="Poll the status of a submitted Galaxy job.",
-            parameters={"history_id": "str", "job_id": "str", "tool_id": "str|None", "output_path": "str|None"},
+            parameters={"history_id": "str", "job_id": "str", "tool_id": "str|None", "output_path": "str|None", "galaxy_server": "str|None"},
             input_schema={
                 "type": "object",
                 "required": ["history_id", "job_id"],
@@ -316,18 +326,25 @@ def build_tool_registry(pipeline: "AutonomousBioPipeline") -> ToolRegistry:
                     "job_id": {"type": "string"},
                     "tool_id": {"type": ["string", "null"]},
                     "output_path": {"type": ["string", "null"]},
+                    "galaxy_server": {"type": ["string", "null"]},
                 },
                 "additionalProperties": False,
             },
             output_schema={"type": "object"},
-            handler=lambda history_id, job_id, tool_id=None, output_path=None: pipeline.poll_galaxy_job(history_id, job_id, tool_id or "", output_path),
+            handler=lambda history_id, job_id, tool_id=None, output_path=None, galaxy_server=None: pipeline.poll_galaxy_job(
+                history_id,
+                job_id,
+                tool_id or "",
+                output_path,
+                galaxy_server=galaxy_server,
+            ),
         )
     )
     registry.register(
         ToolSpec(
             name="download_galaxy_artifact",
             description="Download a Galaxy dataset artifact for a completed job.",
-            parameters={"history_id": "str", "job_id": "str", "dataset_id": "str", "destination": "str|None"},
+            parameters={"history_id": "str", "job_id": "str", "dataset_id": "str", "destination": "str|None", "galaxy_server": "str|None"},
             input_schema={
                 "type": "object",
                 "required": ["history_id", "job_id", "dataset_id"],
@@ -336,21 +353,28 @@ def build_tool_registry(pipeline: "AutonomousBioPipeline") -> ToolRegistry:
                     "job_id": {"type": "string"},
                     "dataset_id": {"type": "string"},
                     "destination": {"type": ["string", "null"]},
+                    "galaxy_server": {"type": ["string", "null"]},
                 },
                 "additionalProperties": False,
             },
             output_schema={"type": "object"},
-            handler=lambda history_id, job_id, dataset_id, destination=None: pipeline.download_galaxy_artifact(history_id, job_id, dataset_id, destination),
+            handler=lambda history_id, job_id, dataset_id, destination=None, galaxy_server=None: pipeline.download_galaxy_artifact(
+                history_id,
+                job_id,
+                dataset_id,
+                destination,
+                galaxy_server=galaxy_server,
+            ),
         )
     )
     registry.register(
         ToolSpec(
             name="inspect_galaxy_histories",
             description="List histories visible to the configured Galaxy API key.",
-            parameters={},
-            input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+            parameters={"galaxy_server": "str|None"},
+            input_schema={"type": "object", "properties": {"galaxy_server": {"type": ["string", "null"]}}, "additionalProperties": False},
             output_schema={"type": "array", "items": {"type": "object"}},
-            handler=lambda: pipeline.inspect_galaxy_histories(),
+            handler=lambda galaxy_server=None: pipeline.inspect_galaxy_histories(galaxy_server=galaxy_server),
         )
     )
     return registry

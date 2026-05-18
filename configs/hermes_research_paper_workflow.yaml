@@ -22,6 +22,7 @@
     "require_local_tools": false,
     "steps": [
       "understand_request",
+      "clarify_intent",
       "build_research_plan",
       "online_literature_search",
       "online_database_search",

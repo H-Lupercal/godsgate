@@ -61,10 +61,14 @@ def _section_specific_lines(
     if section_name == "Introduction":
         lines.extend(["", f"This section narrows the framing to the supported research question: {question}."])
     elif section_name == "Methods":
+        branch = str(pipeline_decision.get("branch", "literature_only"))
+        executable = bool(pipeline_decision.get("executable", False))
         lines.extend(
             [
                 "",
-                "The workflow prioritized online literature and routed database retrieval before deciding whether sequence-level execution was necessary.",
+                "The workflow prioritized online literature and routed database retrieval before selecting an analysis branch.",
+                f"Execution branch: {branch}",
+                f"Executable analysis available: {'yes' if executable else 'no'}",
                 f"Pipeline-needed decision: {pipeline_decision.get('reason', 'not recorded')}",
             ]
         )

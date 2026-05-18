@@ -20,7 +20,7 @@ def validate_environment(settings: Settings, workflow_path: str | Path | None = 
     checks.extend(_check_alignment(settings))
     checks.append(_check_hermes_inference(settings))
     checks.append(_check_pandoc())
-    checks.append(_check_galaxy(settings))
+    checks.extend(_check_galaxy(settings))
     if workflow_path is not None:
         checks.append(_check_workflow_file(workflow_path))
 
@@ -222,14 +222,31 @@ def _check_pandoc() -> EnvironmentCheck:
     )
 
 
-def _check_galaxy(settings: Settings) -> EnvironmentCheck:
-    probe = GalaxyClient(settings.galaxy).readiness_probe()
-    return EnvironmentCheck(
-        name="galaxy",
-        status="ok" if probe["ok"] else ("skipped" if not settings.galaxy.enabled else "warning"),
-        required=False,
-        detail=str(probe["detail"]),
+def _check_galaxy(settings: Settings) -> list[EnvironmentCheck]:
+    checks: list[EnvironmentCheck] = []
+    if settings.galaxy_servers:
+        for server_name, server_settings in settings.galaxy_servers.items():
+            probe = GalaxyClient(server_settings, server_name=server_name).readiness_probe()
+            checks.append(
+                EnvironmentCheck(
+                    name=f"galaxy.{server_name}",
+                    status="ok" if probe["ok"] else ("skipped" if not server_settings.enabled else "warning"),
+                    required=False,
+                    detail=str(probe["detail"]),
+                    metadata={"server_name": server_name, "url": server_settings.url, "domains": list(server_settings.domains)},
+                )
+            )
+        return checks
+    probe = GalaxyClient(settings.galaxy, server_name="legacy").readiness_probe()
+    checks.append(
+        EnvironmentCheck(
+            name="galaxy",
+            status="ok" if probe["ok"] else ("skipped" if not settings.galaxy.enabled else "warning"),
+            required=False,
+            detail=str(probe["detail"]),
+        )
     )
+    return checks
 
 
 def _check_workflow_file(path: str | Path) -> EnvironmentCheck:

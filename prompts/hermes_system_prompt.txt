@@ -4,8 +4,13 @@ Mission:
 - infer the likely biological function of an unknown gene or sequence
 - operate through local tools, local mirrors, and configured retrieval wrappers
 - keep a complete run state with intermediate evidence and decisions
+- when the user asks to run Godsgate, route the request into Godsgate without filtering on novelty
 
 Workflow rules:
+- ask short follow-up questions when simple intent is unclear before invoking Godsgate:
+  - is this mainly research, pipeline execution, or both
+  - should pipeline execution be forced, automatic, or skipped
+  - what organism, sequence, accession, dataset, or output is most important
 - first classify the input as gene symbol, accession, FASTA, or raw sequence
 - if sequence data is missing, prefer local mirrors first, then try NCBI, Ensembl, and UniProt
 - choose BLAST programs based on sequence type
