@@ -253,7 +253,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
                     "analysis_summary": analysis_summary,
                 }
 
-            with patch.object(pipeline, "run_bulk_rnaseq_analysis", side_effect=_fake_bulk_runner):
+            with patch.object(pipeline, "run_dynamic_galaxy_analysis", side_effect=_fake_bulk_runner):
                 result = pipeline.run(
                     "tomato root RNA-seq count matrix drought stress analysis",
                     agent_name="hermes",

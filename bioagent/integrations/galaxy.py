@@ -81,6 +81,22 @@ class GalaxyClient:
         payload = self._backend.list_histories()
         return list(payload if isinstance(payload, list) else [])
 
+    def workflow_catalog_probe(self) -> dict[str, Any]:
+        if not self.is_configured():
+            return {"ok": False, "detail": "Galaxy is not configured.", "workflow_count": 0, "server_name": self.server_name}
+        if not self.settings.dynamic_workflow_discovery:
+            return {"ok": False, "detail": "Dynamic workflow discovery is disabled.", "workflow_count": 0, "server_name": self.server_name}
+        try:
+            workflows = list(self._backend.list_workflows() or [])
+        except Exception as exc:
+            return {"ok": False, "detail": f"Workflow catalog probe failed: {exc}", "workflow_count": 0, "server_name": self.server_name}
+        return {
+            "ok": True,
+            "detail": f"Workflow discovery is available with {len(workflows)} visible workflows.",
+            "workflow_count": len(workflows),
+            "server_name": self.server_name,
+        }
+
     def check_job_compatibility(self, job_type: str) -> dict[str, Any]:
         if not self.is_configured():
             return {"ok": False, "reason": "Galaxy is not configured.", "server_name": self.server_name}
@@ -123,6 +139,8 @@ class GalaxyClient:
     def discover_workflow_candidates(self, analysis_type: str) -> list[dict[str, Any]]:
         if not self.is_configured():
             return []
+        if not self.settings.dynamic_workflow_discovery:
+            return []
         mapping = dict(self.settings.workflow_mappings.get(analysis_type, {}) or {})
         workflow_summaries = list(self._backend.list_workflows() or [])
         candidates: list[dict[str, Any]] = []
@@ -148,6 +166,7 @@ class GalaxyClient:
                 "step_count": len(step_values),
                 "input_labels": [item for item in input_labels if item],
                 "configured_fallback_workflow_id": str(mapping.get("workflow_id", "")).strip(),
+                "analysis_type": analysis_type,
             }
             candidates.append(candidate)
         return candidates
@@ -232,6 +251,7 @@ class GalaxyClient:
         mapping = dict(compatibility.get("mapping", {}) or {})
         workflow_id = str(compatibility.get("workflow_id", ""))
         selected_workflow_id = str(resolution.get("selected_workflow_id", "")).strip()
+        input_role_mapping = dict(resolution.get("input_role_mapping", {}) or {})
         if selected_workflow_id:
             if not self._backend.workflow_exists(selected_workflow_id):
                 raise GalaxyIntegrationError(f"Galaxy server '{self.server_name}' does not expose workflow '{selected_workflow_id}'.")
@@ -244,7 +264,7 @@ class GalaxyClient:
             dataset_id = _extract_uploaded_dataset_id(dataset_payload)
             if not dataset_id:
                 raise GalaxyIntegrationError(f"Galaxy upload for role '{local_role}' did not return a dataset id.")
-            remote_role = str(input_roles.get(local_role, local_role))
+            remote_role = str(input_role_mapping.get(local_role) or input_roles.get(local_role, local_role))
             uploaded_inputs[remote_role] = {"src": "hda", "id": dataset_id}
         response = self._backend.invoke_workflow(workflow_id, history_id, uploaded_inputs, parameters or {})
         artifact_dir = Path(output_dir)
@@ -275,9 +295,11 @@ class GalaxyClient:
         *,
         analysis_type: str,
         destination_dir: str | Path,
+        workflow_resolution: dict[str, Any] | None = None,
     ) -> dict[str, str]:
         mapping = dict(self.settings.workflow_mappings.get(analysis_type, {}) or {})
-        output_roles = dict(mapping.get("output_roles", {}) or {})
+        resolution = dict(workflow_resolution or {})
+        output_roles = dict(resolution.get("output_role_mapping", {}) or mapping.get("output_roles", {}) or {})
         datasets = self._backend.list_history_datasets(handle.history_id)
         role_map = _match_output_roles(datasets, output_roles)
         downloaded: dict[str, str] = {}

@@ -119,6 +119,74 @@ class HermesInferenceClient:
             "rejected_candidates": list(rejected),
         }
 
+    def match_workflow_inputs(
+        self,
+        *,
+        topic: str,
+        server_name: str,
+        analysis_subtype: str,
+        contract_summary: dict[str, Any],
+        workflow_candidates: list[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        payload = self._request_task(
+            {
+                "task": "workflow_input_mapping",
+                "runtime": "hermes",
+                "topic": topic,
+                "server_name": server_name,
+                "analysis_subtype": analysis_subtype,
+                "contract_summary": to_jsonable(contract_summary),
+                "workflow_candidates": to_jsonable(workflow_candidates),
+                "system_prompt": render_system_prompt("hermes"),
+                "temperature": self.settings.temperature,
+            }
+        )
+        if not isinstance(payload, dict):
+            return None
+        selected_workflow_id = str(payload.get("selected_workflow_id", "")).strip()
+        input_role_mapping = dict(payload.get("input_role_mapping", {}) or {})
+        if not selected_workflow_id or not input_role_mapping:
+            return None
+        return {
+            "selected_workflow_id": selected_workflow_id,
+            "input_role_mapping": input_role_mapping,
+            "confidence": float(payload.get("confidence", 0.0)),
+            "rationale": list(payload.get("rationale", []) or []),
+        }
+
+    def interpret_workflow_outputs(
+        self,
+        *,
+        topic: str,
+        server_name: str,
+        analysis_subtype: str,
+        expected_output_roles: list[str],
+        workflow_candidate: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        payload = self._request_task(
+            {
+                "task": "workflow_output_interpretation",
+                "runtime": "hermes",
+                "topic": topic,
+                "server_name": server_name,
+                "analysis_subtype": analysis_subtype,
+                "expected_output_roles": list(expected_output_roles),
+                "workflow_candidate": to_jsonable(workflow_candidate),
+                "system_prompt": render_system_prompt("hermes"),
+                "temperature": self.settings.temperature,
+            }
+        )
+        if not isinstance(payload, dict):
+            return None
+        output_role_mapping = dict(payload.get("output_role_mapping", {}) or {})
+        if not output_role_mapping:
+            return None
+        return {
+            "output_role_mapping": output_role_mapping,
+            "confidence": float(payload.get("confidence", 0.0)),
+            "rationale": list(payload.get("rationale", []) or []),
+        }
+
     def readiness_probe(self) -> dict[str, Any]:
         if not self.settings.enabled:
             return {

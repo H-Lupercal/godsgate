@@ -226,14 +226,23 @@ def _check_galaxy(settings: Settings) -> list[EnvironmentCheck]:
     checks: list[EnvironmentCheck] = []
     if settings.galaxy_servers:
         for server_name, server_settings in settings.galaxy_servers.items():
-            probe = GalaxyClient(server_settings, server_name=server_name).readiness_probe()
+            client = GalaxyClient(server_settings, server_name=server_name)
+            probe = client.readiness_probe()
+            catalog_probe = client.workflow_catalog_probe()
             checks.append(
                 EnvironmentCheck(
                     name=f"galaxy.{server_name}",
                     status="ok" if probe["ok"] else ("skipped" if not server_settings.enabled else "warning"),
                     required=False,
-                    detail=str(probe["detail"]),
-                    metadata={"server_name": server_name, "url": server_settings.url, "domains": list(server_settings.domains)},
+                    detail=str(probe["detail"]) + (f" {catalog_probe['detail']}" if probe["ok"] else ""),
+                    metadata={
+                        "server_name": server_name,
+                        "url": server_settings.url,
+                        "domains": list(server_settings.domains),
+                        "dynamic_workflow_discovery": bool(server_settings.dynamic_workflow_discovery),
+                        "workflow_catalog_ok": bool(catalog_probe.get("ok")),
+                        "workflow_count": int(catalog_probe.get("workflow_count", 0) or 0),
+                    },
                 )
             )
         return checks

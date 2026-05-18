@@ -70,10 +70,13 @@ base_url = "https://usegalaxy.org"
 api_key = ""
 history_name_prefix = "godsgate"
 default_tools = { blastp = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastp_wrapper/2.13.0+galaxy0", blastn = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastn_wrapper/2.13.0+galaxy0" }
-workflow_mappings = { bulk_rnaseq_count_matrix = { workflow_id = "bulk_rnaseq_count_matrix", description = "Bulk RNA-seq analysis from a count matrix and sample sheet.", selection_keywords = ["bulk rna-seq", "rna-seq", "count matrix", "expression matrix", "differential expression", "deseq", "enrichment"], preferred_workflow_names = [], minimum_selection_confidence = 0.7, input_roles = { count_matrix = "count_matrix", sample_sheet = "sample_sheet" }, output_roles = { qc_summary = "qc_summary", differential_expression = "differential_expression", enrichment = "enrichment", contrasts = "contrasts" } } }
+workflow_mappings = { bulk_rnaseq_count_matrix = { workflow_id = "bulk_rnaseq_count_matrix", description = "Bulk RNA-seq analysis from a count matrix and sample sheet.", selection_keywords = ["bulk rna-seq", "rna-seq", "count matrix", "expression matrix", "differential expression", "deseq", "enrichment"], preferred_workflow_names = [], minimum_selection_confidence = 0.7, input_roles = { count_matrix = "count_matrix", sample_sheet = "sample_sheet" }, output_roles = { qc_summary = "qc_summary", differential_expression = "differential_expression", enrichment = "enrichment", contrasts = "contrasts" } }, singlecell_count_matrix = { workflow_id = "", description = "Dynamic single-cell count matrix workflow discovery on singlecell.usegalaxy.org.", selection_keywords = ["single cell", "scrna", "cell clustering", "marker genes", "dimensional reduction"], preferred_workflow_names = [], minimum_selection_confidence = 0.75, input_roles = { count_matrix = "count_matrix", sample_sheet = "sample_sheet" }, output_roles = { qc_summary = "qc_summary", clusters = "clusters", marker_genes = "marker_genes" } }, microbiology_taxonomy_table = { workflow_id = "", description = "Dynamic microbiology workflow discovery for taxonomy tables and metagenomic summaries.", selection_keywords = ["microbiome", "metagenomics", "taxonomy", "kraken", "bracken", "pathogen"], preferred_workflow_names = [], minimum_selection_confidence = 0.75, input_roles = { taxonomy_table = "taxonomy_table" }, output_roles = { taxonomic_profile = "taxonomic_profile", abundance_summary = "abundance_summary" } }, biodiversity_assembly_annotation = { workflow_id = "", description = "Dynamic biodiversity workflow discovery for assembly and annotation projects.", selection_keywords = ["assembly", "annotation", "maker", "braker", "funannotate", "genome"], preferred_workflow_names = [], minimum_selection_confidence = 0.75, input_roles = { assembly_fasta = "assembly_fasta" }, output_roles = { annotation = "annotation", assembly_qc = "assembly_qc" } }, imaging_segmentation = { workflow_id = "", description = "Dynamic imaging workflow discovery for microscopy and segmentation runs.", selection_keywords = ["image segmentation", "microscopy", "bioimage", "cellpose", "phenotyping"], preferred_workflow_names = [], minimum_selection_confidence = 0.75, input_roles = { image_input = "image_input" }, output_roles = { segmentation = "segmentation", image_qc = "image_qc" } }, generic_galaxy_workflow = { workflow_id = "", description = "Dynamic generic Galaxy workflow discovery from explicitly supplied role-bound inputs.", selection_keywords = ["galaxy workflow", "published workflow", "analysis"], preferred_workflow_names = [], minimum_selection_confidence = 0.8, input_roles = {}, output_roles = {} } }
 poll_interval_seconds = 10
 download_dir = "analysis/galaxy"
 browser_fallback = true
+dynamic_workflow_discovery = true
+minimum_workflow_metadata_score = 0.6
+minimum_workflow_confidence = 0.7
 
 [galaxy_servers.base]
 enabled = false
@@ -82,10 +85,13 @@ api_key = ""
 history_name_prefix = "godsgate"
 domains = ["general_genomics", "rnaseq", "variant_calling", "basic_workflows"]
 default_tools = { blastp = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastp_wrapper/2.13.0+galaxy0", blastn = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastn_wrapper/2.13.0+galaxy0" }
-workflow_mappings = { bulk_rnaseq_count_matrix = { workflow_id = "bulk_rnaseq_count_matrix", description = "Bulk RNA-seq analysis from a count matrix and sample sheet.", selection_keywords = ["bulk rna-seq", "rna-seq", "count matrix", "expression matrix", "differential expression", "deseq", "enrichment"], preferred_workflow_names = [], minimum_selection_confidence = 0.7, input_roles = { count_matrix = "count_matrix", sample_sheet = "sample_sheet" }, output_roles = { qc_summary = "qc_summary", differential_expression = "differential_expression", enrichment = "enrichment", contrasts = "contrasts" } } }
+workflow_mappings = { bulk_rnaseq_count_matrix = { workflow_id = "bulk_rnaseq_count_matrix", description = "Bulk RNA-seq analysis from a count matrix and sample sheet.", selection_keywords = ["bulk rna-seq", "rna-seq", "count matrix", "expression matrix", "differential expression", "deseq", "enrichment"], preferred_workflow_names = [], minimum_selection_confidence = 0.7, input_roles = { count_matrix = "count_matrix", sample_sheet = "sample_sheet" }, output_roles = { qc_summary = "qc_summary", differential_expression = "differential_expression", enrichment = "enrichment", contrasts = "contrasts" } }, generic_galaxy_workflow = { workflow_id = "", description = "Dynamic discovery of published/importable generic Galaxy workflows on the base server.", selection_keywords = ["workflow", "genomics", "analysis"], preferred_workflow_names = [], minimum_selection_confidence = 0.8, input_roles = {}, output_roles = {} } }
 poll_interval_seconds = 10
 download_dir = "analysis/galaxy/base"
 browser_fallback = true
+dynamic_workflow_discovery = true
+minimum_workflow_metadata_score = 0.6
+minimum_workflow_confidence = 0.7
 
 [galaxy_servers.singlecell]
 enabled = false
@@ -94,9 +100,13 @@ api_key = ""
 history_name_prefix = "godsgate"
 domains = ["single_cell_rnaseq", "spatial_omics", "cell_clustering", "marker_gene_analysis"]
 default_tools = { blastp = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastp_wrapper/2.13.0+galaxy0", blastn = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastn_wrapper/2.13.0+galaxy0" }
+workflow_mappings = { singlecell_count_matrix = { workflow_id = "", description = "Dynamic discovery of single-cell workflows on the singlecell server.", selection_keywords = ["single cell", "scrna", "clustering", "marker genes", "scanpy", "seurat"], preferred_workflow_names = [], minimum_selection_confidence = 0.75, input_roles = { count_matrix = "count_matrix", sample_sheet = "sample_sheet" }, output_roles = { qc_summary = "qc_summary", clusters = "clusters", marker_genes = "marker_genes" } } }
 poll_interval_seconds = 10
 download_dir = "analysis/galaxy/singlecell"
 browser_fallback = true
+dynamic_workflow_discovery = true
+minimum_workflow_metadata_score = 0.6
+minimum_workflow_confidence = 0.75
 
 [galaxy_servers.microbiology]
 enabled = false
@@ -105,9 +115,13 @@ api_key = ""
 history_name_prefix = "godsgate"
 domains = ["microbiome", "metagenomics", "microbial_genomics", "taxonomy", "isolate_analysis"]
 default_tools = { blastp = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastp_wrapper/2.13.0+galaxy0", blastn = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastn_wrapper/2.13.0+galaxy0" }
+workflow_mappings = { microbiology_taxonomy_table = { workflow_id = "", description = "Dynamic discovery of microbiology and metagenomics workflows on the microbiology server.", selection_keywords = ["microbiome", "metagenomics", "taxonomy", "kraken", "bracken", "pathogen"], preferred_workflow_names = [], minimum_selection_confidence = 0.75, input_roles = { taxonomy_table = "taxonomy_table" }, output_roles = { taxonomic_profile = "taxonomic_profile", abundance_summary = "abundance_summary" } } }
 poll_interval_seconds = 10
 download_dir = "analysis/galaxy/microbiology"
 browser_fallback = true
+dynamic_workflow_discovery = true
+minimum_workflow_metadata_score = 0.6
+minimum_workflow_confidence = 0.75
 
 [galaxy_servers.biodiversity_genomics]
 enabled = false
@@ -116,9 +130,13 @@ api_key = ""
 history_name_prefix = "godsgate"
 domains = ["genome_assembly", "genome_annotation", "non_model_organisms", "biodiversity"]
 default_tools = { blastp = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastp_wrapper/2.13.0+galaxy0", blastn = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastn_wrapper/2.13.0+galaxy0" }
+workflow_mappings = { biodiversity_assembly_annotation = { workflow_id = "", description = "Dynamic discovery of biodiversity assembly and annotation workflows.", selection_keywords = ["assembly", "annotation", "maker", "braker", "funannotate", "genome"], preferred_workflow_names = [], minimum_selection_confidence = 0.75, input_roles = { assembly_fasta = "assembly_fasta" }, output_roles = { annotation = "annotation", assembly_qc = "assembly_qc" } } }
 poll_interval_seconds = 10
 download_dir = "analysis/galaxy/biodiversity_genomics"
 browser_fallback = true
+dynamic_workflow_discovery = true
+minimum_workflow_metadata_score = 0.6
+minimum_workflow_confidence = 0.75
 
 [galaxy_servers.imaging]
 enabled = false
@@ -127,6 +145,10 @@ api_key = ""
 history_name_prefix = "godsgate"
 domains = ["microscopy", "image_segmentation", "bioimage_analysis", "phenotyping"]
 default_tools = { blastp = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastp_wrapper/2.13.0+galaxy0", blastn = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastn_wrapper/2.13.0+galaxy0" }
+workflow_mappings = { imaging_segmentation = { workflow_id = "", description = "Dynamic discovery of imaging workflows for microscopy and segmentation.", selection_keywords = ["image segmentation", "microscopy", "bioimage", "cellpose", "phenotyping"], preferred_workflow_names = [], minimum_selection_confidence = 0.75, input_roles = { image_input = "image_input" }, output_roles = { segmentation = "segmentation", image_qc = "image_qc" } } }
 poll_interval_seconds = 10
 download_dir = "analysis/galaxy/imaging"
 browser_fallback = true
+dynamic_workflow_discovery = true
+minimum_workflow_metadata_score = 0.6
+minimum_workflow_confidence = 0.75

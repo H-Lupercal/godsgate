@@ -12,17 +12,18 @@ from bioagent.integrations.alignment import AlignmentController
 from bioagent.integrations.blast import BlastPrerequisiteError
 from bioagent.integrations.galaxy import GalaxyJobHandle, GalaxyService
 from bioagent.models import BlastHit, DomainAnnotation, FunctionHypothesis, SequenceRecord, SequenceType
+from bioagent.pipeline.galaxy_contracts import contract_summary
+from bioagent.pipeline.galaxy_outputs import normalize_dynamic_galaxy_outputs
 from bioagent.pipeline.domains import DomainAnnotator
 from bioagent.pipeline.homology import HomologySearchEngine
 from bioagent.pipeline.inference import FunctionInferenceEngine
 from bioagent.pipeline.input_parser import parse_input
 from bioagent.pipeline.preprocessing import preprocess_sequence
-from bioagent.pipeline.bulk_rnaseq import analyze_bulk_rnaseq_contract
 from bioagent.pipeline.retrieval import RetrievalOrchestrator
 from bioagent.research.planning import build_research_plan
 from bioagent.research.sources import build_database_sources, build_literature_sources
 from bioagent.research.execution import build_capability_status, decide_execution_mode
-from bioagent.research.galaxy_workflow_selector import select_bulk_rnaseq_workflow
+from bioagent.research.galaxy_workflow_selector import select_galaxy_workflow
 
 
 @dataclass
@@ -258,17 +259,41 @@ class AutonomousBioPipeline:
         history_name: str | None = None,
         topic: str = "",
     ) -> dict[str, object]:
+        return self.run_dynamic_galaxy_analysis(
+            topic=topic,
+            contract=contract,
+            output_dir=output_dir,
+            galaxy_server=galaxy_server,
+            runtime_options=runtime_options,
+            history_name=history_name,
+        )
+
+    def run_dynamic_galaxy_analysis(
+        self,
+        *,
+        topic: str,
+        contract: dict[str, object],
+        output_dir: str,
+        galaxy_server: str | None = None,
+        runtime_options: dict[str, object] | None = None,
+        history_name: str | None = None,
+    ) -> dict[str, object]:
         server_name, client = self.galaxy.client_for(requested=galaxy_server, runtime_options=runtime_options)
-        workflow_mapping = dict(client.settings.workflow_mappings.get("bulk_rnaseq_count_matrix", {}) or {})
+        analysis_subtype = str(contract.get("analysis_subtype", "")).strip()
+        scientific_goal = str(contract.get("scientific_goal", "general_genomics")).strip() or "general_genomics"
+        workflow_mapping = dict(client.settings.workflow_mappings.get(analysis_subtype, {}) or {})
         try:
-            discovered_candidates = client.discover_workflow_candidates("bulk_rnaseq_count_matrix")
-            workflow_resolution = select_bulk_rnaseq_workflow(
-                topic=topic or "bulk RNA-seq count matrix analysis",
+            discovered_candidates = client.discover_workflow_candidates(analysis_subtype)
+            workflow_resolution = select_galaxy_workflow(
+                topic=topic or f"{analysis_subtype} analysis",
                 server_name=server_name,
+                scientific_goal=scientific_goal,
                 workflow_mapping=workflow_mapping,
                 contract=contract,
                 discovered_candidates=discovered_candidates,
                 hermes=HermesInferenceClient(self.settings.hermes),
+                server_metadata_minimum=float(client.settings.minimum_workflow_metadata_score),
+                server_confidence_minimum=float(client.settings.minimum_workflow_confidence),
             )
         except Exception as exc:
             workflow_resolution = {
@@ -279,24 +304,30 @@ class AutonomousBioPipeline:
                 "fallback_reason": f"workflow_discovery_failed:{exc}",
                 "workflow_candidates_considered": [],
                 "selected_candidate": None,
+                "input_role_mapping": {},
+                "output_role_mapping": {},
             }
         handle = client.submit_workflow_run(
-            analysis_type="bulk_rnaseq_count_matrix",
-            input_paths={
-                "count_matrix": str(contract["count_matrix_path"]),
-                "sample_sheet": str(contract["sample_sheet_path"]),
-            },
+            analysis_type=analysis_subtype,
+            input_paths=dict(contract.get("input_files", {}) or {}),
             output_dir=output_dir,
             history_name=history_name,
             parameters={
+                "analysis_subtype": analysis_subtype,
+                "contract_summary": contract_summary(contract),
                 "contrasts": list(contract.get("contrasts", []) or []),
                 "gene_identifier_type": str(contract.get("gene_identifier_type", "unknown")),
             },
             workflow_resolution=workflow_resolution,
         )
         handle = client.poll_job(handle)
-        downloaded_outputs = client.collect_workflow_outputs(handle, analysis_type="bulk_rnaseq_count_matrix", destination_dir=output_dir)
-        analysis_summary = analyze_bulk_rnaseq_contract(
+        downloaded_outputs = client.collect_workflow_outputs(
+            handle,
+            analysis_type=analysis_subtype,
+            destination_dir=output_dir,
+            workflow_resolution=workflow_resolution,
+        )
+        analysis_summary = normalize_dynamic_galaxy_outputs(
             contract,
             output_dir=Path(output_dir).parent,
             provenance={
@@ -311,6 +342,8 @@ class AutonomousBioPipeline:
                 "workflow_selection_reason": workflow_resolution.get("workflow_selection_reason"),
                 "workflow_candidates_considered": workflow_resolution.get("workflow_candidates_considered", []),
                 "fallback_reason": workflow_resolution.get("fallback_reason"),
+                "input_role_mapping": workflow_resolution.get("input_role_mapping", {}),
+                "output_role_mapping": workflow_resolution.get("output_role_mapping", {}),
             },
             downloaded_outputs=downloaded_outputs,
         )

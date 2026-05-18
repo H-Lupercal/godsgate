@@ -400,6 +400,15 @@ def _add_paper_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--count-matrix", default=None, help="Path to a bulk RNA-seq count matrix (CSV/TSV).")
     parser.add_argument("--sample-sheet", default=None, help="Path to a sample metadata sheet with sample and condition columns.")
     parser.add_argument("--contrasts", default=None, help="Optional contrast specification such as 'treated:control'.")
+    parser.add_argument("--taxonomy-table", default=None, help="Path to a taxonomy or metagenomics table for microbiology workflows.")
+    parser.add_argument("--assembly-fasta", default=None, help="Path to an assembly FASTA for biodiversity-genomics workflows.")
+    parser.add_argument("--image-input", default=None, help="Path to an image or microscopy file for imaging workflows.")
+    parser.add_argument(
+        "--galaxy-input",
+        action="append",
+        default=[],
+        help="Generic Galaxy workflow input mapping in the form role=/path/to/file. Repeat for multiple roles.",
+    )
 
 
 def _normalize_argv(argv: list[str]) -> list[str]:
@@ -455,6 +464,14 @@ def _runtime_options(args: argparse.Namespace) -> dict[str, object]:
         options["sample_sheet_path"] = args.sample_sheet
     if getattr(args, "contrasts", None):
         options["contrasts"] = args.contrasts
+    if getattr(args, "taxonomy_table", None):
+        options["taxonomy_table_path"] = args.taxonomy_table
+    if getattr(args, "assembly_fasta", None):
+        options["assembly_fasta_path"] = args.assembly_fasta
+    if getattr(args, "image_input", None):
+        options["image_input_path"] = args.image_input
+    if getattr(args, "galaxy_input", None):
+        options["galaxy_inputs"] = list(args.galaxy_input)
     return options
 
 

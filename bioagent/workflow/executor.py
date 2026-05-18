@@ -33,7 +33,7 @@ from bioagent.models import (
     to_jsonable,
 )
 from bioagent.pipeline.alignment_analysis import summarize_alignment_output
-from bioagent.pipeline.bulk_rnaseq import load_bulk_rnaseq_contract
+from bioagent.pipeline.galaxy_contracts import load_dynamic_galaxy_contract
 from bioagent.pipeline.convergence import build_evidence_state, summarize_pass_delta
 from bioagent.pipeline.domains import DomainPrerequisiteError
 from bioagent.pipeline.hit_analysis import analyze_hits, is_placeholder_blast_hit
@@ -835,8 +835,15 @@ class WorkflowExecutor:
         return {"skipped": False, "mode": "local_pipeline", "hit_count": len(hits), "event_name": "pipeline_started"}
 
     def _run_nonsequence_pipeline_branch(self, context: WorkflowContext, branch: str) -> dict[str, object]:
-        if branch == "nonsequence_pipeline_bulk_rnaseq":
-            return self._run_bulk_rnaseq_pipeline_branch(context, branch)
+        if branch in {
+            "nonsequence_pipeline_bulk_rnaseq",
+            "nonsequence_pipeline_singlecell_dynamic",
+            "nonsequence_pipeline_microbiology_dynamic",
+            "nonsequence_pipeline_biodiversity_dynamic",
+            "nonsequence_pipeline_imaging_dynamic",
+            "nonsequence_pipeline_dynamic_galaxy",
+        }:
+            return self._run_dynamic_galaxy_pipeline_branch(context, branch)
         analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
         required_prerequisites = list((context.execution_decision or {}).get("required_prerequisites", []) or [])
         summary = {
@@ -865,16 +872,23 @@ class WorkflowExecutor:
         context.state_store.set_context("analysis_pipeline_summary", summary)
         return {"skipped": False, "mode": "planned_not_executed", "branch": branch, "event_name": "pipeline_planned"}
 
-    def _run_bulk_rnaseq_pipeline_branch(self, context: WorkflowContext, branch: str) -> dict[str, object]:
+    def _run_dynamic_galaxy_pipeline_branch(self, context: WorkflowContext, branch: str) -> dict[str, object]:
         analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
-        contract = load_bulk_rnaseq_contract(context.runtime_options)
-        result = self.pipeline.run_bulk_rnaseq_analysis(
+        analysis_subtype = str((context.execution_decision or {}).get("analysis_subtype", "generic_galaxy_workflow"))
+        scientific_goal = str((context.execution_decision or {}).get("scientific_goal", "general_genomics"))
+        contract = load_dynamic_galaxy_contract(
+            topic=context.raw_input,
+            runtime_options=context.runtime_options,
+            scientific_goal=scientific_goal,
+            analysis_subtype=analysis_subtype,
+        )
+        result = self.pipeline.run_dynamic_galaxy_analysis(
+            topic=context.raw_input,
             contract=contract,
             output_dir=str(analysis_dir / "galaxy"),
             galaxy_server=str((context.execution_decision or {}).get("galaxy_server") or ""),
             runtime_options=context.runtime_options,
             history_name=f"godsgate-{context.state_store.state.run_id}",
-            topic=context.raw_input,
         )
         context.analysis = dict(result.get("analysis_summary", {}) or {})
         galaxy_job = {
@@ -910,8 +924,7 @@ class WorkflowExecutor:
             "fallback_reason": ((result.get("workflow_resolution", {}) or {}).get("fallback_reason")),
             "workflow_candidates_considered": ((result.get("workflow_resolution", {}) or {}).get("workflow_candidates_considered", [])),
             "validated_input_contract": {
-                "count_matrix_path": contract.get("count_matrix_path"),
-                "sample_sheet_path": contract.get("sample_sheet_path"),
+                "input_files": dict(contract.get("input_files", {}) or {}),
                 "sample_count": contract.get("sample_count"),
                 "gene_count": contract.get("gene_count"),
                 "conditions": contract.get("conditions"),
@@ -929,7 +942,8 @@ class WorkflowExecutor:
             f"- Galaxy server: {result.get('server_name', 'unknown')}\n"
             f"- Workflow: {result.get('workflow_id', 'unknown')}\n"
             f"- History ID: {result.get('history_id', 'unknown')}\n"
-            f"- Contrasts: {', '.join(item.get('name', '') for item in list(contract.get('contrasts', []) or [])) or 'none'}\n",
+            f"- Analysis subtype: {analysis_subtype}\n"
+            f"- Input roles: {', '.join(sorted(list((contract.get('input_files') or {}).keys()))) or 'none'}\n",
             encoding="utf-8",
         )
         write_execution_artifacts(

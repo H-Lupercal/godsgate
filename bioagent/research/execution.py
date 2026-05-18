@@ -7,6 +7,7 @@ from bioagent.config import Settings
 from bioagent.integrations.blast import inspect_blast_database
 from bioagent.integrations.galaxy import resolve_galaxy_server
 from bioagent.models import ResearchPlan
+from bioagent.pipeline.galaxy_contracts import can_load_dynamic_galaxy_contract
 from bioagent.pipeline.input_parser import parse_input
 
 
@@ -18,6 +19,11 @@ NONSEQUENCE_BRANCHES = {
 }
 EXECUTABLE_NONSEQUENCE_BRANCHES = {
     "bulk_rnaseq_count_matrix": "nonsequence_pipeline_bulk_rnaseq",
+    "singlecell_count_matrix": "nonsequence_pipeline_singlecell_dynamic",
+    "microbiology_taxonomy_table": "nonsequence_pipeline_microbiology_dynamic",
+    "biodiversity_assembly_annotation": "nonsequence_pipeline_biodiversity_dynamic",
+    "imaging_segmentation": "nonsequence_pipeline_imaging_dynamic",
+    "generic_galaxy_workflow": "nonsequence_pipeline_dynamic_galaxy",
 }
 
 
@@ -139,11 +145,13 @@ def decide_execution_mode(
             branch = "blocked"
             executable = False
             required_prerequisites = blocking
-    elif pipeline_requested and classification["analysis_subtype"] in EXECUTABLE_NONSEQUENCE_BRANCHES:
-        branch = EXECUTABLE_NONSEQUENCE_BRANCHES[classification["analysis_subtype"]]
+    dynamic_analysis_subtype = _dynamic_analysis_subtype(classification, runtime_options)
+    if pipeline_requested and dynamic_analysis_subtype in EXECUTABLE_NONSEQUENCE_BRANCHES:
+        branch = EXECUTABLE_NONSEQUENCE_BRANCHES[str(dynamic_analysis_subtype)]
         route = "galaxy_pipeline"
+        classification["analysis_subtype"] = str(dynamic_analysis_subtype)
         branch_reason = f"analysis_subtype:{classification['analysis_subtype']}"
-        required_prerequisites = _bulk_rnaseq_prerequisites(runtime_options, settings, selected_server)
+        required_prerequisites = _dynamic_galaxy_prerequisites(classification["analysis_subtype"], runtime_options, settings, selected_server)
         executable = not required_prerequisites
         if executable:
             execution_mode = "galaxy_pipeline"
@@ -228,6 +236,9 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
                     "url": server.url,
                     "domains": list(server.domains),
                     "workflow_mappings": sorted(list(server.workflow_mappings)),
+                    "dynamic_workflow_discovery": bool(server.dynamic_workflow_discovery),
+                    "minimum_workflow_metadata_score": float(server.minimum_workflow_metadata_score),
+                    "minimum_workflow_confidence": float(server.minimum_workflow_confidence),
                 }
                 for name, server in settings.galaxy_servers.items()
             },
@@ -341,13 +352,13 @@ def _classify_project(normalized: str, lowered: str, parsed) -> dict[str, str]:
         analysis_subtype = "bulk_rnaseq_count_matrix"
     elif any(token in lowered for token in ("assembly", "contig", "scaffold", "genome annotation")):
         input_type = "assembly"
-        analysis_subtype = "assembly"
+        analysis_subtype = "biodiversity_assembly_annotation"
     elif any(token in lowered for token in ("image", "microscopy", "segmentation", "phenotyping")):
         input_type = "image"
-        analysis_subtype = "imaging"
+        analysis_subtype = "imaging_segmentation"
     elif any(token in lowered for token in ("taxonomy table", "metagenome", "microbiome", "isolate")):
         input_type = "taxonomy_or_metagenomics"
-        analysis_subtype = "taxonomy_or_metagenomics"
+        analysis_subtype = "microbiology_taxonomy_table"
 
     scientific_goal = "general_genomics"
     if any(token in lowered for token in ("single-cell", "single cell", "scrna", "scRNA".lower(), "spatial omics", "spatial transcriptomics", "cell clustering", "marker gene")):
@@ -363,6 +374,8 @@ def _classify_project(normalized: str, lowered: str, parsed) -> dict[str, str]:
     elif input_type == "count_matrix":
         scientific_goal = "general_genomics"
         analysis_subtype = "bulk_rnaseq_count_matrix"
+    if any(token in lowered for token in ("workflow", "galaxy tool", "galaxy workflow")):
+        analysis_subtype = "generic_galaxy_workflow"
     return {"input_type": input_type, "scientific_goal": scientific_goal, "analysis_subtype": analysis_subtype}
 
 
@@ -472,28 +485,43 @@ def _nonsequence_prerequisites(scientific_goal: str, settings: Settings, selecte
     ]
 
 
-def _bulk_rnaseq_prerequisites(runtime_options: dict[str, object], settings: Settings, selected_server: str) -> list[str]:
+def _dynamic_galaxy_prerequisites(analysis_subtype: str, runtime_options: dict[str, object], settings: Settings, selected_server: str) -> list[str]:
     prerequisites: list[str] = []
-    count_matrix_path = str(runtime_options.get("count_matrix_path", "")).strip()
-    sample_sheet_path = str(runtime_options.get("sample_sheet_path", "")).strip()
-    if not count_matrix_path:
-        prerequisites.append("Missing required runtime option: count_matrix_path")
-    elif not Path(count_matrix_path).is_file():
-        prerequisites.append(f"Count matrix file does not exist: {count_matrix_path}")
-    if not sample_sheet_path:
-        prerequisites.append("Missing required runtime option: sample_sheet_path")
-    elif not Path(sample_sheet_path).is_file():
-        prerequisites.append(f"Sample sheet file does not exist: {sample_sheet_path}")
+    subtype_requirements = {
+        "bulk_rnaseq_count_matrix": ("count_matrix_path", "sample_sheet_path"),
+        "singlecell_count_matrix": ("count_matrix_path", "sample_sheet_path"),
+        "microbiology_taxonomy_table": ("taxonomy_table_path",),
+        "biodiversity_assembly_annotation": ("assembly_fasta_path",),
+        "imaging_segmentation": ("image_input_path",),
+    }
+    for option_name in subtype_requirements.get(analysis_subtype, ()):
+        path_value = str(runtime_options.get(option_name, "")).strip()
+        if not path_value:
+            if analysis_subtype == "generic_galaxy_workflow":
+                continue
+            prerequisites.append(f"Missing required runtime option: {option_name}")
+        elif not Path(path_value).is_file():
+            prerequisites.append(f"Input file does not exist for {option_name}: {path_value}")
+    if analysis_subtype == "generic_galaxy_workflow":
+        inputs = runtime_options.get("galaxy_inputs") or []
+        if not inputs:
+            prerequisites.append("Generic dynamic Galaxy execution requires at least one --galaxy-input role=path value.")
+    if not can_load_dynamic_galaxy_contract(runtime_options=runtime_options, analysis_subtype=analysis_subtype):
+        prerequisites.append(f"The runtime inputs are incomplete for dynamic Galaxy subtype '{analysis_subtype}'.")
     if not _galaxy_server_ready(settings, selected_server):
-        prerequisites.append(f"Galaxy server '{selected_server}' is not ready for bulk RNA-seq execution.")
-    server = settings.galaxy_servers.get(selected_server)
-    if server is None and selected_server == "legacy":
-        workflow_mappings = settings.galaxy.workflow_mappings
-    else:
-        workflow_mappings = dict((server.workflow_mappings if server is not None else {}) or {})
-    if "bulk_rnaseq_count_matrix" not in workflow_mappings:
-        prerequisites.append(f"No Galaxy workflow mapping is configured for bulk RNA-seq on server '{selected_server}'.")
+        prerequisites.append(f"Galaxy server '{selected_server}' is not ready for dynamic Galaxy execution.")
     return prerequisites
+
+
+def _dynamic_analysis_subtype(classification: dict[str, str], runtime_options: dict[str, object]) -> str | None:
+    analysis_subtype = str(classification.get("analysis_subtype", "")).strip()
+    if analysis_subtype == "bulk_rnaseq_count_matrix":
+        return analysis_subtype
+    if analysis_subtype in EXECUTABLE_NONSEQUENCE_BRANCHES and can_load_dynamic_galaxy_contract(runtime_options=runtime_options, analysis_subtype=analysis_subtype):
+        return analysis_subtype
+    if runtime_options.get("galaxy_inputs"):
+        return "generic_galaxy_workflow"
+    return None
 
 
 def _decision_reason(branch: str, routing_reason: str, intent_profile: dict[str, object]) -> str:
@@ -509,6 +537,14 @@ def _decision_reason(branch: str, routing_reason: str, intent_profile: dict[str,
         return "Sequence-like input requires computational analysis."
     if branch == "nonsequence_pipeline_bulk_rnaseq":
         return "Bulk RNA-seq count-matrix analysis requires a Galaxy-backed non-sequence execution branch with validated metadata."
+    if branch in {
+        "nonsequence_pipeline_singlecell_dynamic",
+        "nonsequence_pipeline_microbiology_dynamic",
+        "nonsequence_pipeline_biodiversity_dynamic",
+        "nonsequence_pipeline_imaging_dynamic",
+        "nonsequence_pipeline_dynamic_galaxy",
+    }:
+        return "A dynamic Galaxy workflow branch was selected and will only auto-run when discovery, input mapping, and output normalization guardrails pass."
     if branch.startswith("nonsequence_pipeline_"):
         return "A non-sequence pipeline branch was selected, but V1 only records the planned branch and prerequisites unless a supported executable tool mapping exists."
     return "Execution branch selected."

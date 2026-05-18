@@ -7,7 +7,7 @@ It is designed around your target stack:
 - `Hermes` as the primary default agent runtime
 - `OpenClaw` as an alternate supported agent runtime
 - an external Hermes inference service for structured model-assisted tasks
-- optional Galaxy execution through domain-routed Galaxy server profiles such as `usegalaxy.org`, `singlecell.usegalaxy.org`, `microbiology.usegalaxy.org`, `biodiversity-genomics.usegalaxy.org`, and `imaging.usegalaxy.org`
+- optional Galaxy execution through domain-routed Galaxy server profiles such as `usegalaxy.org`, `singlecell.usegalaxy.org`, `microbiology.usegalaxy.org`, `biodiversity-genomics.usegalaxy.org`, and `imaging.usegalaxy.org`, with dynamic workflow discovery plus guarded auto-run
 - local bioinformatics tools such as `BLAST+`, `MAFFT`, `Clustal Omega`, and optionally `HMMER`
 
 The repository gives you:
@@ -93,7 +93,7 @@ python3 -m bioagent.cli validate-run outputs/<run-id>
 - optional domain detection through `hmmscan` or keyword heuristics
 - alignment follow-up on low-confidence runs
 - heuristic function inference with optional Hermes service refinement
-- BioBlend-first Galaxy execution and domain-routed server selection for supported external analysis routes when configured
+- BioBlend-first Galaxy execution, dynamic published-workflow discovery, and domain-routed server selection for supported external analysis routes when configured
 - literature source collection, source summaries, claims matrix, citation map, contradictions, and evidence graph artifacts
 - Markdown + HTML manuscript compilation with optional DOCX/PDF conversion through `pandoc`
 - validation artifacts including unsupported claims, citation errors, and reproducibility checks
@@ -126,7 +126,13 @@ Each research-paper run now centers on these local artifacts:
 - a reachable Hermes inference service configured in `[hermes]` for model-assisted function inference
 - `pandoc` for DOCX/PDF export
 - one or more Galaxy API keys in `galaxy_servers.<name>` for Galaxy-backed execution
-- for bulk RNA-seq count-matrix runs, a Galaxy workflow mapping plus `--count-matrix` and `--sample-sheet` inputs; Hermes can now try to discover and choose a matching server workflow first, then fall back to that configured mapping
+- subtype-specific runtime inputs for dynamic Galaxy runs:
+  - `--count-matrix` and `--sample-sheet` for bulk RNA-seq and single-cell matrix workflows
+  - `--taxonomy-table` for microbiology taxonomy-table workflows
+  - `--assembly-fasta` for biodiversity assembly/annotation workflows
+  - `--image-input` for imaging workflows
+  - repeated `--galaxy-input role=/absolute/path` for generic dynamic Galaxy workflow execution
+- optional fallback workflow mappings in `workflow_mappings.<analysis_type>`; Godsgate now discovers published/importable workflows on the target Galaxy server first, then falls back to configured mappings on uncertainty
 - your exact Hermes or OpenClaw workflow schema if it differs from the example manifests in `configs/`
 
 ## Notes On "Fully Local"

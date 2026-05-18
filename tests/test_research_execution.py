@@ -42,6 +42,30 @@ class ResearchExecutionTests(unittest.TestCase):
         self.assertEqual(decision["scientific_goal"], "singlecell")
         self.assertEqual(decision["input_type"], "count_matrix")
 
+    def test_decide_execution_mode_routes_singlecell_projects_to_dynamic_branch_when_contract_present(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            count_matrix = Path(tempdir) / "counts.tsv"
+            sample_sheet = Path(tempdir) / "samples.tsv"
+            count_matrix.write_text("gene_id\tcell_1\tcell_2\nGeneA\t10\t20\n", encoding="utf-8")
+            sample_sheet.write_text("sample_id\tcondition\ncell_1\tA\ncell_2\tB\n", encoding="utf-8")
+            topic = "single-cell RNA-seq count matrix marker gene analysis"
+            plan = build_research_plan(topic)
+            settings = Settings()
+            settings.galaxy_servers["singlecell"].enabled = True
+            settings.galaxy_servers["singlecell"].api_key = "token"
+
+            decision = decide_execution_mode(
+                topic,
+                plan,
+                settings,
+                runtime_options={"count_matrix_path": str(count_matrix), "sample_sheet_path": str(sample_sheet)},
+            )
+
+            self.assertEqual(decision["route"], "galaxy_pipeline")
+            self.assertEqual(decision["branch"], "nonsequence_pipeline_singlecell_dynamic")
+            self.assertEqual(decision["execution_mode"], "galaxy_pipeline")
+            self.assertEqual(decision["galaxy_server"], "singlecell")
+
     def test_decide_execution_mode_honors_manual_server_override(self) -> None:
         topic = "microbiome taxonomy profiling"
         plan = build_research_plan(topic)
@@ -84,6 +108,27 @@ class ResearchExecutionTests(unittest.TestCase):
             self.assertTrue(decision["executable"])
             self.assertEqual(decision["galaxy_server"], "base")
             self.assertEqual(decision["analysis_subtype"], "bulk_rnaseq_count_matrix")
+
+    def test_decide_execution_mode_routes_generic_dynamic_galaxy_when_role_inputs_are_present(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            fasta = Path(tempdir) / "assembly.fa"
+            fasta.write_text(">contig1\nATGC\n", encoding="utf-8")
+            topic = "run this published Galaxy workflow for genome annotation"
+            plan = build_research_plan(topic)
+            settings = Settings()
+            settings.galaxy_servers["biodiversity_genomics"].enabled = True
+            settings.galaxy_servers["biodiversity_genomics"].api_key = "token"
+
+            decision = decide_execution_mode(
+                topic,
+                plan,
+                settings,
+                runtime_options={"galaxy_server": "biodiversity_genomics", "galaxy_inputs": [f"assembly_fasta={fasta}"]},
+            )
+
+            self.assertEqual(decision["route"], "galaxy_pipeline")
+            self.assertEqual(decision["branch"], "nonsequence_pipeline_dynamic_galaxy")
+            self.assertEqual(decision["analysis_subtype"], "generic_galaxy_workflow")
 
 
 if __name__ == "__main__":

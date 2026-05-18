@@ -202,6 +202,73 @@ def _default_galaxy_workflow_map() -> dict[str, dict[str, object]]:
                 "enrichment": "enrichment",
                 "contrasts": "contrasts",
             },
+        },
+        "singlecell_count_matrix": {
+            "workflow_id": "",
+            "description": "Single-cell count matrix analysis with clustering and marker discovery.",
+            "selection_keywords": ["single cell", "scrna", "count matrix", "clustering", "marker gene", "scanpy", "seurat"],
+            "preferred_workflow_names": [],
+            "minimum_selection_confidence": 0.7,
+            "input_roles": {
+                "count_matrix": "count_matrix",
+                "sample_sheet": "sample_sheet",
+            },
+            "output_roles": {
+                "qc_summary": "qc_summary",
+                "clusters": "clusters",
+                "marker_genes": "marker_genes",
+            },
+        },
+        "microbiology_taxonomy_table": {
+            "workflow_id": "",
+            "description": "Microbiology taxonomy or metagenomics table analysis.",
+            "selection_keywords": ["microbiome", "metagenomics", "taxonomy", "kraken", "bracken", "isolate", "profiling"],
+            "preferred_workflow_names": [],
+            "minimum_selection_confidence": 0.7,
+            "input_roles": {
+                "taxonomy_table": "taxonomy_table",
+            },
+            "output_roles": {
+                "taxonomy_profile": "taxonomy_profile",
+                "qc_summary": "qc_summary",
+            },
+        },
+        "biodiversity_assembly_annotation": {
+            "workflow_id": "",
+            "description": "Assembly or annotation workflow for biodiversity genomics.",
+            "selection_keywords": ["assembly", "annotation", "non-model", "biodiversity", "braker", "maker", "funannotate"],
+            "preferred_workflow_names": [],
+            "minimum_selection_confidence": 0.7,
+            "input_roles": {
+                "assembly_fasta": "assembly_fasta",
+            },
+            "output_roles": {
+                "assembly_summary": "assembly_summary",
+                "annotation_summary": "annotation_summary",
+            },
+        },
+        "imaging_segmentation": {
+            "workflow_id": "",
+            "description": "Microscopy or image segmentation workflow.",
+            "selection_keywords": ["imaging", "microscopy", "segmentation", "cellpose", "bioimage", "phenotyping"],
+            "preferred_workflow_names": [],
+            "minimum_selection_confidence": 0.7,
+            "input_roles": {
+                "image_input": "image_input",
+            },
+            "output_roles": {
+                "segmentation_summary": "segmentation_summary",
+                "qc_summary": "qc_summary",
+            },
+        },
+        "generic_galaxy_workflow": {
+            "workflow_id": "",
+            "description": "Generic Galaxy workflow execution using user-supplied role inputs.",
+            "selection_keywords": ["workflow", "analysis", "galaxy"],
+            "preferred_workflow_names": [],
+            "minimum_selection_confidence": 0.75,
+            "input_roles": {},
+            "output_roles": {},
         }
     }
 
@@ -214,6 +281,9 @@ class GalaxySettings:
     history_name_prefix: str = "godsgate"
     default_tools: dict[str, str] = field(default_factory=_default_galaxy_tool_map)
     workflow_mappings: dict[str, dict[str, object]] = field(default_factory=_default_galaxy_workflow_map)
+    dynamic_workflow_discovery: bool = True
+    minimum_workflow_metadata_score: float = 0.6
+    minimum_workflow_confidence: float = 0.7
     poll_interval_seconds: int = 10
     download_dir: str = "analysis/galaxy"
     browser_fallback: bool = True
@@ -228,6 +298,9 @@ class GalaxyServerSettings:
     domains: list[str] = field(default_factory=list)
     default_tools: dict[str, str] = field(default_factory=_default_galaxy_tool_map)
     workflow_mappings: dict[str, dict[str, object]] = field(default_factory=dict)
+    dynamic_workflow_discovery: bool = True
+    minimum_workflow_metadata_score: float = 0.6
+    minimum_workflow_confidence: float = 0.7
     poll_interval_seconds: int = 10
     download_dir: str = "analysis/galaxy"
     browser_fallback: bool = True
