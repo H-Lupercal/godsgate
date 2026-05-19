@@ -56,7 +56,7 @@ def _seed_database_sources(topic: str) -> list[SourceRecord]:
             evidence_level="curated",
             normalized_query=normalized,
             retrieved_at="2026-01-01T00:00:00Z",
-            metadata={"provider": "NCBI Gene", "seed_only": True, "resolution_status": "placeholder"},
+            metadata={"provider": "NCBI Gene", "seed_only": True, "resolution_status": "placeholder", "evidence_quality": "seed_placeholder"},
         ),
         SourceRecord(
             source_id="S-102",
@@ -73,7 +73,7 @@ def _seed_database_sources(topic: str) -> list[SourceRecord]:
             evidence_level="curated",
             normalized_query=normalized,
             retrieved_at="2026-01-01T00:00:00Z",
-            metadata={"provider": "UniProt", "seed_only": True, "resolution_status": "placeholder"},
+            metadata={"provider": "UniProt", "seed_only": True, "resolution_status": "placeholder", "evidence_quality": "seed_placeholder"},
         ),
         SourceRecord(
             source_id="S-103",
@@ -90,7 +90,7 @@ def _seed_database_sources(topic: str) -> list[SourceRecord]:
             evidence_level="curated",
             normalized_query=normalized,
             retrieved_at="2026-01-01T00:00:00Z",
-            metadata={"provider": "Ensembl", "seed_only": True, "resolution_status": "placeholder"},
+            metadata={"provider": "Ensembl", "seed_only": True, "resolution_status": "placeholder", "evidence_quality": "seed_placeholder"},
         ),
     ]
     accessions = re.findall(r"\b(?:GSE\d+|PRJNA\d+|SRR\d+|P\d{5}|[A-Z]{1,3}_?\d{3,})\b", normalized, flags=re.IGNORECASE)
@@ -112,7 +112,7 @@ def _seed_database_sources(topic: str) -> list[SourceRecord]:
                 normalized_query=normalized,
                 accessions=[accession],
                 retrieved_at="2026-01-01T00:00:00Z",
-                metadata={"provider": "NCBI", "accession": accession, "seed_only": True, "resolution_status": "placeholder"},
+                metadata={"provider": "NCBI", "accession": accession, "seed_only": True, "resolution_status": "placeholder", "evidence_quality": "seed_placeholder"},
             )
         )
     return sources

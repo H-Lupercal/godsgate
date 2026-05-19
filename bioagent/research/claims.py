@@ -5,6 +5,7 @@ import csv
 import json
 
 from bioagent.models import ClaimRecord, ResearchPlan, SourceRecord, to_jsonable
+from bioagent.research.source_quality import source_is_resolved
 
 
 def build_claims_matrix(
@@ -14,12 +15,13 @@ def build_claims_matrix(
     pipeline_used: bool,
     analysis_summary: dict[str, object] | None = None,
 ) -> list[ClaimRecord]:
-    literature_sources = [source for source in sources if source.source_type in {"paper", "preprint", "website"}][:4]
-    database_sources = [source for source in sources if source.source_type == "database"][:6]
+    resolved_sources = [source for source in sources if source_is_resolved(source)]
+    literature_sources = [source for source in resolved_sources if source.source_type in {"paper", "preprint", "website"}][:4]
+    database_sources = [source for source in resolved_sources if source.source_type == "database"][:6]
     curated_db_sources = [source for source in database_sources if source.evidence_level in {"curated", "peer_reviewed", "reference"}][:4]
     predicted_sources = [source for source in database_sources if source.evidence_level in {"predicted", "preprint"} or source.trust_score < 0.8][:3]
     introduction_ids = [source.source_id for source in literature_sources[:3] or database_sources[:2]]
-    method_ids = [source.source_id for source in curated_db_sources or database_sources[:3]]
+    method_ids = [source.source_id for source in curated_db_sources or database_sources[:3] or literature_sources[:2]]
     result_ids = [source.source_id for source in (curated_db_sources[:2] + literature_sources[:2]) if source]
     contradiction_ids = [source.source_id for source in predicted_sources if source.source_id not in result_ids]
 

@@ -86,6 +86,7 @@ class SeededConnector(DatabaseConnector):
                 **({"overlap_group": self.overlap_group} if self.overlap_group else {}),
                 **({"fallback_tier": self.fallback_tier} if self.fallback_tier else {}),
                 "resolution_status": "placeholder" if raw_result.get("seed_only") else "resolved",
+                "evidence_quality": "seed_placeholder" if raw_result.get("seed_only") else "resolved",
             },
         )
         claim_records = []

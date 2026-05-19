@@ -439,6 +439,18 @@ class DatabaseRouterTests(unittest.TestCase):
             self.assertTrue(result.raw_payloads)
             self.assertEqual(result.source_records[0].metadata.get("fallback_tier"), getattr(connector, "fallback_tier", None))
 
+    def test_seeded_connectors_mark_seed_payloads_as_placeholder_and_real_payloads_as_resolved(self) -> None:
+        connector = self.service.registry.by_name("reactome")
+        self.assertIsNotNone(connector)
+
+        seed_result = connector.parse({"query": "TP53", "seed_only": True})
+        resolved_result = connector.parse({"query": "TP53", "html_available": True, "version": "current"})
+
+        self.assertEqual(seed_result.source_records[0].metadata["resolution_status"], "placeholder")
+        self.assertEqual(seed_result.source_records[0].metadata["evidence_quality"], "seed_placeholder")
+        self.assertEqual(resolved_result.source_records[0].metadata["resolution_status"], "resolved")
+        self.assertEqual(resolved_result.source_records[0].metadata["evidence_quality"], "resolved")
+
 
 class RetrievalRouterTests(unittest.TestCase):
     def test_retrieval_can_use_database_router_without_hitting_remote(self) -> None:

@@ -135,7 +135,12 @@ full_runinfo.csv
 runinfo_PRJNA660052.csv
 
 # Local tooling / workflow metadata
+.codex
 .codex/
+.agents/skills/
+_bmad/
+_bmad-output/
+docs/superpowers/
 pipeline_example/.codex
 pipeline_example/.codex/
 .snakemake/.ncbi/

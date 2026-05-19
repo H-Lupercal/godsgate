@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import re
 
 from bioagent.agent.hermes import HermesAdapter
 from bioagent.agent.hermes_inference import HermesInferenceClient
@@ -24,6 +25,7 @@ from bioagent.research.planning import build_research_plan
 from bioagent.research.sources import build_database_sources, build_literature_sources
 from bioagent.research.execution import build_capability_status, decide_execution_mode
 from bioagent.research.galaxy_workflow_selector import select_galaxy_workflow
+from bioagent.utils import http_get_text, safe_http_call
 
 
 @dataclass
@@ -156,10 +158,24 @@ class AutonomousBioPipeline:
         return [item.__dict__ for item in build_database_sources(topic, settings=self.settings)]
 
     def read_source(self, url: str) -> dict[str, object]:
+        text = safe_http_call(http_get_text, url, timeout=self.settings.retrieval.timeout_seconds)
+        fallback_title = url.rstrip("/").rsplit("/", 1)[-1] or url
+        if not text:
+            return {
+                "url": url,
+                "title": fallback_title,
+                "summary": f"Source could not be fetched from {url}. The workflow kept the URL as unresolved evidence for later inspection.",
+                "retrieval_mode": "unresolved",
+                "evidence_quality": "seed_placeholder",
+            }
+        title = _html_title(text) or fallback_title
+        summary = _html_summary(text)
         return {
             "url": url,
-            "title": url.rsplit("/", 1)[-1] or url,
-            "summary": "Deferred online retrieval placeholder. The workflow captured the source URL for later inspection.",
+            "title": title,
+            "summary": summary,
+            "retrieval_mode": "live_preview",
+            "evidence_quality": "preview_only",
         }
 
     def route_analysis_workflow(self, topic: str, runtime_options: dict[str, object] | None = None) -> dict[str, object]:
@@ -420,3 +436,32 @@ class AutonomousBioPipeline:
                 metadata=record.metadata,
             )
         return record
+
+
+def _html_title(text: str) -> str | None:
+    match = re.search(r"<title[^>]*>(.*?)</title>", text, flags=re.IGNORECASE | re.DOTALL)
+    if not match:
+        return None
+    return _clean_html_text(match.group(1)) or None
+
+
+def _html_summary(text: str, max_length: int = 500) -> str:
+    cleaned = re.sub(r"(?is)<(script|style).*?>.*?</\1>", " ", text)
+    cleaned = re.sub(r"(?s)<[^>]+>", " ", cleaned)
+    cleaned = _clean_html_text(cleaned)
+    return cleaned[:max_length].rstrip() if cleaned else "Fetched source did not expose readable text."
+
+
+def _clean_html_text(text: str) -> str:
+    entities = {
+        "&amp;": "&",
+        "&lt;": "<",
+        "&gt;": ">",
+        "&quot;": '"',
+        "&#39;": "'",
+        "&nbsp;": " ",
+    }
+    cleaned = text
+    for entity, replacement in entities.items():
+        cleaned = cleaned.replace(entity, replacement)
+    return re.sub(r"\s+", " ", cleaned).strip()

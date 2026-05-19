@@ -59,6 +59,7 @@ class ResearchRunStore:
             "paper_score": _maybe(run_dir / "quality_checks" / "paper_score.json"),
             "unsupported_claims": _maybe(run_dir / "quality_checks" / "unsupported_claims.json"),
             "citation_errors": _maybe(run_dir / "quality_checks" / "citation_errors.json"),
+            "evidence_quality": _maybe(run_dir / "quality_checks" / "evidence_quality.json"),
             "reproducibility_check": _maybe(run_dir / "quality_checks" / "reproducibility_check.json"),
             "sources": _maybe(run_dir / "evidence" / "sources.json"),
             "claims": _maybe(run_dir / "evidence" / "claims_matrix.json"),

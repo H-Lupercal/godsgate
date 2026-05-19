@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from bioagent.models import SourceRecord
+from bioagent.research.source_quality import source_evidence_quality
 
 
 TIER_WEIGHTS = {
@@ -74,6 +75,12 @@ def rank_sources(sources: list[SourceRecord]) -> list[SourceRecord]:
             base_score -= 0.03
         if db_name == "ucsc genome browser":
             base_score -= 0.01
+        evidence_quality = source_evidence_quality(source)
+        source.metadata["evidence_quality"] = evidence_quality
+        if evidence_quality == "preview_only":
+            base_score -= 0.22
+        elif evidence_quality == "seed_placeholder":
+            base_score -= 0.35
         source.trust_score = max(source.trust_score, min(base_score, 0.99))
         ranked.append(source)
     ranked.sort(key=lambda item: item.trust_score, reverse=True)

@@ -13,10 +13,13 @@ def compile_manuscript(
     title: str,
     sections: list[SectionDraft],
     references_bib_path: str | None = None,
+    requested_formats: list[str] | None = None,
 ) -> dict[str, object]:
     root = Path(output_dir)
     manuscript_dir = root / "manuscript"
     manuscript_dir.mkdir(parents=True, exist_ok=True)
+    formats = {item.strip().lower() for item in (requested_formats or ["md", "html"]) if item.strip()}
+    formats.update({"md", "html"})
     body = [f"# {title}", ""]
     for section in sections:
         body.append(section.content.strip())
@@ -43,7 +46,8 @@ def compile_manuscript(
         "converter_error": None,
     }
     pandoc = shutil.which("pandoc")
-    if pandoc:
+    needs_pandoc = bool({"docx", "pdf"} & formats)
+    if pandoc and needs_pandoc:
         outputs["converter"] = "pandoc"
         if references_bib_path:
             bibliography_args = ["--bibliography", references_bib_path]
@@ -52,15 +56,42 @@ def compile_manuscript(
         docx_path = root / "final_research_paper.docx"
         pdf_path = root / "final_research_paper.pdf"
         try:
-            subprocess.run([pandoc, str(md_path), "-o", str(docx_path), *bibliography_args], check=True, capture_output=True, text=True)
-            outputs["docx"] = str(docx_path)
-            subprocess.run([pandoc, str(md_path), "-o", str(pdf_path), *bibliography_args], check=True, capture_output=True, text=True)
-            outputs["pdf"] = str(pdf_path)
+            if "docx" in formats:
+                subprocess.run([pandoc, str(md_path), "-o", str(docx_path), *bibliography_args], check=True, capture_output=True, text=True)
+                outputs["docx"] = str(docx_path)
+            if "pdf" in formats:
+                subprocess.run([pandoc, str(md_path), "-o", str(pdf_path), *bibliography_args], check=True, capture_output=True, text=True)
+                outputs["pdf"] = str(pdf_path)
         except Exception as exc:
             outputs["converter_error"] = str(exc)
-    else:
+    elif needs_pandoc:
         outputs["converter_error"] = "pandoc is not installed; only markdown/html outputs were generated."
     return outputs
+
+
+def compile_diagnostic_report(
+    output_dir: str | Path,
+    title: str,
+    summary_lines: list[str],
+) -> dict[str, object]:
+    root = Path(output_dir)
+    markdown_text = "\n".join([f"# {title}", "", *summary_lines]).strip() + "\n"
+    md_path = root / "diagnostic_report.md"
+    html_path = root / "diagnostic_report.html"
+    md_path.write_text(markdown_text, encoding="utf-8")
+    html_path.write_text(
+        "<!doctype html><html><head><meta charset='utf-8'><title>Diagnostic Report</title></head>"
+        f"<body><pre>{_escape_html(markdown_text)}</pre></body></html>",
+        encoding="utf-8",
+    )
+    return {
+        "markdown": str(md_path),
+        "html": str(html_path),
+        "docx": None,
+        "pdf": None,
+        "converter": None,
+        "converter_error": None,
+    }
 
 
 def build_validation_report(

@@ -4,9 +4,10 @@ from dataclasses import dataclass
 import hashlib
 import re
 from typing import Any
+import urllib.parse
 
 from bioagent.models import SourceRecord
-from bioagent.utils import http_get_text, safe_http_call
+from bioagent.utils import http_get_json, http_get_text, safe_http_call
 
 
 def _slug(value: str) -> str:
@@ -47,6 +48,8 @@ class LiteratureConnector:
             cleaned = re.sub(r"\s+", " ", text)
             snippet = cleaned[:280]
         summary = self._build_summary(query)
+        retrieval_mode = "live_preview" if text else "structured_seed"
+        evidence_quality = "preview_only" if text else "seed_placeholder"
         return {
             "source_id": _source_id(self.name, query),
             "provider": self.provider,
@@ -61,9 +64,11 @@ class LiteratureConnector:
             "evidence_level": self.evidence_level,
             "abstract": summary,
             "evidence_snippet": snippet or summary,
-            "retrieval_mode": "live_preview" if text else "structured_seed",
+            "retrieval_mode": retrieval_mode,
             "metadata": {
                 "query": query,
+                "resolution_status": "preview_only" if text else "placeholder",
+                "evidence_quality": evidence_quality,
                 "reader": {
                     "html": True,
                     "abstract": True,
@@ -78,22 +83,28 @@ class LiteratureConnector:
 
     def to_source_record(self, payload: dict[str, Any]) -> SourceRecord:
         metadata = dict(payload.get("metadata", {}) or {})
+        authors = [str(item) for item in list(payload.get("authors", []) or []) if str(item).strip()]
+        year = payload.get("year")
         metadata.update(
             {
                 "provider": self.provider,
                 "abstract": payload.get("abstract", ""),
                 "evidence_snippet": payload.get("evidence_snippet", ""),
                 "retrieval_mode": payload.get("retrieval_mode", "structured_seed"),
+                "resolution_status": metadata.get("resolution_status", "preview_only"),
+                "evidence_quality": metadata.get("evidence_quality", "preview_only"),
             }
         )
+        if payload.get("doi"):
+            metadata["doi"] = str(payload["doi"])
         if self.doi_prefix:
             metadata["doi_hint"] = f"{self.doi_prefix}/{re.sub(r'[^A-Za-z0-9]+', '-', str(metadata.get('query', 'query')).lower())}"
         return SourceRecord(
             source_id=str(payload["source_id"]),
             url=str(payload["url"]),
             title=str(payload["title"]),
-            authors=[self.provider],
-            year=2026,
+            authors=authors or [self.provider],
+            year=int(year) if year else 2026,
             source_type=self.source_type,
             trust_score=self.trust_score,
             citation=str(payload["citation"]),
@@ -114,12 +125,109 @@ class LiteratureConnector:
         )
 
 
+class PubMedConnector(LiteratureConnector):
+    def fetch(self, query: str) -> dict[str, Any]:
+        search_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?" + urllib.parse.urlencode(
+            {"db": "pubmed", "term": query, "retmax": "1", "retmode": "json"}
+        )
+        search = safe_http_call(http_get_json, search_url, timeout=10)
+        ids = list(((search or {}).get("esearchresult") or {}).get("idlist") or [])
+        if not ids:
+            return _placeholder_payload(self, query)
+        pmid = str(ids[0])
+        summary_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?" + urllib.parse.urlencode(
+            {"db": "pubmed", "id": pmid, "retmode": "json"}
+        )
+        summary = safe_http_call(http_get_json, summary_url, timeout=10)
+        item = dict(((summary or {}).get("result") or {}).get(pmid) or {})
+        if not item:
+            return _placeholder_payload(self, query)
+        return _resolved_payload(
+            self,
+            query,
+            title=str(item.get("title") or f"PubMed record {pmid}").rstrip("."),
+            url=f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
+            authors=[str(author.get("name")) for author in list(item.get("authors", []) or []) if isinstance(author, dict) and author.get("name")],
+            year=_extract_year(str(item.get("pubdate", "") or "")),
+            doi=_extract_doi(str(item.get("elocationid", "") or "")),
+            abstract=str(item.get("source", "") or ""),
+            accessions=[pmid],
+        )
+
+
+class EuropePmcConnector(LiteratureConnector):
+    def fetch(self, query: str) -> dict[str, Any]:
+        url = "https://www.ebi.ac.uk/europepmc/webservices/rest/search?" + urllib.parse.urlencode(
+            {"query": query, "format": "json", "pageSize": "1"}
+        )
+        payload = safe_http_call(http_get_json, url, timeout=10)
+        results = list((((payload or {}).get("resultList") or {}).get("result")) or [])
+        if not results:
+            return _placeholder_payload(self, query)
+        item = dict(results[0])
+        pmid = str(item.get("pmid") or "").strip()
+        return _resolved_payload(
+            self,
+            query,
+            title=str(item.get("title") or f"Europe PMC evidence for {query}"),
+            url=f"https://europepmc.org/article/MED/{pmid}" if pmid else self.build_url(query),
+            authors=_split_authors(str(item.get("authorString", "") or "")),
+            year=_extract_year(str(item.get("pubYear", "") or "")),
+            doi=str(item.get("doi") or "").strip() or None,
+            abstract=str(item.get("abstractText") or ""),
+            accessions=[pmid] if pmid else [],
+        )
+
+
+class CrossrefConnector(LiteratureConnector):
+    def fetch(self, query: str) -> dict[str, Any]:
+        url = "https://api.crossref.org/works?" + urllib.parse.urlencode({"query": query, "rows": "1"})
+        payload = safe_http_call(http_get_json, url, timeout=10)
+        items = list(((payload or {}).get("message") or {}).get("items") or [])
+        if not items:
+            return _placeholder_payload(self, query)
+        item = dict(items[0])
+        doi = str(item.get("DOI") or "").strip() or None
+        year_parts = (((item.get("published-print") or item.get("published-online") or item.get("issued") or {}).get("date-parts")) or [[None]])[0]
+        return _resolved_payload(
+            self,
+            query,
+            title=str((item.get("title") or [f"Crossref evidence for {query}"])[0]),
+            url=str(item.get("URL") or (f"https://doi.org/{doi}" if doi else self.build_url(query))),
+            authors=_crossref_authors(list(item.get("author", []) or [])),
+            year=int(year_parts[0]) if year_parts and year_parts[0] else None,
+            doi=doi,
+            abstract=str(item.get("abstract") or ""),
+        )
+
+
+class OpenAlexConnector(LiteratureConnector):
+    def fetch(self, query: str) -> dict[str, Any]:
+        url = "https://api.openalex.org/works?" + urllib.parse.urlencode({"search": query, "per-page": "1"})
+        payload = safe_http_call(http_get_json, url, timeout=10)
+        results = list((payload or {}).get("results") or [])
+        if not results:
+            return _placeholder_payload(self, query)
+        item = dict(results[0])
+        doi = str(item.get("doi") or "").replace("https://doi.org/", "").strip() or None
+        return _resolved_payload(
+            self,
+            query,
+            title=str(item.get("title") or f"OpenAlex evidence for {query}"),
+            url=str(item.get("id") or self.build_url(query)),
+            authors=_openalex_authors(list(item.get("authorships", []) or [])),
+            year=None if item.get("publication_year") is None else int(item["publication_year"]),
+            doi=doi,
+            abstract=_openalex_abstract(item.get("abstract_inverted_index")),
+        )
+
+
 def build_literature_connectors() -> list[LiteratureConnector]:
     return [
-        LiteratureConnector("PubMed", "NCBI", "https://pubmed.ncbi.nlm.nih.gov/?term=", "paper", "Tier 1", 0.98, "Primary biomedical literature index.", evidence_level="peer_reviewed"),
-        LiteratureConnector("Europe PMC", "EMBL-EBI", "https://europepmc.org/search?query=", "paper", "Tier 1", 0.95, "Literature and full-text metadata index.", evidence_level="peer_reviewed"),
-        LiteratureConnector("Crossref", "Crossref", "https://search.crossref.org/?q=", "website", "Tier 2", 0.84, "DOI and citation metadata resolver.", evidence_level="metadata"),
-        LiteratureConnector("OpenAlex", "OpenAlex", "https://openalex.org/works?search=", "website", "Tier 2", 0.82, "Scholarly metadata and citation graph source.", evidence_level="metadata"),
+        PubMedConnector("PubMed", "NCBI", "https://pubmed.ncbi.nlm.nih.gov/?term=", "paper", "Tier 1", 0.98, "Primary biomedical literature index.", evidence_level="peer_reviewed"),
+        EuropePmcConnector("Europe PMC", "EMBL-EBI", "https://europepmc.org/search?query=", "paper", "Tier 1", 0.95, "Literature and full-text metadata index.", evidence_level="peer_reviewed"),
+        CrossrefConnector("Crossref", "Crossref", "https://search.crossref.org/?q=", "website", "Tier 2", 0.84, "DOI and citation metadata resolver.", evidence_level="metadata"),
+        OpenAlexConnector("OpenAlex", "OpenAlex", "https://openalex.org/works?search=", "website", "Tier 2", 0.82, "Scholarly metadata and citation graph source.", evidence_level="metadata"),
         LiteratureConnector("bioRxiv", "bioRxiv", "https://www.biorxiv.org/search/", "preprint", "Tier 2", 0.78, "Biology preprint evidence.", evidence_level="preprint"),
         LiteratureConnector("medRxiv", "medRxiv", "https://www.medrxiv.org/search/", "preprint", "Tier 2", 0.74, "Clinical preprint evidence.", evidence_level="preprint"),
         LiteratureConnector("Research Square", "Research Square", "https://www.researchsquare.com/search?query=", "preprint", "Tier 2", 0.72, "Fallback preprint and early dissemination source.", evidence_level="preprint"),
@@ -128,3 +236,121 @@ def build_literature_connectors() -> list[LiteratureConnector]:
 
 def fetch_literature_sources(query: str) -> list[SourceRecord]:
     return [connector.to_source_record(connector.fetch(query)) for connector in build_literature_connectors()]
+
+
+def _placeholder_payload(connector: LiteratureConnector, query: str) -> dict[str, Any]:
+    summary = connector._build_summary(query)
+    return {
+        "source_id": _source_id(connector.name, query),
+        "provider": connector.provider,
+        "database_name": connector.name,
+        "title": f"{connector.name} evidence for {query}",
+        "url": connector.build_url(query),
+        "source_type": connector.source_type,
+        "source_tier": connector.source_tier,
+        "trust_score": connector.trust_score,
+        "citation": f"{connector.provider} search for {query}.",
+        "notes": connector.notes,
+        "evidence_level": connector.evidence_level,
+        "abstract": summary,
+        "evidence_snippet": summary,
+        "retrieval_mode": "structured_seed",
+        "metadata": {
+            "query": query,
+            "resolution_status": "placeholder",
+            "evidence_quality": "seed_placeholder",
+        },
+    }
+
+
+def _resolved_payload(
+    connector: LiteratureConnector,
+    query: str,
+    *,
+    title: str,
+    url: str,
+    authors: list[str] | None = None,
+    year: int | None = None,
+    doi: str | None = None,
+    abstract: str = "",
+    accessions: list[str] | None = None,
+) -> dict[str, Any]:
+    snippet = re.sub(r"\s+", " ", abstract).strip()[:280] if abstract else connector._build_summary(query)
+    return {
+        "source_id": _source_id(connector.name, query),
+        "provider": connector.provider,
+        "database_name": connector.name,
+        "title": title,
+        "url": url,
+        "source_type": connector.source_type,
+        "source_tier": connector.source_tier,
+        "trust_score": connector.trust_score,
+        "citation": f"{connector.provider} resolved record for {query}.",
+        "notes": connector.notes,
+        "evidence_level": connector.evidence_level,
+        "abstract": abstract,
+        "evidence_snippet": snippet,
+        "retrieval_mode": "structured_api",
+        "authors": authors or [],
+        "year": year,
+        "doi": doi,
+        "metadata": {
+            "query": query,
+            "resolution_status": "resolved",
+            "evidence_quality": "resolved",
+            "accessions": [item for item in list(accessions or []) if item],
+        },
+    }
+
+
+def _extract_year(value: str) -> int | None:
+    match = re.search(r"(19|20)\d{2}", value)
+    return int(match.group(0)) if match else None
+
+
+def _extract_doi(value: str) -> str | None:
+    match = re.search(r"10\.\d{4,9}/\S+", value)
+    if not match:
+        return None
+    return match.group(0).rstrip(".,;)")
+
+
+def _split_authors(value: str) -> list[str]:
+    return [part.strip().rstrip(".") for part in re.split(r"\s*;\s*", value) if part.strip()]
+
+
+def _crossref_authors(items: list[Any]) -> list[str]:
+    authors: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        given = str(item.get("given") or "").strip()
+        family = str(item.get("family") or "").strip()
+        name = " ".join(part for part in [given, family] if part)
+        if name:
+            authors.append(name)
+    return authors
+
+
+def _openalex_authors(items: list[Any]) -> list[str]:
+    authors: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        author = item.get("author") or {}
+        if isinstance(author, dict) and author.get("display_name"):
+            authors.append(str(author["display_name"]))
+    return authors
+
+
+def _openalex_abstract(index: Any) -> str:
+    if not isinstance(index, dict):
+        return ""
+    words: list[tuple[int, str]] = []
+    for word, positions in index.items():
+        if not isinstance(positions, list):
+            continue
+        for position in positions:
+            if isinstance(position, int):
+                words.append((position, str(word)))
+    return " ".join(word for _, word in sorted(words))

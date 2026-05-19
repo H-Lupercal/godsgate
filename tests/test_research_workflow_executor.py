@@ -41,6 +41,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertTrue((output_dir / "quality_checks" / "final_validation_report.md").is_file())
             self.assertTrue((output_dir / "quality_checks" / "unsupported_claims.json").is_file())
             self.assertTrue((output_dir / "quality_checks" / "citation_errors.json").is_file())
+            self.assertTrue((output_dir / "quality_checks" / "evidence_quality.json").is_file())
             self.assertTrue((output_dir / "quality_checks" / "reproducibility_check.json").is_file())
             self.assertTrue((output_dir / "quality_checks" / "submission_readiness.json").is_file())
             self.assertTrue((output_dir / "analysis" / "workflow_decisions.json").is_file())
@@ -53,6 +54,11 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             events = (output_dir / "events.jsonl").read_text(encoding="utf-8")
             self.assertIn("research_plan_created", events)
             self.assertIn("paper_compiled", events)
+            evidence_quality = json.loads((output_dir / "quality_checks" / "evidence_quality.json").read_text(encoding="utf-8"))
+            submission_readiness = json.loads((output_dir / "quality_checks" / "submission_readiness.json").read_text(encoding="utf-8"))
+            self.assertFalse(evidence_quality["passed"])
+            self.assertIn("resolved_evidence_present", submission_readiness["blocking_checks"])
+            self.assertFalse(submission_readiness["submission_ready"])
 
     def test_research_paper_workflow_invokes_pipeline_for_sequence_like_input(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
@@ -86,6 +92,55 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             pipeline_state = json.loads((output_dir / "analysis" / "pipeline_state.json").read_text(encoding="utf-8"))
             self.assertFalse(pipeline_state.get("skipped", False))
             self.assertEqual(pipeline_state.get("mode"), "local_pipeline")
+
+    def test_research_paper_uses_context_accession_for_sequence_pipeline(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            settings = Settings(
+                pipeline=PipelineSettings(output_root=tempdir, workflow_root="configs", default_agent="hermes"),
+                retrieval=RetrievalSettings(enabled=False, remote_fallback=False),
+                blast=BlastSettings(enabled=False),
+                domains=DomainSettings(enabled=False),
+                alignment=AlignmentSettings(enabled=False),
+            )
+            pipeline = AutonomousBioPipeline(settings)
+            parsed_queries: list[str] = []
+
+            def resolve(parsed, strategy=None, sources=None):
+                parsed_queries.append(parsed.query)
+                return SequenceRecord(
+                    identifier=parsed.query,
+                    sequence="MFVFLVLLPLVSSQCVNLTTRTQLPPAYTNSFTRGVYYPD",
+                    sequence_type=SequenceType.PROTEIN,
+                    organism="SARS-CoV-2",
+                    source="context accession",
+                    annotations={},
+                    metadata={},
+                )
+
+            pipeline.retrieval.resolve = resolve
+            pipeline.run_blast = lambda sequence, sequence_type=None, program=None: []
+            pipeline.annotate_domains = lambda sequence, descriptions=None: []
+
+            result = pipeline.run(
+                "Given the SARS-CoV-2 spike protein sequence, identify related coronavirus spike proteins using BLAST, align the top homologs, annotate domains, and summarize functional conservation.",
+                agent_name="hermes",
+                workflow_path="configs/hermes_research_paper_workflow.yaml",
+                runtime_options={
+                    "work_mode": "research_and_pipeline",
+                    "pipeline_mode": "always",
+                    "research_mode": "always",
+                    "context": "Use SARS-CoV-2 spike RefSeq accession YP_009724390.1 as the query sequence.",
+                    "paper_format": "md",
+                },
+            )
+
+            output_dir = Path(result["state"].output_dir)
+            decisions = json.loads((output_dir / "analysis" / "workflow_decisions.json").read_text(encoding="utf-8"))
+            pipeline_state = json.loads((output_dir / "analysis" / "pipeline_state.json").read_text(encoding="utf-8"))
+            self.assertEqual(parsed_queries, ["YP_009724390.1"])
+            self.assertEqual(decisions["query_override"], "YP_009724390.1")
+            self.assertEqual(pipeline_state["record"]["identifier"], "YP_009724390.1")
+            self.assertTrue((output_dir / "final_research_paper.md").is_file())
 
     def test_research_paper_workflow_marks_blocked_when_pipeline_is_required_but_local_dbs_are_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
@@ -269,6 +324,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             pipeline_state = json.loads((output_dir / "analysis" / "pipeline_state.json").read_text(encoding="utf-8"))
             execution_summary = json.loads((output_dir / "analysis" / "execution_summary.json").read_text(encoding="utf-8"))
             submission_readiness = json.loads((output_dir / "quality_checks" / "submission_readiness.json").read_text(encoding="utf-8"))
+            evidence_quality = json.loads((output_dir / "quality_checks" / "evidence_quality.json").read_text(encoding="utf-8"))
 
             self.assertEqual(pipeline_state.get("mode"), "galaxy_pipeline")
             self.assertEqual(pipeline_state.get("branch"), "nonsequence_pipeline_bulk_rnaseq")
@@ -277,7 +333,9 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertTrue((output_dir / "analysis" / "qc_summary.json").is_file())
             self.assertTrue((output_dir / "analysis" / "differential_expression.json").is_file())
             self.assertTrue((output_dir / "analysis" / "enrichment.json").is_file())
+            self.assertTrue(evidence_quality["passed"])
             self.assertNotIn("methods_complete", submission_readiness.get("blocking_checks", []))
+            self.assertNotIn("resolved_evidence_present", submission_readiness.get("blocking_checks", []))
 
 
 if __name__ == "__main__":

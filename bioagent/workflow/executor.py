@@ -62,6 +62,7 @@ from bioagent.research.validators import (
     build_finish_validation_report,
     validate_citations,
     validate_claims,
+    validate_evidence_quality,
     validate_limitations,
     validate_methods,
     validate_reproducibility,
@@ -604,6 +605,12 @@ class WorkflowExecutor:
         )
         context.state_store.state.report_path = paths["markdown"]
         context.state_store.set_context("report_paths", paths)
+        packaged = package_repo_export(
+            context.state_store.state.output_dir,
+            include_repo_export=False,
+            commands_used=[f"{self.agent_name}:{self.workflow.name}:sequence_run"],
+        )
+        context.state_store.set_context("sequence_package", packaged)
         return paths
 
     def _step_understand_request(self, context: WorkflowContext) -> dict[str, object]:
@@ -771,10 +778,13 @@ class WorkflowExecutor:
 
     def _run_sequence_pipeline_branch(self, context: WorkflowContext) -> dict[str, object]:
         analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
+        pipeline_input = str((context.execution_decision or {}).get("query_override") or context.raw_input)
+        context.state_store.set_context("pipeline_input", pipeline_input)
+        context.state_store.set_context("paper_question", context.raw_input)
         if context.execution_decision.get("route") == "galaxy_pipeline":
             handle = self.pipeline.submit_galaxy_job(
                 "blastp",
-                {"query": context.raw_input},
+                {"query": pipeline_input},
                 str(analysis_dir / "galaxy"),
                 history_name=f"godsgate-{context.state_store.state.run_id}",
                 galaxy_server=str(context.execution_decision.get("galaxy_server") or ""),
@@ -792,7 +802,7 @@ class WorkflowExecutor:
                 encoding="utf-8",
             )
             return {"skipped": False, "mode": "galaxy_pipeline", "job_id": handle.get("job_id"), "event_name": "pipeline_started"}
-        parsed = parse_input(context.raw_input)
+        parsed = parse_input(pipeline_input)
         record = self.pipeline.retrieval.resolve(parsed, strategy=context.workflow.retrieval.strategy, sources=context.workflow.retrieval.sources)
         preprocessing = preprocess_sequence(record)
         hits: list[BlastHit] = []
@@ -813,6 +823,8 @@ class WorkflowExecutor:
             errors.append(str(exc))
         summary = {
             "mode": "local_pipeline",
+            "query_input": pipeline_input,
+            "paper_question": context.raw_input,
             "record": to_jsonable(record),
             "preprocessing": preprocessing,
             "top_hits": to_jsonable(hits[:5]),
@@ -1044,9 +1056,11 @@ class WorkflowExecutor:
         limitations_check = validate_limitations(context.section_drafts)
         reproducibility_check = validate_reproducibility(context.state_store.state.output_dir)
         style_check = validate_style(context.style_report or {})
+        evidence_check = validate_evidence_quality(context.sources, analysis_summary=context.analysis)
         context.validation_report = build_finish_validation_report(
             claim_check=context.claim_check,
             citation_check=context.citation_check or {},
+            evidence_check=evidence_check,
             methods_check=methods_check,
             results_check=results_check,
             limitations_check=limitations_check,
@@ -1061,9 +1075,11 @@ class WorkflowExecutor:
             context.validation_report,
             claim_check=context.claim_check,
             citation_check=context.citation_check or {},
+            evidence_check=evidence_check,
             reproducibility_check=reproducibility_check,
         )
         context.state_store.set_context("claim_check", context.claim_check)
+        context.state_store.set_context("evidence_check", evidence_check)
         context.state_store.set_context("validation_paths", {**validation_paths, **extended_paths})
         context.paper_outputs["submission_ready"] = bool(context.validation_report.passed)
         context.paper_outputs["execution_mode"] = str((context.execution_decision or {}).get("execution_mode", "literature_only"))
@@ -1081,6 +1097,7 @@ class WorkflowExecutor:
             (context.manuscript_plan.title if context.manuscript_plan else context.raw_input),
             context.section_drafts,
             references_bib_path=references_bib if Path(references_bib).exists() else None,
+            requested_formats=[item.strip().lower() for item in (context.report_formats or []) if item.strip()],
         )
         if context.validation_report is not None:
             methods_check = validate_methods(context.sources, context.database_raw_results, execution_decision=context.execution_decision, analysis_summary=context.analysis)
@@ -1088,9 +1105,11 @@ class WorkflowExecutor:
             limitations_check = validate_limitations(context.section_drafts)
             reproducibility_check = validate_reproducibility(context.state_store.state.output_dir)
             style_check = validate_style(context.style_report or {})
+            evidence_check = validate_evidence_quality(context.sources, analysis_summary=context.analysis)
             context.validation_report = build_finish_validation_report(
                 claim_check=context.claim_check or {},
                 citation_check=context.citation_check or {},
+                evidence_check=evidence_check,
                 methods_check=methods_check,
                 results_check=results_check,
                 limitations_check=limitations_check,
@@ -1105,8 +1124,10 @@ class WorkflowExecutor:
                 context.validation_report,
                 claim_check=context.claim_check or {},
                 citation_check=context.citation_check or {},
+                evidence_check=evidence_check,
                 reproducibility_check=reproducibility_check,
             )
+            context.state_store.set_context("evidence_check", evidence_check)
         context.paper_outputs.update(outputs)
         context.paper_outputs["submission_ready"] = bool(context.validation_report.passed) if context.validation_report else False
         context.paper_outputs["execution_mode"] = str((context.execution_decision or {}).get("execution_mode", "literature_only"))

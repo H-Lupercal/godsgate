@@ -35,6 +35,7 @@ class FrontendSupportTests(unittest.TestCase):
             (run_dir / "final_research_paper.md").write_text("# paper\n", encoding="utf-8")
             (run_dir / "quality_checks" / "final_validation_report.md").write_text("# ok\n", encoding="utf-8")
             (run_dir / "quality_checks" / "unsupported_claims.json").write_text("[]\n", encoding="utf-8")
+            (run_dir / "quality_checks" / "evidence_quality.json").write_text('{"passed":false}\n', encoding="utf-8")
             (run_dir / "evidence" / "evidence_graph.json").write_text('{"nodes":[],"edges":[]}\n', encoding="utf-8")
             (run_dir / "manuscript" / "references.json").write_text("[]\n", encoding="utf-8")
             (run_dir / "events.jsonl").write_text('{"event":"paper_compiled"}\n', encoding="utf-8")
@@ -48,6 +49,7 @@ class FrontendSupportTests(unittest.TestCase):
             self.assertEqual(detail["state"]["run_id"], "run-123")
             self.assertTrue(detail["artifacts"]["evidence_graph"].endswith("evidence_graph.json"))
             self.assertTrue(detail["artifacts"]["unsupported_claims"].endswith("unsupported_claims.json"))
+            self.assertTrue(detail["artifacts"]["evidence_quality"].endswith("evidence_quality.json"))
             self.assertEqual(store.get_events("run-123")[0]["event"], "paper_compiled")
 
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import json
+import re
 
 from bioagent.config import Settings
 from bioagent.integrations.blast import inspect_blast_database
@@ -25,6 +26,23 @@ EXECUTABLE_NONSEQUENCE_BRANCHES = {
     "imaging_segmentation": "nonsequence_pipeline_imaging_dynamic",
     "generic_galaxy_workflow": "nonsequence_pipeline_dynamic_galaxy",
 }
+SEQUENCE_REQUIRED_PHRASES = (
+    "uncharacterized sequence",
+    "nucleotide sequence",
+    "protein sequence",
+    "amino acid sequence",
+    "raw sequence",
+    "coding gene",
+    "noncoding rna",
+    "uninformative fragment",
+)
+SEQUENCE_CLASSIFICATION_PHRASES = (
+    "protein family",
+    "what evidence supports that classification",
+    "belong to",
+    "sequence classification",
+)
+ACCESSION_PATTERN = re.compile(r"\b(?:[A-Z]{1,3}_\d+(?:\.\d+)?|[A-Z]{2,4}\d{5,}(?:\.\d+)?|[A-NR-Z][0-9][A-Z0-9]{3}[0-9])\b")
 
 
 def build_intent_profile(topic: str, runtime_options: dict[str, object] | None = None) -> dict[str, object]:
@@ -36,6 +54,7 @@ def build_intent_profile(topic: str, runtime_options: dict[str, object] | None =
     except Exception:
         parsed = None
     classification = _classify_project(normalized, lowered, parsed)
+    missing_sequence_payload = _requires_sequence_payload(normalized, lowered, parsed, classification)
 
     work_mode = str(runtime_options.get("work_mode", "")).strip().lower()
     if work_mode not in {"research_only", "pipeline_only", "research_and_pipeline"}:
@@ -74,7 +93,7 @@ def build_intent_profile(topic: str, runtime_options: dict[str, object] | None =
     elif subject_type == "generic_text":
         subject_type = "free_text"
 
-    needs_followup = _needs_intent_followup(
+    needs_followup = False if missing_sequence_payload else _needs_intent_followup(
         normalized,
         lowered,
         classification=classification,
@@ -83,7 +102,7 @@ def build_intent_profile(topic: str, runtime_options: dict[str, object] | None =
         primary_output=primary_output,
         organism_or_context=organism_or_context,
     )
-    clarification_source = "user_answered" if _intent_answered_by_user(runtime_options) else "inferred_default"
+    clarification_source = "missing_required_input" if missing_sequence_payload else ("user_answered" if _intent_answered_by_user(runtime_options) else "inferred_default")
     return {
         "work_mode": work_mode,
         "pipeline_mode": pipeline_mode,
@@ -94,6 +113,7 @@ def build_intent_profile(topic: str, runtime_options: dict[str, object] | None =
         "clarification_source": clarification_source,
         "needs_followup": needs_followup,
         "questions": _clarification_questions(classification, primary_output, organism_or_context) if needs_followup else [],
+        "missing_requirements": ["sequence_or_accession"] if missing_sequence_payload else [],
     }
 
 
@@ -106,6 +126,7 @@ def decide_execution_mode(
     runtime_options = dict(runtime_options or {})
     normalized = " ".join(topic.split())
     lowered = normalized.lower()
+    context_sequence_candidate = _context_sequence_candidate(runtime_options)
     intent_profile = build_intent_profile(topic, runtime_options)
     pipeline_mode = str(intent_profile.get("pipeline_mode", "auto"))
     work_mode = str(intent_profile.get("work_mode", "research_and_pipeline"))
@@ -122,6 +143,7 @@ def decide_execution_mode(
     is_review_request = any(term in lowered for term in evidence_review_terms)
     is_sequence_like = parsed is not None and (parsed.sequence is not None or parsed.kind.value == "accession")
     looks_like_single_symbol = parsed is not None and parsed.kind.value == "gene_symbol" and " " not in normalized
+    missing_sequence_payload = _requires_sequence_payload(normalized, lowered, parsed, classification)
     branch = "literature_only"
     route = "literature_only"
     execution_mode = "literature_only"
@@ -135,7 +157,19 @@ def decide_execution_mode(
     if wants_research and not pipeline_requested and is_review_request:
         branch_reason = "literature_review_request"
 
-    if pipeline_requested and (is_sequence_like or looks_like_single_symbol):
+    if pipeline_requested and context_sequence_candidate and missing_sequence_payload:
+        blocking = _pipeline_blockers(settings)
+        route = "galaxy_pipeline" if galaxy_ready else "local_pipeline"
+        branch = "sequence_pipeline_galaxy" if route == "galaxy_pipeline" else "sequence_pipeline_local"
+        executable = True
+        branch_reason = "context_sequence_or_accession"
+        classification["input_type"] = "accession"
+        classification["analysis_subtype"] = "sequence"
+        if route == "local_pipeline" and blocking:
+            branch = "blocked"
+            executable = False
+            required_prerequisites = blocking
+    elif pipeline_requested and (is_sequence_like or looks_like_single_symbol):
         blocking = _pipeline_blockers(settings)
         route = "galaxy_pipeline" if galaxy_ready else "local_pipeline"
         branch = "sequence_pipeline_galaxy" if route == "galaxy_pipeline" else "sequence_pipeline_local"
@@ -171,6 +205,13 @@ def decide_execution_mode(
         required_prerequisites = ["No supported non-sequence pipeline branch is configured for this input type."]
     elif pipeline_requested and classification["input_type"] == "generic_text":
         branch_reason = "forced_godsgate_for_general_request" if pipeline_mode == "always" else "no_computational_trigger"
+    if missing_sequence_payload and not context_sequence_candidate and not is_sequence_like and not looks_like_single_symbol:
+        branch = "blocked"
+        route = "local_pipeline"
+        execution_mode = "blocked"
+        executable = False
+        branch_reason = "missing_sequence_or_accession"
+        required_prerequisites = ["Sequence or accession required for this sequence-analysis request."]
 
     needs_pipeline = branch not in {"literature_only"}
     blocking_issues = required_prerequisites if execution_mode == "blocked" or branch == "blocked" else []
@@ -196,6 +237,8 @@ def decide_execution_mode(
         pipeline_mode=pipeline_mode,
         research_mode=research_mode,
         intent_profile=intent_profile,
+        result_mode=_initial_result_mode(execution_mode, branch_reason),
+        query_override=context_sequence_candidate,
     )
 
 
@@ -272,6 +315,7 @@ def write_execution_artifacts(
         json.dumps(
             {
                 "execution_mode": execution_decision.get("execution_mode"),
+                "result_mode": execution_decision.get("result_mode"),
                 "route": execution_decision.get("route"),
                 "galaxy_server": execution_decision.get("galaxy_server"),
                 "routing_reason": execution_decision.get("routing_reason"),
@@ -291,6 +335,7 @@ def write_execution_artifacts(
                 "workflow_selection_confidence": latest_workflow_resolution.get("workflow_selection_confidence"),
                 "workflow_selection_reason": latest_workflow_resolution.get("workflow_selection_reason"),
                 "workflow_fallback_reason": latest_workflow_resolution.get("fallback_reason"),
+                "query_override": execution_decision.get("query_override"),
             },
             indent=2,
         ),
@@ -379,6 +424,24 @@ def _classify_project(normalized: str, lowered: str, parsed) -> dict[str, str]:
     return {"input_type": input_type, "scientific_goal": scientific_goal, "analysis_subtype": analysis_subtype}
 
 
+def _requires_sequence_payload(normalized: str, lowered: str, parsed, classification: dict[str, str]) -> bool:
+    if parsed is not None and (parsed.sequence is not None or parsed.kind.value in {"accession", "gene_symbol"}):
+        return False
+    if classification["input_type"] != "generic_text":
+        return False
+    if any(phrase in lowered for phrase in SEQUENCE_REQUIRED_PHRASES):
+        return True
+    return "sequence" in lowered and any(phrase in lowered for phrase in SEQUENCE_CLASSIFICATION_PHRASES)
+
+
+def _context_sequence_candidate(runtime_options: dict[str, object]) -> str | None:
+    context = str(runtime_options.get("context") or runtime_options.get("organism_or_context") or "")
+    match = ACCESSION_PATTERN.search(context)
+    if match:
+        return match.group(0)
+    return None
+
+
 def _selected_galaxy_server(settings: Settings, scientific_goal: str, runtime_options: dict[str, object] | None) -> str:
     planner_selected = scientific_goal if scientific_goal in settings.galaxy_servers else "base"
     server_name, _ = resolve_galaxy_server(settings, planner_selected=planner_selected, runtime_options=runtime_options)
@@ -408,8 +471,10 @@ def _decision(
     pipeline_mode: str,
     research_mode: str,
     intent_profile: dict[str, object],
+    result_mode: str,
+    query_override: str | None = None,
 ) -> dict[str, object]:
-    return {
+    payload = {
         "execution_mode": execution_mode,
         "needs_pipeline": needs_pipeline,
         "route": route,
@@ -426,8 +491,20 @@ def _decision(
         "pipeline_mode": pipeline_mode,
         "research_mode": research_mode,
         "intent_profile": intent_profile,
+        "result_mode": result_mode,
         "user_controlled": True,
     }
+    if query_override:
+        payload["query_override"] = query_override
+    return payload
+
+
+def _initial_result_mode(execution_mode: str, routing_reason: str) -> str:
+    if execution_mode == "blocked" and routing_reason == "missing_sequence_or_accession":
+        return "blocked_missing_input"
+    if execution_mode == "blocked":
+        return "blocked"
+    return "completed"
 
 
 def _looks_research_only(lowered: str) -> bool:
@@ -532,6 +609,8 @@ def _decision_reason(branch: str, routing_reason: str, intent_profile: dict[str,
             return "Godsgate will process the request as a research-first run without automatic sequence analysis."
         return "No executable computational branch was selected for this request."
     if branch == "blocked":
+        if routing_reason == "missing_sequence_or_accession":
+            return "This request implies sequence-level analysis, but no raw sequence, FASTA, accession, or single-gene target was provided."
         return "Sequence-like input requires real analysis, but local prerequisites are missing."
     if branch in {"sequence_pipeline_local", "sequence_pipeline_galaxy"}:
         return "Sequence-like input requires computational analysis."

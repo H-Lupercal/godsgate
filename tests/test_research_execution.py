@@ -130,6 +130,25 @@ class ResearchExecutionTests(unittest.TestCase):
             self.assertEqual(decision["branch"], "nonsequence_pipeline_dynamic_galaxy")
             self.assertEqual(decision["analysis_subtype"], "generic_galaxy_workflow")
 
+    def test_decide_execution_mode_uses_accession_from_context_for_sequence_prompt(self) -> None:
+        settings = Settings()
+        decision = decide_execution_mode(
+            "Given the SARS-CoV-2 spike protein sequence, identify related coronavirus spike proteins using BLAST, align the top homologs, annotate domains, and summarize functional conservation.",
+            build_research_plan("spike sequence analysis"),
+            settings,
+            runtime_options={
+                "work_mode": "research_and_pipeline",
+                "pipeline_mode": "always",
+                "research_mode": "always",
+                "context": "Use SARS-CoV-2 spike RefSeq accession YP_009724390.1 as the query sequence.",
+            },
+        )
+
+        self.assertNotEqual(decision["execution_mode"], "blocked")
+        self.assertEqual(decision["branch"], "sequence_pipeline_local")
+        self.assertEqual(decision["query_override"], "YP_009724390.1")
+        self.assertEqual(decision["routing_reason"], "context_sequence_or_accession")
+
 
 if __name__ == "__main__":
     unittest.main()

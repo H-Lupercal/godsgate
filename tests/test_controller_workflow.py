@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from bioagent.config import AlignmentSettings, BlastSettings, DomainSettings, PipelineSettings, RetrievalSettings, Settings
 from bioagent.controller import AutonomousBioPipeline
@@ -130,6 +131,28 @@ class _StubHermesInferenceClient:
 
 
 class ControllerWorkflowTests(unittest.TestCase):
+    def test_read_source_returns_preview_metadata_for_html(self) -> None:
+        pipeline = AutonomousBioPipeline(Settings())
+
+        with patch("bioagent.controller.http_get_text", return_value="<html><head><title>Paper title</title></head><body><p>Alpha beta gamma.</p></body></html>"):
+            result = pipeline.read_source("https://example.org/paper")
+
+        self.assertEqual(result["title"], "Paper title")
+        self.assertEqual(result["retrieval_mode"], "live_preview")
+        self.assertEqual(result["evidence_quality"], "preview_only")
+        self.assertIn("Alpha beta gamma", result["summary"])
+
+    def test_read_source_returns_unresolved_result_when_fetch_fails(self) -> None:
+        pipeline = AutonomousBioPipeline(Settings())
+
+        with patch("bioagent.controller.http_get_text", return_value=None):
+            result = pipeline.read_source("https://example.org/missing")
+
+        self.assertEqual(result["title"], "missing")
+        self.assertEqual(result["retrieval_mode"], "unresolved")
+        self.assertEqual(result["evidence_quality"], "seed_placeholder")
+        self.assertIn("could not be fetched", result["summary"])
+
     def test_runtime_behavior_changes_with_workflow_rules(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
             root = Path(tempdir)
@@ -329,6 +352,40 @@ class ControllerWorkflowTests(unittest.TestCase):
             self.assertTrue(report_json["inference_quality"]["summary_downgraded"])
             report_markdown = Path(result["report_paths"]["markdown"]).read_text(encoding="utf-8")
             self.assertIn("Inference specificity was intentionally reduced", report_markdown)
+
+    def test_sequence_run_writes_provenance_and_submission_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            root = Path(tempdir)
+            workflow = root / "hermes.yaml"
+            _write_workflow(workflow, output_root=root / "out", confidence_threshold=0.5)
+
+            settings = Settings(
+                pipeline=PipelineSettings(output_root=tempdir, workflow_root=tempdir, default_agent="hermes"),
+                retrieval=RetrievalSettings(enabled=False, remote_fallback=False),
+                blast=BlastSettings(enabled=False),
+                domains=DomainSettings(enabled=False),
+                alignment=AlignmentSettings(enabled=False),
+            )
+            pipeline = AutonomousBioPipeline(settings)
+            pipeline.homology = _FakeNoHitHomologyEngine()
+            pipeline.domains = _FakeDomainAnnotator()
+            pipeline.inference = _FakeWeakInferenceEngine()
+            pipeline.retrieval.resolve = lambda parsed, strategy=None, sources=None: SequenceRecord(
+                identifier="RAW_SEQUENCE",
+                sequence="MARRKRRQRRRAPQNVGGSSESSSSTKSKKKRKVVVDDDDEE",
+                sequence_type=SequenceType.PROTEIN,
+                source="user_input",
+            )
+
+            result = pipeline.agent_adapter("hermes", workflow_path=str(workflow)).run(
+                "MARRKRRQRRRAPQNVGGSSESSSSTKSKKKRKVVVDDDDEE",
+                report_formats=["md", "json", "html"],
+            )
+            output_dir = Path(result["state"].output_dir)
+
+            self.assertTrue((output_dir / "provenance" / "run_manifest.json").is_file())
+            self.assertTrue((output_dir / "provenance" / "tool_log.jsonl").is_file())
+            self.assertTrue((output_dir / "submission_bundle.zip").is_file())
 
     def test_species_mismatch_is_preserved_as_contradiction(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
