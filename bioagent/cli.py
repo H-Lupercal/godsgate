@@ -113,6 +113,7 @@ def build_parser() -> argparse.ArgumentParser:
     blast_parser = datasets_sub.add_parser("blast", help="Manage local BLAST databases.")
     blast_parser.add_argument("--database", default=None, help="Database name (e.g., nt, nr).")
     blast_parser.add_argument("--install", action="store_true", help="Install/refresh the database using update_blastdb.pl when available.")
+    blast_parser.add_argument("--force", action="store_true", help="Replace existing non-publication-ready database files before installing.")
     blast_parser.add_argument("--update-blastdb", default=None, help="Path to update_blastdb.pl (optional).")
     blast_parser.add_argument("--no-decompress", action="store_true", help="Do not decompress archives (if supported).")
     _add_runtime_arguments(blast_parser, include_agent=False, include_workflow=False)
@@ -169,6 +170,7 @@ def main() -> None:
                     args.database,
                     update_blastdb_path=args.update_blastdb,
                     decompress=not bool(args.no_decompress),
+                    force=bool(args.force),
                 )
             else:
                 result = blast_dataset_status(settings.blast.database_root, args.database)

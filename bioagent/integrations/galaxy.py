@@ -41,11 +41,16 @@ def resolve_galaxy_server(
     planner_selected: str | None = None,
     runtime_options: dict[str, object] | None = None,
 ) -> tuple[str, GalaxyServerSettings]:
-    candidate = requested or _runtime_server(runtime_options) or planner_selected or settings.default_galaxy_server or "base"
+    explicit = requested or _runtime_server(runtime_options)
+    if explicit:
+        if explicit == "base" and "base" in settings.galaxy_servers:
+            return "base", settings.galaxy_servers["base"]
+        raise GalaxyIntegrationError(f"Unknown Galaxy server profile '{explicit}'. Godsgate only supports the 'base' usegalaxy.org profile.")
+    candidate = planner_selected or settings.default_galaxy_server or "base"
+    if candidate != "base":
+        candidate = "base"
     if candidate in settings.galaxy_servers:
         return candidate, settings.galaxy_servers[candidate]
-    if requested or planner_selected or _runtime_server(runtime_options):
-        raise GalaxyIntegrationError(f"Unknown Galaxy server profile '{candidate}'.")
     return "legacy", _legacy_to_server(settings.galaxy)
 
 

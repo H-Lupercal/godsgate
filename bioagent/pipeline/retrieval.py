@@ -154,7 +154,11 @@ class RetrievalOrchestrator:
                 "uniprot": self.uniprot.fetch_accession,
             },
             local_store=store,
-            router_loader=lambda key: self._fetch_via_database_router(key, identifier_kind=identifier_kind),
+            router_loader=lambda key, allowed_sources=None: self._fetch_via_database_router(
+                key,
+                identifier_kind=identifier_kind,
+                allowed_sources=allowed_sources,
+            ),
             strategy=strategy,
             sources=sources,
             score_record=lambda record: _candidate_score(
@@ -187,7 +191,11 @@ class RetrievalOrchestrator:
                 "uniprot": lambda key: self.uniprot.fetch_gene_symbol(key, organism),
             },
             local_store=store,
-            router_loader=lambda key: self._fetch_via_database_router(key, identifier_kind=IdentifierKind.GENE_SYMBOL),
+            router_loader=lambda key, allowed_sources=None: self._fetch_via_database_router(
+                key,
+                identifier_kind=IdentifierKind.GENE_SYMBOL,
+                allowed_sources=allowed_sources,
+            ),
             strategy=strategy,
             sources=sources,
             score_record=lambda record: _candidate_score(
@@ -204,7 +212,7 @@ class RetrievalOrchestrator:
         key: str,
         loaders: dict[str, Callable[[str], SequenceRecord | None]],
         local_store,
-        router_loader: Callable[[str], SequenceRecord | None] | None = None,
+        router_loader: Callable[[str, set[str] | None], SequenceRecord | None] | None = None,
         strategy: str | None = None,
         sources: list[str] | None = None,
         score_record: Callable[[SequenceRecord], int | None] | None = None,
@@ -235,6 +243,7 @@ class RetrievalOrchestrator:
 
         router_attempted = False
         best_candidate: _Candidate | None = None
+        allowed_router_sources = _allowed_remote_sources(sources)
         for source_name in ordered:
             loader = loaders.get(source_name)
             if loader is None:
@@ -245,7 +254,7 @@ class RetrievalOrchestrator:
                 continue
             if source_name != "local_mirror" and router_loader is not None and not router_attempted:
                 router_attempted = True
-                routed = router_loader(key)
+                routed = router_loader(key, allowed_router_sources)
                 candidate = self._candidate_from_record("database_router", routed, score_record)
                 if candidate and (best_candidate is None or candidate.score > best_candidate.score):
                     best_candidate = candidate
@@ -303,16 +312,23 @@ class RetrievalOrchestrator:
     def _default_strategy(self) -> str:
         return "local_first" if self.settings.prefer_local_mirror else "remote_first"
 
-    def _fetch_via_database_router(self, raw_input: str, identifier_kind: IdentifierKind = IdentifierKind.UNKNOWN) -> SequenceRecord | None:
+    def _fetch_via_database_router(
+        self,
+        raw_input: str,
+        identifier_kind: IdentifierKind = IdentifierKind.UNKNOWN,
+        allowed_sources: set[str] | None = None,
+    ) -> SequenceRecord | None:
         database_settings = self.settings_root.databases if self.settings_root else None
         if not database_settings or not database_settings.enabled or not database_settings.route_retrieval:
             return None
         bundle = self.database_service.collect_database_evidence(raw_input)
         for source in bundle.source_records:
-            provider = (source.provider or source.database_name or "").lower()
-            if "uniprot" in provider:
+            source_name = _database_source_name(source)
+            if allowed_sources is not None and source_name not in allowed_sources:
+                continue
+            if source_name == "uniprot":
                 record = self.uniprot.fetch_accession(source.accessions[0]) if source.accessions else self.uniprot.fetch_gene_symbol(raw_input, self.default_organism)
-            elif "ensembl" in provider:
+            elif source_name == "ensembl":
                 record = self.ensembl.fetch_accession(source.accessions[0]) if source.accessions else self.ensembl.fetch_gene_symbol(raw_input, self.default_organism)
             else:
                 record = self.ncbi.fetch_accession(source.accessions[0]) if source.accessions else self.ncbi.fetch_gene_symbol(raw_input, self.default_organism)
@@ -351,7 +367,7 @@ class RetrievalOrchestrator:
                     record = translated
                     fallback_path.append("translated_longest_orf")
 
-        self._supplement_entity_metadata(record, parsed_input)
+        self._supplement_entity_metadata(record, parsed_input, sources=sources)
         self._ensure_canonical_organism(record, parsed_input)
         self._canonicalize_entity_metadata(record, parsed_input)
         evidence = _build_entity_evidence(record, parsed_input)
@@ -377,13 +393,15 @@ class RetrievalOrchestrator:
                 working = refreshed
         return self._normalize_record(working, parsed_input, strategy=strategy, sources=sources)
 
-    def _supplement_entity_metadata(self, record: SequenceRecord, parsed_input: PipelineInput) -> None:
+    def _supplement_entity_metadata(self, record: SequenceRecord, parsed_input: PipelineInput, sources: list[str] | None = None) -> None:
         annotations = record.annotations or {}
         if annotations.get("entity_summary") and annotations.get("protein_name") and not _annotation_needs_enrichment("protein_name", annotations.get("protein_name")):
             return
         gene_symbol = _extract_gene_symbol(record, parsed_input)
         organism = record.organism or self.default_organism
         if not gene_symbol or not self.settings.enabled or not self.settings.remote_fallback:
+            return
+        if not _source_allowed("ncbi", sources):
             return
         enriched = self.ncbi.fetch_gene_symbol(gene_symbol, organism.replace(" ", "_"))
         if enriched is None:
@@ -539,6 +557,37 @@ def _is_stale(record: SequenceRecord, ttl_seconds: int) -> bool:
         return True
     age_seconds = (datetime.now(timezone.utc) - cached_dt).total_seconds()
     return age_seconds > ttl_seconds
+
+
+def _normalized_source_set(sources: list[str] | None) -> set[str] | None:
+    if sources is None:
+        return None
+    return {str(source).strip().lower() for source in sources if str(source).strip()}
+
+
+def _source_allowed(source_name: str, sources: list[str] | None) -> bool:
+    normalized = _normalized_source_set(sources)
+    if normalized is None:
+        return True
+    return source_name.lower() in normalized
+
+
+def _allowed_remote_sources(sources: list[str] | None) -> set[str] | None:
+    normalized = _normalized_source_set(sources)
+    if normalized is None:
+        return None
+    return {source for source in normalized if source != "local_mirror"}
+
+
+def _database_source_name(source) -> str | None:
+    provider = f"{source.provider or ''} {source.database_name or ''}".lower()
+    if "uniprot" in provider:
+        return "uniprot"
+    if "ensembl" in provider:
+        return "ensembl"
+    if "ncbi" in provider or "refseq" in provider or "genbank" in provider:
+        return "ncbi"
+    return None
 
 
 def _candidate_score(

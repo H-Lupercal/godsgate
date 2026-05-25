@@ -55,10 +55,11 @@ class OnboardingTests(unittest.TestCase):
             self.assertTrue(settings.alignment.enabled)
             self.assertEqual(settings.galaxy.base_url, "https://usegalaxy.org")
             self.assertEqual(settings.default_galaxy_server, "base")
-            self.assertIn("singlecell", settings.galaxy_servers)
+            self.assertEqual(set(settings.galaxy_servers), {"base"})
             self.assertIn("[hermes]", config_path.read_text(encoding="utf-8"))
             self.assertIn("[galaxy]", config_path.read_text(encoding="utf-8"))
             self.assertIn("[galaxy_servers.base]", config_path.read_text(encoding="utf-8"))
+            self.assertNotIn("[galaxy_servers.singlecell]", config_path.read_text(encoding="utf-8"))
             self.assertNotIn("[ollama]", config_path.read_text(encoding="utf-8"))
             self.assertEqual(args.agent, "hermes")
 
@@ -73,6 +74,7 @@ class OnboardingTests(unittest.TestCase):
                     path.write_text("", encoding="utf-8")
 
             original_inspect = validation.inspect_blast_database
+            original_remote = validation.remote_blast_available
             validation.inspect_blast_database = lambda root, db_name: {  # type: ignore[method-assign]
                 "database": db_name,
                 "query_ready": True,
@@ -82,6 +84,79 @@ class OnboardingTests(unittest.TestCase):
                 "looks_like_smoke_test": True,
                 "is_tiny": True,
             }
+            validation.remote_blast_available = lambda blast_settings: False  # type: ignore[method-assign]
+            try:
+                doctor = doctor_report(config_path)
+            finally:
+                validation.inspect_blast_database = original_inspect
+                validation.remote_blast_available = original_remote
+
+            checks = {item["name"]: item for item in doctor["environment"]["checks"]}
+            nt_check = checks["blast.database.nt"]
+            self.assertEqual(nt_check["status"], "warning")
+            self.assertEqual(nt_check["metadata"]["scientific_quality"], "seed")
+            self.assertTrue(nt_check["metadata"]["query_ready"])
+            self.assertFalse(nt_check["metadata"]["publication_ready"])
+            self.assertEqual(nt_check["metadata"]["install_command"], "bioagent datasets blast --database nt --install --force")
+            self.assertIn("query-ready but only backed by a smoke-test seed database", nt_check["detail"])
+
+    def test_doctor_treats_seed_blast_databases_as_covered_when_remote_blast_is_available(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            config_path = Path(tempdir) / "configs" / "system.toml"
+            initialize_workspace(config_path)
+            for db_name in ("nt", "nr"):
+                for suffix in (".nhr", ".nin", ".nsq"):
+                    path = Path(tempdir) / "data" / "blast" / f"{db_name}{suffix}"
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("", encoding="utf-8")
+
+            original_inspect = validation.inspect_blast_database
+            original_remote = validation.remote_blast_available
+            validation.inspect_blast_database = lambda root, db_name: {  # type: ignore[method-assign]
+                "database": db_name,
+                "query_ready": True,
+                "scientific_quality": "seed",
+                "sequence_count": 1,
+                "total_bases_or_residues": 39 if db_name == "nt" else 11,
+                "looks_like_smoke_test": True,
+                "is_tiny": True,
+            }
+            validation.remote_blast_available = lambda blast_settings: True  # type: ignore[method-assign]
+            try:
+                doctor = doctor_report(config_path)
+            finally:
+                validation.inspect_blast_database = original_inspect
+                validation.remote_blast_available = original_remote
+
+            checks = {item["name"]: item for item in doctor["environment"]["checks"]}
+            nt_check = checks["blast.database.nt"]
+            nr_check = checks["blast.database.nr"]
+            self.assertEqual(nt_check["status"], "ok")
+            self.assertEqual(nr_check["status"], "ok")
+            self.assertFalse(nt_check["metadata"]["publication_ready"])
+            self.assertTrue(nt_check["metadata"]["remote_fallback_ready"])
+            self.assertIn("NCBI remote BLAST fallback is available", nt_check["detail"])
+
+    def test_doctor_reports_publication_grade_blast_databases_as_ready(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            config_path = Path(tempdir) / "configs" / "system.toml"
+            initialize_workspace(config_path)
+            for db_name in ("nt", "nr"):
+                for suffix in (".nhr", ".nin", ".nsq"):
+                    path = Path(tempdir) / "data" / "blast" / f"{db_name}{suffix}"
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("", encoding="utf-8")
+
+            original_inspect = validation.inspect_blast_database
+            validation.inspect_blast_database = lambda root, db_name: {  # type: ignore[method-assign]
+                "database": db_name,
+                "query_ready": True,
+                "scientific_quality": "full",
+                "sequence_count": 10_000_000,
+                "total_bases_or_residues": 1_000_000_000,
+                "looks_like_smoke_test": False,
+                "is_tiny": False,
+            }
             try:
                 doctor = doctor_report(config_path)
             finally:
@@ -89,10 +164,10 @@ class OnboardingTests(unittest.TestCase):
 
             checks = {item["name"]: item for item in doctor["environment"]["checks"]}
             nt_check = checks["blast.database.nt"]
-            self.assertEqual(nt_check["status"], "warning")
-            self.assertEqual(nt_check["metadata"]["scientific_quality"], "seed")
-            self.assertTrue(nt_check["metadata"]["query_ready"])
-            self.assertIn("query-ready but only backed by a smoke-test seed database", nt_check["detail"])
+            self.assertEqual(nt_check["status"], "ok")
+            self.assertEqual(nt_check["metadata"]["scientific_quality"], "full")
+            self.assertTrue(nt_check["metadata"]["publication_ready"])
+            self.assertIn("publication-grade", nt_check["detail"])
 
 
 if __name__ == "__main__":

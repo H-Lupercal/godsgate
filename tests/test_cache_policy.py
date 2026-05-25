@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 import unittest
 
 from bioagent.config import RetrievalSettings
-from bioagent.models import PipelineInput, QueryKind, SequenceRecord, SequenceType
+from bioagent.models import SourceRecord, SequenceRecord, SequenceType
 from bioagent.pipeline.retrieval import RetrievalOrchestrator
 
 
@@ -57,9 +58,78 @@ class CachePolicyTests(unittest.TestCase):
             metadata={"cached_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")},
         )
 
-        record = orchestrator.fetch_accession("P99999")
+        record = orchestrator.fetch_accession("P99999", sources=["local_mirror", "ncbi"])
         self.assertIsNotNone(record)
         self.assertEqual(record.sequence, "NEWSEQ")
+
+    def test_refresh_on_stale_respects_explicit_source_restrictions(self) -> None:
+        stale_time = (datetime.now(timezone.utc) - timedelta(days=10)).isoformat(timespec="seconds").replace("+00:00", "Z")
+        settings = RetrievalSettings(
+            enabled=True,
+            remote_fallback=True,
+            persist_remote_results=False,
+            cache_policy="refresh_on_stale",
+            cache_ttl_seconds=60,
+        )
+        orchestrator = RetrievalOrchestrator(settings=settings, default_organism="Homo_sapiens")
+        calls = {"ncbi": 0, "ensembl": 0, "uniprot": 0}
+
+        orchestrator.local_mirror.fetch_accession = lambda accession: SequenceRecord(
+            identifier=accession,
+            sequence="OLDSEQ",
+            sequence_type=SequenceType.PROTEIN,
+            source="local_mirror",
+            metadata={"cached_at": stale_time},
+        )
+
+        def _ncbi(accession: str) -> SequenceRecord:
+            calls["ncbi"] += 1
+            return SequenceRecord(
+                identifier=accession,
+                sequence="NEWSEQ",
+                sequence_type=SequenceType.PROTEIN,
+                source="NCBI",
+                metadata={"cached_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")},
+            )
+
+        def _disallowed(provider: str):
+            def _loader(accession: str) -> SequenceRecord:
+                calls[provider] += 1
+                raise AssertionError(f"{provider} should not be called when sources exclude it")
+
+            return _loader
+
+        orchestrator.ncbi.fetch_accession = _ncbi
+        orchestrator.ensembl.fetch_accession = _disallowed("ensembl")
+        orchestrator.uniprot.fetch_accession = _disallowed("uniprot")
+        orchestrator.database_service.collect_database_evidence = lambda accession: SimpleNamespace(  # type: ignore[method-assign]
+            source_records=[
+                SourceRecord(
+                    source_id="S-uniprot",
+                    url="https://example.org/uniprot",
+                    title="UniProt route",
+                    provider="UniProt",
+                    database_name="UniProt",
+                    accessions=[accession],
+                ),
+                SourceRecord(
+                    source_id="S-ncbi",
+                    url="https://example.org/ncbi",
+                    title="NCBI route",
+                    provider="NCBI",
+                    database_name="NCBI Protein",
+                    accessions=[accession],
+                ),
+            ]
+        )
+
+        record = orchestrator.fetch_accession("P99999", sources=["local_mirror", "ncbi"])
+
+        self.assertIsNotNone(record)
+        self.assertEqual(record.sequence, "NEWSEQ")
+        self.assertGreaterEqual(calls["ncbi"], 1)
+        self.assertEqual(calls["ensembl"], 0)
+        self.assertEqual(calls["uniprot"], 0)
 
     def test_refresh_on_stale_keeps_local_when_fresh(self) -> None:
         fresh_time = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -130,4 +200,3 @@ class CachePolicyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

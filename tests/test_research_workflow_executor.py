@@ -4,14 +4,49 @@ from pathlib import Path
 import json
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from bioagent.config import AlignmentSettings, BlastSettings, DomainSettings, PipelineSettings, RetrievalSettings, Settings
 from bioagent.controller import AutonomousBioPipeline
-from bioagent.models import SequenceRecord, SequenceType
+from bioagent.integrations.galaxy import GalaxyIntegrationError
+from bioagent.models import BlastHit, SequenceRecord, SequenceType
+from bioagent.workflow.executor import WorkflowContext, WorkflowExecutor
 
 
 class ResearchWorkflowExecutorTests(unittest.TestCase):
+    def test_remote_blast_hits_do_not_inherit_local_seed_database_warning(self) -> None:
+        executor = WorkflowExecutor(pipeline=SimpleNamespace(), workflow=SimpleNamespace(), agent_name="hermes")
+        remote_hit = BlastHit(
+            accession="REMOTE1",
+            description="remote NCBI BLAST hit",
+            organism="Example organism",
+            identity=92.0,
+            coverage=88.0,
+            evalue=1e-40,
+            bitscore=220.0,
+            source_program="blastp",
+            annotations={"execution_backend": "ncbi_remote_blast", "remote": True},
+        )
+        context = WorkflowContext(
+            raw_input="MKTAYIAKQ",
+            agent_name="hermes",
+            workflow=SimpleNamespace(),
+            state_store=SimpleNamespace(),
+            analysis={"ranked_hits": [remote_hit]},
+            homology={"hits": [remote_hit], "relaxed_hits": []},
+            capability_status={
+                "remote_blast": {"configured": True, "ready": True, "mode": "fallback"},
+                "blast_nt": {"configured": True, "ready": True, "metadata": {"scientific_quality": "seed", "looks_like_smoke_test": True}},
+                "blast_nr": {"configured": True, "ready": True, "metadata": {"scientific_quality": "seed", "looks_like_smoke_test": True}},
+            },
+        )
+
+        quality = executor._blast_environment_quality(context)
+
+        self.assertFalse(quality["smoke_test_environment"])
+        self.assertFalse(quality["tiny_blast_databases"])
+
     def test_research_paper_workflow_generates_core_artifacts_without_pipeline(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
             settings = Settings(
@@ -56,9 +91,18 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertIn("paper_compiled", events)
             evidence_quality = json.loads((output_dir / "quality_checks" / "evidence_quality.json").read_text(encoding="utf-8"))
             submission_readiness = json.loads((output_dir / "quality_checks" / "submission_readiness.json").read_text(encoding="utf-8"))
+            manuscript = (output_dir / "final_research_paper.md").read_text(encoding="utf-8")
             self.assertFalse(evidence_quality["passed"])
             self.assertIn("resolved_evidence_present", submission_readiness["blocking_checks"])
+            execution_summary = json.loads((output_dir / "analysis" / "execution_summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(execution_summary["result_mode"], "validation_blocked")
+            self.assertIn("minimum_relevant_resolved_sources", execution_summary["blocking_issues"])
+            self.assertIn("validation_blocking_reasons", execution_summary)
             self.assertFalse(submission_readiness["submission_ready"])
+            self.assertIn("Preprint readiness blocked", manuscript)
+            self.assertNotIn("Required evidence:", manuscript)
+            self.assertNotIn("Citations routed to this section:", manuscript)
+            self.assertNotIn("supports a structured manuscript output", manuscript)
 
     def test_research_paper_workflow_invokes_pipeline_for_sequence_like_input(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
@@ -169,8 +213,8 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
                 domains=DomainSettings(enabled=False),
                 alignment=AlignmentSettings(enabled=False),
             )
-            settings.galaxy_servers["singlecell"].enabled = True
-            settings.galaxy_servers["singlecell"].api_key = "token"
+            settings.galaxy_servers["base"].enabled = True
+            settings.galaxy_servers["base"].api_key = "token"
             pipeline = AutonomousBioPipeline(settings)
 
             result = pipeline.run(
@@ -187,6 +231,34 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertEqual(pipeline_state.get("branch"), "nonsequence_pipeline_singlecell")
             self.assertEqual(execution_summary.get("branch"), "nonsequence_pipeline_singlecell")
             self.assertFalse(execution_summary.get("executable"))
+
+    def test_research_paper_workflow_records_forced_pipeline_missing_target_without_crashing(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            settings = Settings(
+                pipeline=PipelineSettings(output_root=tempdir, workflow_root="configs", default_agent="hermes"),
+                retrieval=RetrievalSettings(enabled=False, remote_fallback=False),
+                blast=BlastSettings(enabled=False),
+                domains=DomainSettings(enabled=False),
+                alignment=AlignmentSettings(enabled=False),
+            )
+            pipeline = AutonomousBioPipeline(settings)
+
+            result = pipeline.run(
+                "Can conserved coronavirus accessory proteins be distinguished from lineage-specific ones by combining NCBI sequence retrieval, BLAST similarity, multiple alignment, domain annotation, and functional summarization?",
+                agent_name="hermes",
+                workflow_path="configs/hermes_research_paper_workflow.yaml",
+                runtime_options={"work_mode": "research_and_pipeline", "pipeline_mode": "always", "research_mode": "always", "paper_format": "md"},
+            )
+
+            output_dir = Path(result["state"].output_dir)
+            pipeline_state = json.loads((output_dir / "analysis" / "pipeline_state.json").read_text(encoding="utf-8"))
+            execution_summary = json.loads((output_dir / "analysis" / "execution_summary.json").read_text(encoding="utf-8"))
+            submission_readiness = json.loads((output_dir / "quality_checks" / "submission_readiness.json").read_text(encoding="utf-8"))
+
+            self.assertEqual(pipeline_state.get("mode"), "blocked_missing_prerequisites")
+            self.assertEqual(execution_summary.get("branch"), "blocked_missing_pipeline_target")
+            self.assertIn("pipeline_blocked_missing_prerequisites", execution_summary.get("blocking_issues", []))
+            self.assertIn("methods_complete", submission_readiness.get("blocking_checks", []))
 
     def test_research_paper_workflow_executes_bulk_rnaseq_branch_and_writes_analysis_artifacts(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
@@ -336,6 +408,40 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertTrue(evidence_quality["passed"])
             self.assertNotIn("methods_complete", submission_readiness.get("blocking_checks", []))
             self.assertNotIn("resolved_evidence_present", submission_readiness.get("blocking_checks", []))
+
+    def test_research_paper_workflow_records_dynamic_galaxy_failure_without_crashing(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            count_matrix = Path(tempdir) / "counts.tsv"
+            sample_sheet = Path(tempdir) / "samples.tsv"
+            count_matrix.write_text("gene_id\tcontrol_1\tstress_1\nGeneA\t10\t20\n", encoding="utf-8")
+            sample_sheet.write_text("sample_id\tcondition\ncontrol_1\tcontrol\nstress_1\tstress\n", encoding="utf-8")
+            settings = Settings(
+                pipeline=PipelineSettings(output_root=tempdir, workflow_root="configs", default_agent="hermes"),
+                retrieval=RetrievalSettings(enabled=False, remote_fallback=False),
+                blast=BlastSettings(enabled=False),
+                domains=DomainSettings(enabled=False),
+                alignment=AlignmentSettings(enabled=False),
+            )
+            settings.galaxy_servers["base"].enabled = True
+            settings.galaxy_servers["base"].api_key = "token"
+            pipeline = AutonomousBioPipeline(settings)
+
+            with patch.object(pipeline, "run_dynamic_galaxy_analysis", side_effect=GalaxyIntegrationError("Galaxy API unavailable")):
+                result = pipeline.run(
+                    "tomato root RNA-seq count matrix drought stress analysis",
+                    agent_name="hermes",
+                    workflow_path="configs/hermes_research_paper_workflow.yaml",
+                    runtime_options={"count_matrix_path": str(count_matrix), "sample_sheet_path": str(sample_sheet), "paper_format": "md"},
+                )
+
+            output_dir = Path(result["state"].output_dir)
+            pipeline_state = json.loads((output_dir / "analysis" / "pipeline_state.json").read_text(encoding="utf-8"))
+            submission_readiness = json.loads((output_dir / "quality_checks" / "submission_readiness.json").read_text(encoding="utf-8"))
+
+            self.assertEqual(pipeline_state.get("mode"), "blocked_missing_prerequisites")
+            self.assertEqual(pipeline_state.get("branch"), "nonsequence_pipeline_bulk_rnaseq")
+            self.assertIn("Galaxy API unavailable", " ".join(pipeline_state.get("required_prerequisites", [])))
+            self.assertIn("methods_complete", submission_readiness.get("blocking_checks", []))
 
 
 if __name__ == "__main__":

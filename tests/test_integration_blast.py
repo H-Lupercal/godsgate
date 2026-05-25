@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 import shutil
 import subprocess
 import tempfile
 import unittest
 
 from bioagent.config import BlastSettings
-from bioagent.integrations.blast import BlastController
+import bioagent.integrations.blast as blast_module
+from bioagent.integrations.blast import BlastController, inspect_blast_database
 
 
 class BlastIntegrationTests(unittest.TestCase):
@@ -34,6 +36,7 @@ class BlastIntegrationTests(unittest.TestCase):
                     database_root=tempdir,
                     nt_database="tinydb",
                     max_target_seqs=5,
+                    remote_mode="never",
                 )
             )
 
@@ -114,6 +117,91 @@ class BlastIntegrationTests(unittest.TestCase):
             self.assertEqual(prefix_command[prefix_command.index("-db") + 1], str(prefix))
             self.assertEqual(literal_command[literal_command.index("-db") + 1], str(literal))
             self.assertEqual(external_command[external_command.index("-db") + 1], "externaldb")
+
+    def test_remote_command_uses_database_name_and_remote_flag(self) -> None:
+        controller = BlastController(BlastSettings(remote_mode="always", max_target_seqs=5))
+
+        command = controller.build_command(
+            sequence="ACGTACGTACGTACGT",
+            program="blastn",
+            database_name="nt",
+            query_path=Path("/tmp/query.fasta"),
+            output_path=Path("/tmp/out.tsv"),
+            binary="blastn",
+            remote=True,
+        )
+
+        self.assertIn("-remote", command)
+        self.assertEqual(command[command.index("-db") + 1], "nt")
+        self.assertNotIn("-num_threads", command)
+
+    def test_remote_run_adds_hit_provenance(self) -> None:
+        controller = BlastController(BlastSettings(remote_mode="always", max_target_seqs=5, remote_timeout_seconds=120))
+        commands: list[list[str]] = []
+        original_which = blast_module.shutil.which
+        original_run = blast_module.subprocess.run
+        try:
+            blast_module.shutil.which = lambda binary: f"/tmp/{binary}" if binary == "blastn" else None  # type: ignore[assignment]
+
+            def fake_run(command, *, check, capture_output, text, timeout=None):
+                commands.append(list(command))
+                output_path = Path(command[command.index("-out") + 1])
+                output_path.write_text(
+                    "NM_001\tremote nucleotide hit\t99.0\t16\t100\t1e-20\t80\t9606\tHomo sapiens\n",
+                    encoding="utf-8",
+                )
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            blast_module.subprocess.run = fake_run  # type: ignore[assignment]
+
+            hits = controller.run("ACGTACGTACGTACGT", "blastn", "nt")
+        finally:
+            blast_module.shutil.which = original_which  # type: ignore[assignment]
+            blast_module.subprocess.run = original_run  # type: ignore[assignment]
+
+        self.assertEqual(len(hits), 1)
+        self.assertIn("-remote", commands[0])
+        self.assertEqual(hits[0].annotations["execution_backend"], "ncbi_remote_blast")
+        self.assertEqual(hits[0].annotations["database"], "nt")
+        self.assertTrue(hits[0].annotations["remote"])
+
+    def test_inspect_database_finds_blastdbcmd_next_to_blast_tools(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="bioagent-blastdbcmd-") as tempdir:
+            root = Path(tempdir)
+            bin_dir = root / "bin"
+            db_root = root / "db"
+            bin_dir.mkdir()
+            db_root.mkdir()
+            for suffix in (".nhr", ".nin", ".nsq"):
+                (db_root / f"nt{suffix}").write_text("db", encoding="utf-8")
+            blastn = bin_dir / "blastn"
+            blastn.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            blastn.chmod(0o755)
+            blastdbcmd = bin_dir / "blastdbcmd"
+            blastdbcmd.write_text(
+                "#!/bin/sh\n"
+                "printf 'Database: %s\\n\\t10,001 sequences; 1,000,000 total bases\\n' \"$3\"\n",
+                encoding="utf-8",
+            )
+            blastdbcmd.chmod(0o755)
+
+            original_which = blast_module.shutil.which
+            try:
+                def fake_which(binary: str) -> str | None:
+                    if binary == "blastdbcmd":
+                        return None
+                    if binary == "blastn":
+                        return str(blastn)
+                    return None
+
+                blast_module.shutil.which = fake_which  # type: ignore[assignment]
+                metadata = inspect_blast_database(str(db_root), "nt")
+            finally:
+                blast_module.shutil.which = original_which  # type: ignore[assignment]
+
+            self.assertIsNotNone(metadata)
+            self.assertEqual(metadata["scientific_quality"], "full")
+            self.assertTrue(metadata["query_ready"])
 
 
 if __name__ == "__main__":

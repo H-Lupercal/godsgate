@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 import shutil
 import subprocess
@@ -45,6 +46,8 @@ class BlastController:
         candidate = Path(self.settings.database_root) / database_name
         if candidate.exists() or _blast_db_present(candidate):
             return
+        if self._remote_blast_allowed() and self._remote_blast_available():
+            return
         raise BlastPrerequisiteError(
             f"No BLAST database files detected for '{database_name}' under {self.settings.database_root}. "
             f"Run `bioagent datasets blast --database {database_name} --install` to bootstrap when update_blastdb.pl is available."
@@ -54,7 +57,9 @@ class BlastController:
         if not self.settings.enabled:
             return []
         binary = self._binary_for_program(program)
-        self.ensure_database_ready(database_name)
+        remote = self._should_use_remote(database_name)
+        if not remote:
+            self.ensure_database_ready(database_name)
         with tempfile.TemporaryDirectory(prefix="bioagent-blast-") as tempdir:
             query_path = Path(tempdir) / "query.fasta"
             output_path = Path(tempdir) / "results.tsv"
@@ -66,11 +71,18 @@ class BlastController:
                 query_path=query_path,
                 output_path=output_path,
                 binary=binary,
+                remote=remote,
             )
-            subprocess.run(command, check=True, capture_output=True, text=True)
+            subprocess.run(
+                command,
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=self.settings.remote_timeout_seconds if remote else None,
+            )
             if not output_path.exists():
                 return []
-            return self._parse_results(output_path.read_text(encoding="utf-8"), program)
+            return self._parse_results(output_path.read_text(encoding="utf-8"), program, provenance=self._run_provenance(program, database_name, remote))
 
     def build_command(
         self,
@@ -81,19 +93,22 @@ class BlastController:
         query_path: Path,
         output_path: Path,
         binary: str | None = None,
+        remote: bool = False,
     ) -> list[str]:
         command = [
             binary or self._binary_for_program(program),
             "-query",
             str(query_path),
             "-db",
-            self._database_path(database_name),
+            database_name if remote else self._database_path(database_name),
             "-outfmt",
             "6 sacc stitle pident length qcovs evalue bitscore staxids sscinames",
             "-max_target_seqs",
             str(self.settings.max_target_seqs),
         ]
         command.extend(self._program_specific_args(sequence, program))
+        if remote:
+            command.append("-remote")
         command.extend(["-out", str(output_path)])
         return command
 
@@ -114,7 +129,7 @@ class BlastController:
             str(self.settings.short_query_word_size),
         ]
 
-    def _parse_results(self, raw_output: str, program: str) -> list[BlastHit]:
+    def _parse_results(self, raw_output: str, program: str, provenance: dict[str, object] | None = None) -> list[BlastHit]:
         hits: list[BlastHit] = []
         for line in raw_output.splitlines():
             if not line.strip():
@@ -122,6 +137,9 @@ class BlastController:
             columns = line.split("\t")
             if len(columns) < 9:
                 continue
+            annotations = {"alignment_length": int(float(columns[3]))}
+            if provenance:
+                annotations.update(provenance)
             hit = BlastHit(
                 accession=columns[0],
                 description=columns[1],
@@ -132,7 +150,7 @@ class BlastController:
                 taxonomy_id=columns[7] if len(columns) > 7 else None,
                 organism=columns[8] if len(columns) > 8 else "unknown",
                 source_program=program,
-                annotations={"alignment_length": int(float(columns[3]))},
+                annotations=annotations,
             )
             hits.append(hit)
         return hits
@@ -147,12 +165,64 @@ class BlastController:
                 selected_program = "blastn"
         return self.settings.nr_database if selected_program in {"blastp", "blastx"} else self.settings.nt_database
 
+    def _should_use_remote(self, database_name: str) -> bool:
+        mode = _remote_blast_mode(self.settings)
+        if mode == "never":
+            return False
+        if mode == "always":
+            return True
+        return not _local_blast_database_publication_ready(self.settings.database_root, database_name)
+
+    def _remote_blast_allowed(self) -> bool:
+        return _remote_blast_mode(self.settings) != "never"
+
+    def _remote_blast_available(self) -> bool:
+        return remote_blast_available(self.settings)
+
+    def _run_provenance(self, program: str, database_name: str, remote: bool) -> dict[str, object]:
+        return {
+            "execution_backend": "ncbi_remote_blast" if remote else "local_blast",
+            "database": database_name,
+            "program": program,
+            "remote": remote,
+            "max_target_seqs": self.settings.max_target_seqs,
+            "evalue_threshold": self.settings.evalue_threshold,
+            "retrieved_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+
+def remote_blast_available(settings: BlastSettings) -> bool:
+    if not settings.enabled or _remote_blast_mode(settings) == "never":
+        return False
+    required = [settings.blastn_bin, settings.blastp_bin, settings.blastx_bin, settings.tblastn_bin]
+    return all(shutil.which(binary) is not None for binary in required)
+
+
+def _remote_blast_mode(settings: BlastSettings) -> str:
+    mode = str(getattr(settings, "remote_mode", "fallback") or "fallback").strip().lower()
+    if mode not in {"never", "fallback", "always"}:
+        mode = "fallback"
+    if not bool(getattr(settings, "remote_fallback", True)) and mode == "fallback":
+        return "never"
+    return mode
+
+
+def _local_blast_database_publication_ready(database_root: str, database_name: str) -> bool:
+    metadata = inspect_blast_database(database_root, database_name)
+    return bool(
+        metadata
+        and metadata.get("query_ready")
+        and str(metadata.get("scientific_quality", "")).lower() == "full"
+        and not metadata.get("looks_like_smoke_test")
+        and not metadata.get("is_tiny")
+    )
+
 
 def inspect_blast_database(database_root: str, database_name: str) -> dict[str, object] | None:
     resolved = _resolve_database_path(database_root, database_name)
     if resolved is None:
         return None
-    blastdbcmd = shutil.which("blastdbcmd")
+    blastdbcmd = _resolve_blastdbcmd_binary()
     if blastdbcmd is None:
         return _inspect_seed_database_fallback(database_root, database_name)
     try:
@@ -165,6 +235,20 @@ def inspect_blast_database(database_root: str, database_name: str) -> dict[str, 
     except (OSError, subprocess.CalledProcessError):
         return _inspect_seed_database_fallback(database_root, database_name)
     return _parse_blastdb_info(completed.stdout, database_name)
+
+
+def _resolve_blastdbcmd_binary() -> str | None:
+    resolved = shutil.which("blastdbcmd")
+    if resolved:
+        return resolved
+    for binary in ("blastn", "blastp", "blastx", "tblastn", "makeblastdb", "update_blastdb.pl"):
+        sibling_source = shutil.which(binary)
+        if not sibling_source:
+            continue
+        candidate = Path(sibling_source).resolve().parent / "blastdbcmd"
+        if candidate.is_file():
+            return str(candidate)
+    return None
 
 
 def _resolve_database_path(database_root: str, database_name: str) -> Path | None:
@@ -223,6 +307,9 @@ def _parse_blastdb_info(raw_output: str, database_name: str) -> dict[str, object
 def _inspect_seed_database_fallback(database_root: str, database_name: str) -> dict[str, object] | None:
     seed_path = Path(database_root) / f"{database_name}_seed.fasta"
     if not seed_path.exists():
+        return None
+    db_files = list(Path(database_root).glob(f"{database_name}.*"))
+    if db_files and sum(path.stat().st_size for path in db_files if path.is_file()) > 1_000_000:
         return None
     sequence_count = 0
     total_letters = 0

@@ -8,6 +8,7 @@ import json
 
 from bioagent.integrations.alignment import AlignmentUnavailableError
 from bioagent.integrations.blast import BlastPrerequisiteError
+from bioagent.integrations.galaxy import GalaxyIntegrationError
 from bioagent.export.repo_packager import package_repo_export
 from bioagent.figures.evidence_summary import generate_evidence_summary_figure
 from bioagent.figures.table_renderer import generate_tables
@@ -58,8 +59,10 @@ from bioagent.research import (
 )
 from bioagent.research.evidence_graph import write_evidence_artifacts
 from bioagent.research.execution import build_capability_status, decide_execution_mode, write_execution_artifacts
+from bioagent.research.source_relevance import apply_source_relevance
 from bioagent.research.validators import (
     build_finish_validation_report,
+    collect_blocking_reasons,
     validate_citations,
     validate_claims,
     validate_evidence_quality,
@@ -670,7 +673,7 @@ class WorkflowExecutor:
         }
 
     def _step_online_literature_search(self, context: WorkflowContext) -> dict[str, object]:
-        context.sources.extend(build_literature_sources(context.raw_input))
+        context.sources.extend(build_literature_sources(context.raw_input, context=str(context.runtime_options.get("context") or "")))
         context.state_store.set_context("sources", context.sources)
         return {"source_count": len(context.sources), "event_name": "source_found"}
 
@@ -697,6 +700,7 @@ class WorkflowExecutor:
         return {"source_count": len(context.sources), "event_name": "source_found"}
 
     def _step_source_quality_ranking(self, context: WorkflowContext) -> dict[str, object]:
+        context.sources = apply_source_relevance(context.raw_input, context.sources)
         context.sources = rank_sources(context.sources)
         context.state_store.set_context("sources", context.sources)
         return {"ranked_sources": len(context.sources), "event_name": "source_ranked"}
@@ -770,11 +774,38 @@ class WorkflowExecutor:
             skipped_path.write_text(json.dumps({"skipped": True, "reason": context.execution_decision or {}}, indent=2), encoding="utf-8")
             return {"skipped": True, "event_name": "pipeline_skipped"}
         if context.execution_decision.get("execution_mode") == "blocked":
+            branch = str(context.execution_decision.get("branch", ""))
+            if branch.startswith("nonsequence_pipeline_") or branch == "blocked_missing_pipeline_target":
+                return self._write_blocked_nonsequence_pipeline_state(context, branch)
             raise RuntimeError("; ".join(context.execution_decision.get("blocking_issues", [])) or "pipeline blocked by missing prerequisites")
         branch = str(context.execution_decision.get("branch", "literature_only"))
         if branch.startswith("nonsequence_pipeline_"):
             return self._run_nonsequence_pipeline_branch(context, branch)
         return self._run_sequence_pipeline_branch(context)
+
+    def _write_blocked_nonsequence_pipeline_state(self, context: WorkflowContext, branch: str) -> dict[str, object]:
+        analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
+        required_prerequisites = list((context.execution_decision or {}).get("required_prerequisites", []) or [])
+        summary = {
+            "skipped": False,
+            "mode": "blocked_missing_prerequisites",
+            "branch": branch,
+            "route": (context.execution_decision or {}).get("route"),
+            "scientific_goal": (context.execution_decision or {}).get("scientific_goal"),
+            "analysis_subtype": (context.execution_decision or {}).get("analysis_subtype"),
+            "required_prerequisites": required_prerequisites,
+            "blocking_issues": list((context.execution_decision or {}).get("blocking_issues", []) or required_prerequisites),
+        }
+        (analysis_dir / "pipeline_state.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        (analysis_dir / "report.md").write_text(
+            "# Pipeline Blocked\n\n"
+            f"- Branch: {branch}\n"
+            "- Mode: blocked_missing_prerequisites\n"
+            f"- Required prerequisites: {', '.join(required_prerequisites) if required_prerequisites else 'not recorded'}\n",
+            encoding="utf-8",
+        )
+        context.state_store.set_context("analysis_pipeline_summary", summary)
+        return {"skipped": False, "mode": "blocked_missing_prerequisites", "branch": branch, "event_name": "pipeline_blocked"}
 
     def _run_sequence_pipeline_branch(self, context: WorkflowContext) -> dict[str, object]:
         analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
@@ -894,14 +925,24 @@ class WorkflowExecutor:
             scientific_goal=scientific_goal,
             analysis_subtype=analysis_subtype,
         )
-        result = self.pipeline.run_dynamic_galaxy_analysis(
-            topic=context.raw_input,
-            contract=contract,
-            output_dir=str(analysis_dir / "galaxy"),
-            galaxy_server=str((context.execution_decision or {}).get("galaxy_server") or ""),
-            runtime_options=context.runtime_options,
-            history_name=f"godsgate-{context.state_store.state.run_id}",
-        )
+        try:
+            result = self.pipeline.run_dynamic_galaxy_analysis(
+                topic=context.raw_input,
+                contract=contract,
+                output_dir=str(analysis_dir / "galaxy"),
+                galaxy_server=str((context.execution_decision or {}).get("galaxy_server") or ""),
+                runtime_options=context.runtime_options,
+                history_name=f"godsgate-{context.state_store.state.run_id}",
+            )
+        except GalaxyIntegrationError as exc:
+            required_prerequisites = [str(exc)]
+            context.execution_decision = dict(context.execution_decision or {})
+            context.execution_decision["execution_mode"] = "blocked"
+            context.execution_decision["executable"] = False
+            context.execution_decision["required_prerequisites"] = required_prerequisites
+            context.execution_decision["blocking_issues"] = required_prerequisites
+            context.execution_decision["result_mode"] = "blocked"
+            return self._write_blocked_nonsequence_pipeline_state(context, branch)
         context.analysis = dict(result.get("analysis_summary", {}) or {})
         galaxy_job = {
             "server_name": result.get("server_name"),
@@ -1051,7 +1092,13 @@ class WorkflowExecutor:
 
     def _step_claim_validation(self, context: WorkflowContext) -> dict[str, object]:
         context.claim_check = validate_claims(context.claims, context.sources)
-        methods_check = validate_methods(context.sources, context.database_raw_results, execution_decision=context.execution_decision, analysis_summary=context.analysis)
+        methods_check = validate_methods(
+            context.sources,
+            context.database_raw_results,
+            execution_decision=context.execution_decision,
+            analysis_summary=context.analysis,
+            capability_status=context.capability_status,
+        )
         results_check = validate_results(context.section_drafts, context.generated_figures, context.generated_tables, execution_decision=context.execution_decision, analysis_summary=context.analysis)
         limitations_check = validate_limitations(context.section_drafts)
         reproducibility_check = validate_reproducibility(context.state_store.state.output_dir)
@@ -1077,6 +1124,15 @@ class WorkflowExecutor:
             citation_check=context.citation_check or {},
             evidence_check=evidence_check,
             reproducibility_check=reproducibility_check,
+            methods_check=methods_check,
+            results_check=results_check,
+        )
+        _update_execution_summary_with_validation(
+            context.state_store.state.output_dir,
+            report=context.validation_report,
+            evidence_check=evidence_check,
+            methods_check=methods_check,
+            results_check=results_check,
         )
         context.state_store.set_context("claim_check", context.claim_check)
         context.state_store.set_context("evidence_check", evidence_check)
@@ -1092,15 +1148,26 @@ class WorkflowExecutor:
 
     def _step_compile_final_paper(self, context: WorkflowContext) -> dict[str, object]:
         references_bib = str(Path(context.state_store.state.output_dir) / "manuscript" / "references.bib")
+        title = context.manuscript_plan.title if context.manuscript_plan else context.raw_input
+        sections = context.section_drafts
+        if context.validation_report is not None and not context.validation_report.passed:
+            title = "Preprint Readiness Blocked"
+            sections = _blocked_readiness_sections(context)
         outputs = compile_manuscript(
             context.state_store.state.output_dir,
-            (context.manuscript_plan.title if context.manuscript_plan else context.raw_input),
-            context.section_drafts,
+            title,
+            sections,
             references_bib_path=references_bib if Path(references_bib).exists() else None,
             requested_formats=[item.strip().lower() for item in (context.report_formats or []) if item.strip()],
         )
         if context.validation_report is not None:
-            methods_check = validate_methods(context.sources, context.database_raw_results, execution_decision=context.execution_decision, analysis_summary=context.analysis)
+            methods_check = validate_methods(
+                context.sources,
+                context.database_raw_results,
+                execution_decision=context.execution_decision,
+                analysis_summary=context.analysis,
+                capability_status=context.capability_status,
+            )
             results_check = validate_results(context.section_drafts, context.generated_figures, context.generated_tables, execution_decision=context.execution_decision, analysis_summary=context.analysis)
             limitations_check = validate_limitations(context.section_drafts)
             reproducibility_check = validate_reproducibility(context.state_store.state.output_dir)
@@ -1126,6 +1193,15 @@ class WorkflowExecutor:
                 citation_check=context.citation_check or {},
                 evidence_check=evidence_check,
                 reproducibility_check=reproducibility_check,
+                methods_check=methods_check,
+                results_check=results_check,
+            )
+            _update_execution_summary_with_validation(
+                context.state_store.state.output_dir,
+                report=context.validation_report,
+                evidence_check=evidence_check,
+                methods_check=methods_check,
+                results_check=results_check,
             )
             context.state_store.set_context("evidence_check", evidence_check)
         context.paper_outputs.update(outputs)
@@ -1516,6 +1592,8 @@ class WorkflowExecutor:
         return warnings
 
     def _blast_environment_quality(self, context: WorkflowContext) -> dict[str, bool]:
+        if self._uses_remote_blast_results(context):
+            return {"smoke_test_environment": False, "tiny_blast_databases": False}
         statuses = context.capability_status or {}
         blast_entries = [statuses.get("blast_nt") or {}, statuses.get("blast_nr") or {}]
         metadata_items = [entry.get("metadata") or {} for entry in blast_entries if entry.get("configured") and entry.get("ready")]
@@ -1533,6 +1611,25 @@ class WorkflowExecutor:
                 for metadata in metadata_items
             ),
         }
+
+    def _uses_remote_blast_results(self, context: WorkflowContext) -> bool:
+        hits: list[object] = []
+        analysis = dict(context.analysis or {})
+        hits.extend(list(analysis.get("ranked_hits", []) or []))
+        homology = dict(context.homology or {})
+        for key in ("raw_hits", "hits", "relaxed_hits"):
+            hits.extend(list(homology.get(key, []) or []))
+        hits_by_program = homology.get("hits_by_program")
+        if isinstance(hits_by_program, dict):
+            for program_hits in hits_by_program.values():
+                hits.extend(list(program_hits or []))
+        return any(self._is_remote_blast_hit(hit) for hit in hits)
+
+    def _is_remote_blast_hit(self, hit: object) -> bool:
+        annotations = hit.get("annotations", {}) if isinstance(hit, dict) else getattr(hit, "annotations", {})
+        if not isinstance(annotations, dict):
+            return False
+        return bool(annotations.get("remote")) or annotations.get("execution_backend") == "ncbi_remote_blast"
 
     def _usable_alignment_hits(self, context: WorkflowContext) -> list[BlastHit]:
         if not context.record or not context.preprocessing or not context.analysis:
@@ -1585,6 +1682,125 @@ class WorkflowExecutor:
         next_steps.append("Use `research-paper` for literature, pathway, or gene-level biology questions that are broader than sequence evidence.")
         next_steps.append("Inspect domains and conserved motifs only as provisional clues until stronger homolog evidence is available.")
         context.inference.recommended_next_steps = next_steps
+
+
+def _blocked_readiness_sections(context: WorkflowContext) -> list[SectionDraft]:
+    report = context.validation_report
+    blocking_checks = [
+        str(item.get("name"))
+        for item in ((report.checks if report else []) or [])
+        if not bool(item.get("passed")) and item.get("name") not in {"docx_pdf_converter_available", "reproducibility_complete"}
+    ]
+    evidence_check = dict(context.state_store.state.context.get("evidence_check", {}) or {})
+    methods_check = validate_methods(
+        context.sources,
+        context.database_raw_results,
+        execution_decision=context.execution_decision,
+        analysis_summary=context.analysis,
+        capability_status=context.capability_status,
+    )
+    decision = dict(context.execution_decision or {})
+    required_prerequisites = [str(item) for item in decision.get("required_prerequisites", []) or []]
+    blocking_issues = [str(item) for item in decision.get("blocking_issues", []) or []]
+
+    lines = [
+        "## Preprint readiness blocked",
+        "",
+        "Godsgate did not produce a preprint-level manuscript because the run failed one or more readiness gates.",
+        "",
+        "Blocking checks:",
+    ]
+    if blocking_checks:
+        lines.extend(f"- {item}" for item in blocking_checks)
+    else:
+        lines.append("- readiness_not_confirmed")
+
+    lines.extend(
+        [
+            "",
+            "Evidence status:",
+            f"- Relevant resolved sources: {evidence_check.get('relevant_resolved_source_count', 0)}",
+            f"- Minimum relevant resolved sources: {evidence_check.get('minimum_relevant_resolved_sources', 'not recorded')}",
+            f"- Placeholder sources: {len(list(evidence_check.get('placeholder_sources', []) or []))}",
+            f"- Off-topic resolved sources: {len(list(evidence_check.get('off_topic_resolved_sources', []) or []))}",
+        ]
+    )
+    evidence_blockers = [str(item) for item in evidence_check.get("readiness_blockers", []) or []]
+    if evidence_blockers:
+        lines.extend(["", "Evidence blockers:", *[f"- {item}" for item in evidence_blockers]])
+
+    method_blockers = [str(item) for item in methods_check.get("readiness_blockers", []) or []]
+    method_blockers.extend(str(item) for item in methods_check.get("non_publication_blast_databases", []) or [])
+    if method_blockers:
+        lines.extend(["", "Method and execution blockers:", *[f"- {item}" for item in method_blockers]])
+
+    lines.extend(
+        [
+            "",
+            "Execution status:",
+            f"- Execution mode: {decision.get('execution_mode', 'not recorded')}",
+            f"- Execution branch: {decision.get('branch', 'not recorded')}",
+            f"- Pipeline mode: {decision.get('pipeline_mode', 'not recorded')}",
+            f"- Executable analysis available: {'yes' if decision.get('executable') else 'no'}",
+        ]
+    )
+    if required_prerequisites or blocking_issues:
+        lines.extend(["", "Execution blockers:"])
+        lines.extend(f"- {item}" for item in (blocking_issues or required_prerequisites))
+
+    lines.extend(
+        [
+            "",
+            "Next steps:",
+            "- Add topic-specific resolved evidence before requesting a preprint-style manuscript.",
+            "- Provide real pipeline inputs or install publication-grade databases when computational analysis is required.",
+            "- Re-run validation after the evidence and execution blockers are cleared.",
+        ]
+    )
+    return [SectionDraft(section_name="Readiness", content="\n".join(lines).strip() + "\n")]
+
+
+def _update_execution_summary_with_validation(
+    output_dir: str | Path,
+    *,
+    report: PaperValidationReport,
+    evidence_check: dict[str, object],
+    methods_check: dict[str, object],
+    results_check: dict[str, object],
+) -> None:
+    summary_path = Path(output_dir) / "analysis" / "execution_summary.json"
+    if not summary_path.is_file():
+        return
+    try:
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return
+    if not isinstance(summary, dict):
+        return
+    if "execution_result_mode" not in summary:
+        summary["execution_result_mode"] = summary.get("result_mode")
+    blocking_reasons = collect_blocking_reasons(
+        report.checks,
+        evidence_check=evidence_check,
+        methods_check=methods_check,
+        results_check=results_check,
+    )
+    summary["preprint_ready"] = bool(report.passed)
+    summary["validation_result_mode"] = "passed" if report.passed else "blocked"
+    summary["validation_blocking_reasons"] = blocking_reasons
+    if report.passed:
+        summary["result_mode"] = summary.get("execution_result_mode") or summary.get("result_mode")
+    else:
+        summary["result_mode"] = "validation_blocked"
+        existing = [str(item) for item in summary.get("blocking_issues", []) or []]
+        merged: list[str] = []
+        seen: set[str] = set()
+        for item in [*existing, *blocking_reasons]:
+            if item and item not in seen:
+                merged.append(item)
+                seen.add(item)
+        summary["blocking_issues"] = merged
+    summary_path.write_text(json.dumps(to_jsonable(summary), indent=2), encoding="utf-8")
 
 
 def _evaluate_condition(expression: str, values: dict[str, Any]) -> bool:

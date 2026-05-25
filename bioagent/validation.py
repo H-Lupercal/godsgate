@@ -5,7 +5,7 @@ import shutil
 
 from bioagent.agent.hermes_inference import HermesInferenceClient
 from bioagent.config import Settings
-from bioagent.integrations.blast import inspect_blast_database
+from bioagent.integrations.blast import inspect_blast_database, remote_blast_available
 from bioagent.integrations.galaxy import GalaxyClient
 from bioagent.models import EnvironmentCheck, to_jsonable
 from bioagent.workflow import load_workflow
@@ -85,6 +85,7 @@ def _check_blast(settings: Settings) -> list[EnvironmentCheck]:
     ]
 
     blast_root = Path(settings.blast.database_root)
+    remote_ready = remote_blast_available(settings.blast)
     if blast_root.exists():
         checks.append(
             EnvironmentCheck(
@@ -97,49 +98,107 @@ def _check_blast(settings: Settings) -> list[EnvironmentCheck]:
         for db_name in (settings.blast.nt_database, settings.blast.nr_database):
             present = _blast_db_present(blast_root, db_name)
             metadata = inspect_blast_database(str(blast_root), db_name) if present else None
+            metadata_payload = _blast_metadata_payload(metadata, db_name, blast_root)
+            metadata_payload["remote_fallback_ready"] = remote_ready
             status = "ok"
             detail = f"Detected BLAST database files for '{db_name}' under {blast_root}; local BLAST is query-ready."
-            if metadata and metadata.get("scientific_quality") == "seed":
-                status = "warning"
+            if metadata_payload.get("scientific_quality") == "seed":
+                if remote_ready:
+                    detail = (
+                        f"Detected smoke-test seed BLAST files for '{db_name}' under {blast_root} "
+                        f"({metadata_payload.get('sequence_count')} sequences; {metadata_payload.get('total_bases_or_residues')} total letters). "
+                        "NCBI remote BLAST fallback is available and will be used for publication-grade sequence searches until a real local database is installed."
+                    )
+                else:
+                    status = "warning"
+                    detail = (
+                        f"Detected BLAST database files for '{db_name}' under {blast_root}; local BLAST is query-ready but only backed by a smoke-test seed database "
+                        f"({metadata_payload.get('sequence_count')} sequences; {metadata_payload.get('total_bases_or_residues')} total letters). "
+                        "Homology runs will execute, but biological evidence will remain incomplete until a real database is installed."
+                    )
+            elif metadata_payload.get("is_tiny"):
+                if remote_ready:
+                    detail = (
+                        f"Detected tiny local BLAST files for '{db_name}' under {blast_root} "
+                        f"({metadata_payload.get('sequence_count')} sequences; {metadata_payload.get('total_bases_or_residues')} total letters). "
+                        "NCBI remote BLAST fallback is available and will be used for publication-grade sequence searches until a real local database is installed."
+                    )
+                else:
+                    status = "warning"
+                    detail = (
+                        f"Detected BLAST database files for '{db_name}' under {blast_root}; local BLAST is query-ready but blastdbcmd reports a very small database "
+                        f"({metadata_payload.get('sequence_count')} sequences; {metadata_payload.get('total_bases_or_residues')} total letters). "
+                        "Expect many false negatives unless this tiny database is intentional."
+                    )
+            elif metadata_payload.get("publication_ready"):
                 detail = (
-                    f"Detected BLAST database files for '{db_name}' under {blast_root}; local BLAST is query-ready but only backed by a smoke-test seed database "
-                    f"({metadata.get('sequence_count')} sequences; {metadata.get('total_bases_or_residues')} total letters). "
-                    "Homology runs will execute, but biological evidence will remain incomplete until a real database is installed."
-                )
-            elif metadata and metadata.get("is_tiny"):
-                status = "warning"
-                detail = (
-                    f"Detected BLAST database files for '{db_name}' under {blast_root}; local BLAST is query-ready but blastdbcmd reports a very small database "
-                    f"({metadata.get('sequence_count')} sequences; {metadata.get('total_bases_or_residues')} total letters). "
-                    "Expect many false negatives unless this tiny database is intentional."
+                    f"Detected publication-grade BLAST database files for '{db_name}' under {blast_root}; "
+                    f"blastdbcmd reports {metadata_payload.get('sequence_count')} sequences and "
+                    f"{metadata_payload.get('total_bases_or_residues')} total letters."
                 )
             checks.append(
                 EnvironmentCheck(
                     name=f"blast.database.{db_name}",
-                    status=status if present else "warning",
+                    status=status if present else ("ok" if remote_ready else "warning"),
                     required=False,
                     detail=(
                         detail
                         if present
-                        else f"No BLAST database files detected for '{db_name}' under {blast_root}. "
-                        f"Run `bioagent datasets blast --database {db_name} --install` to bootstrap when update_blastdb.pl is available."
+                        else (
+                            f"No local BLAST database files detected for '{db_name}' under {blast_root}; "
+                            "NCBI remote BLAST fallback is available for sequence searches."
+                            if remote_ready
+                            else f"No BLAST database files detected for '{db_name}' under {blast_root}. "
+                            f"Run `bioagent datasets blast --database {db_name} --install` to bootstrap when update_blastdb.pl is available."
+                        )
                     ),
-                    metadata=dict(metadata or {}),
+                    metadata=metadata_payload,
                 )
             )
     else:
         checks.append(
             EnvironmentCheck(
                 name="blast.database_root",
-                status="warning",
+                status="ok" if remote_ready else "warning",
                 required=True,
                 detail=(
-                    f"BLAST database root {blast_root} does not exist. "
+                    f"BLAST database root {blast_root} does not exist, but NCBI remote BLAST fallback is available."
+                    if remote_ready
+                    else f"BLAST database root {blast_root} does not exist. "
                     "This is okay only if the configured database names resolve via BLASTDB."
                 ),
             )
         )
+    checks.append(_check_remote_blast(settings))
     return checks
+
+
+def _check_remote_blast(settings: Settings) -> EnvironmentCheck:
+    mode = str(getattr(settings.blast, "remote_mode", "fallback") or "fallback").strip().lower()
+    configured = bool(settings.blast.enabled and getattr(settings.blast, "remote_fallback", True) and mode != "never")
+    if not configured:
+        return EnvironmentCheck(
+            name="blast.remote",
+            status="skipped",
+            required=False,
+            detail="NCBI remote BLAST fallback is disabled.",
+            metadata={"mode": mode},
+        )
+    if remote_blast_available(settings.blast):
+        return EnvironmentCheck(
+            name="blast.remote",
+            status="ok",
+            required=False,
+            detail="NCBI remote BLAST fallback is available through BLAST+ -remote.",
+            metadata={"mode": mode, "provider": "NCBI BLAST"},
+        )
+    return EnvironmentCheck(
+        name="blast.remote",
+        status="warning",
+        required=False,
+        detail="NCBI remote BLAST fallback is configured, but one or more BLAST+ binaries are unavailable.",
+        metadata={"mode": mode, "provider": "NCBI BLAST"},
+    )
 
 
 def _check_domains(settings: Settings) -> list[EnvironmentCheck]:
@@ -242,6 +301,8 @@ def _check_galaxy(settings: Settings) -> list[EnvironmentCheck]:
                         "dynamic_workflow_discovery": bool(server_settings.dynamic_workflow_discovery),
                         "workflow_catalog_ok": bool(catalog_probe.get("ok")),
                         "workflow_count": int(catalog_probe.get("workflow_count", 0) or 0),
+                        "workflow_mappings": sorted(list(server_settings.workflow_mappings)),
+                        "workflow_availability": _workflow_availability_payload(server_settings.workflow_mappings),
                     },
                 )
             )
@@ -300,6 +361,53 @@ def _blast_db_present(root: Path, db_name: str) -> bool:
     suffixes = [".nhr", ".nin", ".nsq", ".phr", ".pin", ".psq", ".nal", ".pal"]
     base = root / db_name
     return any(base.with_suffix(suffix).exists() for suffix in suffixes)
+
+
+def _blast_metadata_payload(metadata: dict[str, object] | None, db_name: str, root: Path) -> dict[str, object]:
+    payload = dict(metadata or {})
+    payload.setdefault("database", db_name)
+    payload.setdefault("query_ready", bool(metadata))
+    payload.setdefault("scientific_quality", "unknown")
+    payload.setdefault("sequence_count", None)
+    payload.setdefault("total_bases_or_residues", payload.get("residue_count"))
+    payload.setdefault("looks_like_smoke_test", False)
+    payload.setdefault("is_tiny", False)
+    payload["publication_ready"] = _blast_publication_ready(payload)
+    payload["install_command"] = f"bioagent datasets blast --database {db_name} --install --force"
+    payload["configured_path"] = str(root / db_name)
+    return payload
+
+
+def _blast_publication_ready(metadata: dict[str, object]) -> bool:
+    return bool(
+        metadata.get("query_ready")
+        and str(metadata.get("scientific_quality", "")).lower() == "full"
+        and not metadata.get("looks_like_smoke_test")
+        and not metadata.get("is_tiny")
+    )
+
+
+def _workflow_availability_payload(workflow_mappings: dict[str, dict[str, object]]) -> dict[str, dict[str, object]]:
+    availability: dict[str, dict[str, object]] = {}
+    for analysis_type, raw_mapping in sorted((workflow_mappings or {}).items()):
+        mapping = dict(raw_mapping or {})
+        workflow_id = str(mapping.get("workflow_id") or "").strip()
+        preferred_names = [str(item) for item in list(mapping.get("preferred_workflow_names", []) or []) if str(item).strip()]
+        if workflow_id:
+            selection_mode = "configured_workflow_id"
+        elif preferred_names:
+            selection_mode = "dynamic_preferred_name"
+        else:
+            selection_mode = "unconfigured"
+        availability[str(analysis_type)] = {
+            "configured": bool(workflow_id),
+            "workflow_id": workflow_id,
+            "selection_mode": selection_mode,
+            "description": str(mapping.get("description") or ""),
+            "input_roles": dict(mapping.get("input_roles", {}) or {}),
+            "output_roles": dict(mapping.get("output_roles", {}) or {}),
+        }
+    return availability
 
 
 def _pfam_press_files(pfam_hmm_path: Path) -> list[Path]:

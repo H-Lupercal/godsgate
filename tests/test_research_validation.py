@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import unittest
 
-from bioagent.models import SourceRecord
+from bioagent.models import ClaimRecord, SectionDraft, SourceRecord
 from bioagent.research.claims import build_claims_matrix
 from bioagent.research.planning import build_research_plan
-from bioagent.research.validators import validate_claims, validate_methods
+from bioagent.research.source_quality import source_evidence_quality
+from bioagent.research.source_relevance import apply_source_relevance, score_source_relevance
+from bioagent.research.validators import build_finish_validation_report, validate_claims, validate_evidence_quality, validate_methods, validate_results
 
 
 def _source(source_id: str, *, source_type: str, quality: str, database_name: str = "") -> SourceRecord:
@@ -54,6 +56,161 @@ class ResearchValidationTests(unittest.TestCase):
 
         self.assertTrue(check["passed"])
         self.assertEqual(check["degraded_source_count"], 1)
+
+    def test_relevance_scoring_marks_reachable_off_topic_records_as_unresolved(self) -> None:
+        source = _source("L-crossref-offtopic", source_type="paper", quality="resolved", database_name="Crossref")
+        source.title = "Systematic discovery of recombinases for large DNA integration"
+        source.metadata["abstract"] = "This paper describes genome engineering enzymes and cell line integration assays."
+
+        score = score_source_relevance("CFTR conserved domains and cystic fibrosis evidence", source)
+        apply_source_relevance("CFTR conserved domains and cystic fibrosis evidence", [source], threshold=0.2)
+
+        self.assertLess(score, 0.2)
+        self.assertEqual(source_evidence_quality(source), "resolved_off_topic")
+        self.assertEqual(source.metadata["topic_relevance_status"], "off_topic")
+
+    def test_relevance_scoring_ignores_resolver_query_echoes(self) -> None:
+        query = "whether PHGDH dependency predicts serine starvation sensitivity in cancer cell lines"
+        source = _source("L-crossref-query-echo", source_type="paper", quality="resolved", database_name="Crossref")
+        source.title = "Mapping the Evidence on Metaverse Use in Cancer Control for Children and Adolescents"
+        source.citation = f"Crossref resolved record for {query}."
+        source.metadata["abstract"] = "Digital health services for pediatric oncology symptoms and metaverse interventions."
+        source.metadata["evidence_snippet"] = "Digital health services for pediatric oncology symptoms."
+
+        score = score_source_relevance(query, source)
+        apply_source_relevance(query, [source], threshold=0.2)
+
+        self.assertLess(score, 0.2)
+        self.assertEqual(source_evidence_quality(source), "resolved_off_topic")
+
+    def test_evidence_quality_requires_relevant_resolved_sources(self) -> None:
+        off_topic = _source("L-openalex-offtopic", source_type="paper", quality="resolved_off_topic", database_name="OpenAlex")
+        off_topic.metadata["topic_relevance_score"] = 0.03
+        placeholder = _source("S-pfam-seed", source_type="database", quality="seed_placeholder", database_name="Pfam")
+
+        check = validate_evidence_quality([off_topic, placeholder])
+
+        self.assertFalse(check["passed"])
+        self.assertEqual(check["relevant_resolved_source_count"], 0)
+        self.assertEqual(check["off_topic_resolved_sources"], ["L-openalex-offtopic"])
+        self.assertEqual(check["result_mode"], "incomplete_relevant_evidence")
+
+    def test_evidence_quality_rejects_sparse_placeholder_dominated_evidence(self) -> None:
+        relevant = _source("L-crossref-1", source_type="paper", quality="resolved", database_name="Crossref")
+        placeholders = [
+            _source(f"L-placeholder-{index}", source_type="paper", quality="seed_placeholder", database_name="PubMed")
+            for index in range(6)
+        ]
+
+        check = validate_evidence_quality([relevant, *placeholders])
+
+        self.assertFalse(check["passed"])
+        self.assertEqual(check["relevant_resolved_source_count"], 1)
+        self.assertEqual(check["result_mode"], "insufficient_relevant_evidence")
+        self.assertIn("minimum_relevant_resolved_sources", check["readiness_blockers"])
+
+    def test_claim_validation_rejects_off_topic_sources_as_support(self) -> None:
+        off_topic = _source("L-openalex-offtopic", source_type="paper", quality="resolved_off_topic", database_name="OpenAlex")
+        claim = ClaimRecord(
+            claim_id="C-001",
+            claim="CFTR source evidence supports the manuscript framing.",
+            supporting_sources=["L-openalex-offtopic"],
+        )
+
+        check = validate_claims([claim], [off_topic])
+
+        self.assertFalse(check["passed"])
+        self.assertEqual(check["unsupported_claims"][0]["unresolved_sources"], ["L-openalex-offtopic"])
+
+    def test_methods_validation_blocks_requested_pipeline_that_was_not_executed(self) -> None:
+        sources = [_source("L-crossref-1", source_type="paper", quality="resolved", database_name="Crossref")]
+
+        check = validate_methods(
+            sources,
+            [],
+            execution_decision={
+                "execution_mode": "literature_only",
+                "needs_pipeline": False,
+                "pipeline_mode": "always",
+                "routing_reason": "forced_godsgate_for_general_request",
+            },
+        )
+
+        self.assertFalse(check["passed"])
+        self.assertIn("pipeline_requested_but_not_executed", check["readiness_blockers"])
+
+    def test_methods_validation_blocks_seed_blast_databases_for_preprint_readiness(self) -> None:
+        sources = [_source("L-crossref-1", source_type="paper", quality="resolved", database_name="Crossref")]
+
+        check = validate_methods(
+            sources,
+            [],
+            execution_decision={"execution_mode": "local_pipeline", "needs_pipeline": True, "analysis_subtype": "sequence", "branch": "sequence_pipeline_local"},
+            capability_status={
+                "blast_nt": {"metadata": {"scientific_quality": "seed", "sequence_count": 1}},
+                "blast_nr": {"metadata": {"scientific_quality": "unknown", "is_tiny": True, "sequence_count": 1}},
+            },
+        )
+
+        self.assertFalse(check["passed"])
+        self.assertIn("blast_nt", check["non_publication_blast_databases"])
+        self.assertIn("blast_nr", check["non_publication_blast_databases"])
+
+    def test_methods_validation_accepts_remote_blast_fallback_for_sequence_readiness(self) -> None:
+        sources = [_source("L-crossref-1", source_type="paper", quality="resolved", database_name="Crossref")]
+
+        check = validate_methods(
+            sources,
+            [],
+            execution_decision={"execution_mode": "local_pipeline", "needs_pipeline": True, "analysis_subtype": "sequence", "branch": "sequence_pipeline_local"},
+            capability_status={
+                "remote_blast": {"configured": True, "ready": True, "mode": "fallback"},
+                "blast_nt": {"metadata": {"scientific_quality": "seed", "sequence_count": 1}},
+                "blast_nr": {"metadata": {"scientific_quality": "unknown", "is_tiny": True, "sequence_count": 1}},
+            },
+        )
+
+        self.assertTrue(check["passed"])
+        self.assertEqual(check["non_publication_blast_databases"], [])
+
+    def test_results_validation_blocks_scaffold_markers_in_final_manuscript(self) -> None:
+        sections = [
+            SectionDraft(
+                section_name="Results",
+                content="## Results\n\nRequired evidence:\n- ranked_evidence\n\nMissing information or review notes:\n- Add stronger quantitative outputs.\n",
+            )
+        ]
+
+        check = validate_results(sections, [], [])
+
+        self.assertFalse(check["passed"])
+        self.assertIn("Required evidence:", check["scaffold_markers"])
+        self.assertIn("Missing information or review notes:", check["scaffold_markers"])
+
+    def test_finish_validation_summary_names_specific_readiness_blockers(self) -> None:
+        relevant = _source("L-crossref-1", source_type="paper", quality="resolved", database_name="Crossref")
+        placeholders = [
+            _source(f"L-placeholder-{index}", source_type="paper", quality="seed_placeholder", database_name="PubMed")
+            for index in range(6)
+        ]
+        evidence_check = validate_evidence_quality([relevant, *placeholders])
+        methods_check = validate_methods([relevant], [], execution_decision={"execution_mode": "literature_only", "needs_pipeline": False})
+
+        report = build_finish_validation_report(
+            claim_check={"passed": True},
+            citation_check={"passed": True},
+            evidence_check=evidence_check,
+            methods_check=methods_check,
+            results_check={"passed": True},
+            limitations_check={"passed": True},
+            reproducibility_check={"passed": True},
+            style_check={"passed": True, "drift_score": 0.0},
+            converter_error=None,
+        )
+
+        self.assertFalse(report.passed)
+        self.assertIn("minimum_relevant_resolved_sources", report.summary)
+        self.assertIn("placeholder_dominated_evidence", report.summary)
 
 
 if __name__ == "__main__":

@@ -81,6 +81,9 @@ class LiteratureConnector:
             },
         }
 
+    def fetch_many(self, query: str, max_results: int = 1) -> list[dict[str, Any]]:
+        return [self.fetch(query)]
+
     def to_source_record(self, payload: dict[str, Any]) -> SourceRecord:
         metadata = dict(payload.get("metadata", {}) or {})
         authors = [str(item) for item in list(payload.get("authors", []) or []) if str(item).strip()]
@@ -114,6 +117,7 @@ class LiteratureConnector:
             database_name=self.name,
             evidence_level=self.evidence_level,
             normalized_query=str(metadata.get("query", "")),
+            accessions=[str(item) for item in list(metadata.get("accessions", []) or []) if str(item).strip()],
             retrieved_at="2026-01-01T00:00:00Z",
             metadata=metadata,
         )
@@ -127,99 +131,141 @@ class LiteratureConnector:
 
 class PubMedConnector(LiteratureConnector):
     def fetch(self, query: str) -> dict[str, Any]:
+        return self.fetch_many(query, max_results=1)[0]
+
+    def fetch_many(self, query: str, max_results: int = 1) -> list[dict[str, Any]]:
+        limit = _result_limit(max_results)
         search_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?" + urllib.parse.urlencode(
-            {"db": "pubmed", "term": query, "retmax": "1", "retmode": "json"}
+            {"db": "pubmed", "term": query, "retmax": str(limit), "retmode": "json"}
         )
         search = safe_http_call(http_get_json, search_url, timeout=10)
         ids = list(((search or {}).get("esearchresult") or {}).get("idlist") or [])
         if not ids:
-            return _placeholder_payload(self, query)
-        pmid = str(ids[0])
+            return [_placeholder_payload(self, query)]
         summary_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?" + urllib.parse.urlencode(
-            {"db": "pubmed", "id": pmid, "retmode": "json"}
+            {"db": "pubmed", "id": ",".join(str(item) for item in ids[:limit]), "retmode": "json"}
         )
         summary = safe_http_call(http_get_json, summary_url, timeout=10)
-        item = dict(((summary or {}).get("result") or {}).get(pmid) or {})
-        if not item:
-            return _placeholder_payload(self, query)
-        return _resolved_payload(
-            self,
-            query,
-            title=str(item.get("title") or f"PubMed record {pmid}").rstrip("."),
-            url=f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
-            authors=[str(author.get("name")) for author in list(item.get("authors", []) or []) if isinstance(author, dict) and author.get("name")],
-            year=_extract_year(str(item.get("pubdate", "") or "")),
-            doi=_extract_doi(str(item.get("elocationid", "") or "")),
-            abstract=str(item.get("source", "") or ""),
-            accessions=[pmid],
-        )
+        results: list[dict[str, Any]] = []
+        for raw_pmid in ids[:limit]:
+            pmid = str(raw_pmid)
+            item = dict(((summary or {}).get("result") or {}).get(pmid) or {})
+            if not item:
+                continue
+            results.append(
+                _resolved_payload(
+                    self,
+                    query,
+                    title=str(item.get("title") or f"PubMed record {pmid}").rstrip("."),
+                    url=f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
+                    authors=[str(author.get("name")) for author in list(item.get("authors", []) or []) if isinstance(author, dict) and author.get("name")],
+                    year=_extract_year(str(item.get("pubdate", "") or "")),
+                    doi=_extract_doi(str(item.get("elocationid", "") or "")),
+                    abstract=str(item.get("source", "") or ""),
+                    accessions=[pmid],
+                    record_key=pmid,
+                )
+            )
+        return results or [_placeholder_payload(self, query)]
 
 
 class EuropePmcConnector(LiteratureConnector):
     def fetch(self, query: str) -> dict[str, Any]:
+        return self.fetch_many(query, max_results=1)[0]
+
+    def fetch_many(self, query: str, max_results: int = 1) -> list[dict[str, Any]]:
+        limit = _result_limit(max_results)
         url = "https://www.ebi.ac.uk/europepmc/webservices/rest/search?" + urllib.parse.urlencode(
-            {"query": query, "format": "json", "pageSize": "1"}
+            {"query": query, "format": "json", "pageSize": str(limit)}
         )
         payload = safe_http_call(http_get_json, url, timeout=10)
         results = list((((payload or {}).get("resultList") or {}).get("result")) or [])
         if not results:
-            return _placeholder_payload(self, query)
-        item = dict(results[0])
-        pmid = str(item.get("pmid") or "").strip()
-        return _resolved_payload(
-            self,
-            query,
-            title=str(item.get("title") or f"Europe PMC evidence for {query}"),
-            url=f"https://europepmc.org/article/MED/{pmid}" if pmid else self.build_url(query),
-            authors=_split_authors(str(item.get("authorString", "") or "")),
-            year=_extract_year(str(item.get("pubYear", "") or "")),
-            doi=str(item.get("doi") or "").strip() or None,
-            abstract=str(item.get("abstractText") or ""),
-            accessions=[pmid] if pmid else [],
-        )
+            return [_placeholder_payload(self, query)]
+        payloads: list[dict[str, Any]] = []
+        for index, raw_item in enumerate(results[:limit], start=1):
+            item = dict(raw_item)
+            pmid = str(item.get("pmid") or "").strip()
+            doi = str(item.get("doi") or "").strip() or None
+            payloads.append(
+                _resolved_payload(
+                    self,
+                    query,
+                    title=str(item.get("title") or f"Europe PMC evidence for {query}"),
+                    url=f"https://europepmc.org/article/MED/{pmid}" if pmid else self.build_url(query),
+                    authors=_split_authors(str(item.get("authorString", "") or "")),
+                    year=_extract_year(str(item.get("pubYear", "") or "")),
+                    doi=doi,
+                    abstract=str(item.get("abstractText") or ""),
+                    accessions=[pmid] if pmid else [],
+                    record_key=pmid or doi or str(index),
+                )
+            )
+        return payloads or [_placeholder_payload(self, query)]
 
 
 class CrossrefConnector(LiteratureConnector):
     def fetch(self, query: str) -> dict[str, Any]:
-        url = "https://api.crossref.org/works?" + urllib.parse.urlencode({"query": query, "rows": "1"})
+        return self.fetch_many(query, max_results=1)[0]
+
+    def fetch_many(self, query: str, max_results: int = 1) -> list[dict[str, Any]]:
+        limit = _result_limit(max_results)
+        url = "https://api.crossref.org/works?" + urllib.parse.urlencode({"query": query, "rows": str(limit)})
         payload = safe_http_call(http_get_json, url, timeout=10)
         items = list(((payload or {}).get("message") or {}).get("items") or [])
         if not items:
-            return _placeholder_payload(self, query)
-        item = dict(items[0])
-        doi = str(item.get("DOI") or "").strip() or None
-        year_parts = (((item.get("published-print") or item.get("published-online") or item.get("issued") or {}).get("date-parts")) or [[None]])[0]
-        return _resolved_payload(
-            self,
-            query,
-            title=str((item.get("title") or [f"Crossref evidence for {query}"])[0]),
-            url=str(item.get("URL") or (f"https://doi.org/{doi}" if doi else self.build_url(query))),
-            authors=_crossref_authors(list(item.get("author", []) or [])),
-            year=int(year_parts[0]) if year_parts and year_parts[0] else None,
-            doi=doi,
-            abstract=str(item.get("abstract") or ""),
-        )
+            return [_placeholder_payload(self, query)]
+        payloads: list[dict[str, Any]] = []
+        for index, raw_item in enumerate(items[:limit], start=1):
+            item = dict(raw_item)
+            doi = str(item.get("DOI") or "").strip() or None
+            year_parts = (((item.get("published-print") or item.get("published-online") or item.get("issued") or {}).get("date-parts")) or [[None]])[0]
+            payloads.append(
+                _resolved_payload(
+                    self,
+                    query,
+                    title=str((item.get("title") or [f"Crossref evidence for {query}"])[0]),
+                    url=str(item.get("URL") or (f"https://doi.org/{doi}" if doi else self.build_url(query))),
+                    authors=_crossref_authors(list(item.get("author", []) or [])),
+                    year=int(year_parts[0]) if year_parts and year_parts[0] else None,
+                    doi=doi,
+                    abstract=str(item.get("abstract") or ""),
+                    record_key=doi or str(index),
+                )
+            )
+        return payloads or [_placeholder_payload(self, query)]
 
 
 class OpenAlexConnector(LiteratureConnector):
     def fetch(self, query: str) -> dict[str, Any]:
-        url = "https://api.openalex.org/works?" + urllib.parse.urlencode({"search": query, "per-page": "1"})
+        return self.fetch_many(query, max_results=1)[0]
+
+    def fetch_many(self, query: str, max_results: int = 1) -> list[dict[str, Any]]:
+        limit = _result_limit(max_results)
+        url = "https://api.openalex.org/works?" + urllib.parse.urlencode({"search": query, "per-page": str(limit)})
         payload = safe_http_call(http_get_json, url, timeout=10)
         results = list((payload or {}).get("results") or [])
         if not results:
-            return _placeholder_payload(self, query)
-        item = dict(results[0])
-        doi = str(item.get("doi") or "").replace("https://doi.org/", "").strip() or None
-        return _resolved_payload(
-            self,
-            query,
-            title=str(item.get("title") or f"OpenAlex evidence for {query}"),
-            url=str(item.get("id") or self.build_url(query)),
-            authors=_openalex_authors(list(item.get("authorships", []) or [])),
-            year=None if item.get("publication_year") is None else int(item["publication_year"]),
-            doi=doi,
-            abstract=_openalex_abstract(item.get("abstract_inverted_index")),
-        )
+            return [_placeholder_payload(self, query)]
+        payloads: list[dict[str, Any]] = []
+        for index, raw_item in enumerate(results[:limit], start=1):
+            item = dict(raw_item)
+            doi = str(item.get("doi") or "").replace("https://doi.org/", "").strip() or None
+            record_id = str(item.get("id") or "").strip()
+            payloads.append(
+                _resolved_payload(
+                    self,
+                    query,
+                    title=str(item.get("title") or f"OpenAlex evidence for {query}"),
+                    url=record_id or self.build_url(query),
+                    authors=_openalex_authors(list(item.get("authorships", []) or [])),
+                    year=None if item.get("publication_year") is None else int(item["publication_year"]),
+                    doi=doi,
+                    abstract=_openalex_abstract(item.get("abstract_inverted_index")),
+                    record_key=doi or record_id or str(index),
+                )
+            )
+        return payloads or [_placeholder_payload(self, query)]
 
 
 def build_literature_connectors() -> list[LiteratureConnector]:
@@ -234,8 +280,12 @@ def build_literature_connectors() -> list[LiteratureConnector]:
     ]
 
 
-def fetch_literature_sources(query: str) -> list[SourceRecord]:
-    return [connector.to_source_record(connector.fetch(query)) for connector in build_literature_connectors()]
+def fetch_literature_sources(query: str, *, max_results_per_connector: int = 3) -> list[SourceRecord]:
+    sources: list[SourceRecord] = []
+    for connector in build_literature_connectors():
+        for payload in connector.fetch_many(query, max_results=max_results_per_connector):
+            sources.append(connector.to_source_record(payload))
+    return sources
 
 
 def _placeholder_payload(connector: LiteratureConnector, query: str) -> dict[str, Any]:
@@ -274,10 +324,11 @@ def _resolved_payload(
     doi: str | None = None,
     abstract: str = "",
     accessions: list[str] | None = None,
+    record_key: str | None = None,
 ) -> dict[str, Any]:
     snippet = re.sub(r"\s+", " ", abstract).strip()[:280] if abstract else connector._build_summary(query)
     return {
-        "source_id": _source_id(connector.name, query),
+        "source_id": _source_id(connector.name, f"{query}:{record_key}") if record_key else _source_id(connector.name, query),
         "provider": connector.provider,
         "database_name": connector.name,
         "title": title,
@@ -301,6 +352,14 @@ def _resolved_payload(
             "accessions": [item for item in list(accessions or []) if item],
         },
     }
+
+
+def _result_limit(max_results: int) -> int:
+    try:
+        value = int(max_results)
+    except (TypeError, ValueError):
+        value = 1
+    return max(1, min(value, 10))
 
 
 def _extract_year(value: str) -> int | None:

@@ -427,7 +427,7 @@ class ControllerWorkflowTests(unittest.TestCase):
             settings = Settings(
                 pipeline=PipelineSettings(output_root=tempdir, workflow_root=tempdir, default_agent="hermes"),
                 retrieval=RetrievalSettings(enabled=False, remote_fallback=False),
-                blast=BlastSettings(enabled=True, database_root=str(root / "blast")),
+                blast=BlastSettings(enabled=True, database_root=str(root / "blast"), remote_mode="never"),
                 domains=DomainSettings(enabled=False),
                 alignment=AlignmentSettings(enabled=False),
             )

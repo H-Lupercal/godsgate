@@ -95,7 +95,7 @@ def _run_case(output_root: Path, case: dict[str, Any], *, smoke: bool) -> dict[s
         commands.append({"label": "smoke", "argv": [], "exit_code": 0, "skipped": True})
     else:
         for index, spec in enumerate(list(case["commands"])):
-            command = _build_command(spec, str(case["question"]))
+            command = _build_command(_prepare_command_spec(case_dir, case, spec), str(case["question"]))
             result = _run_command(case_dir, f"command_{index + 1}", command)
             commands.append(result)
             if result.get("selected_output_dir_name"):
@@ -116,6 +116,31 @@ def _run_case(output_root: Path, case: dict[str, Any], *, smoke: bool) -> dict[s
     }
     (case_dir / "case_result.json").write_text(json.dumps(case_result, indent=2), encoding="utf-8")
     return case_result
+
+
+def _prepare_command_spec(case_dir: Path, case: dict[str, Any], spec: list[str]) -> list[str]:
+    if str(case.get("slug")) != "bulk-rnaseq" or spec[0] != "research-paper" or "--count-matrix" in spec:
+        return list(spec)
+    input_dir = case_dir / "inputs"
+    input_dir.mkdir(parents=True, exist_ok=True)
+    count_matrix = input_dir / "bulk_rnaseq_counts.tsv"
+    sample_sheet = input_dir / "bulk_rnaseq_samples.tsv"
+    count_matrix.write_text(
+        "gene_id\tcontrol_1\tcontrol_2\tstress_1\tstress_2\n"
+        "GeneA\t10\t12\t30\t28\n"
+        "GeneB\t40\t42\t8\t10\n"
+        "GeneC\t18\t20\t21\t19\n",
+        encoding="utf-8",
+    )
+    sample_sheet.write_text(
+        "sample_id\tcondition\n"
+        "control_1\tcontrol\n"
+        "control_2\tcontrol\n"
+        "stress_1\tstress\n"
+        "stress_2\tstress\n",
+        encoding="utf-8",
+    )
+    return [*spec, "--count-matrix", str(count_matrix), "--sample-sheet", str(sample_sheet), "--contrasts", "stress:control"]
 
 
 def _build_command(spec: list[str], question: str) -> list[str]:

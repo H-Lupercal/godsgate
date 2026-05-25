@@ -467,7 +467,16 @@ class RetrievalRouterTests(unittest.TestCase):
                 metadata={},
             )
 
-            record = orchestrator.fetch_gene_symbol("TP53", "Homo_sapiens")
+            def _disallowed_ensembl(gene_symbol: str, organism: str = "Homo_sapiens") -> SequenceRecord:
+                raise AssertionError("Ensembl should not be called when sources exclude it")
+
+            def _disallowed_uniprot(gene_symbol: str, organism: str = "Homo_sapiens") -> SequenceRecord:
+                raise AssertionError("UniProt should not be called when sources exclude it")
+
+            orchestrator.ensembl.fetch_gene_symbol = _disallowed_ensembl  # type: ignore[method-assign]
+            orchestrator.uniprot.fetch_gene_symbol = _disallowed_uniprot  # type: ignore[method-assign]
+
+            record = orchestrator.fetch_gene_symbol("TP53", "Homo_sapiens", sources=["ncbi"])
             self.assertIsNotNone(record)
             self.assertEqual(record.source, "NCBI")
             self.assertIn("database_router", record.metadata)

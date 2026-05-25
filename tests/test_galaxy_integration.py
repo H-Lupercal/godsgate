@@ -3,10 +3,11 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from bioagent.config import GalaxyServerSettings, GalaxySettings, Settings
-from bioagent.integrations.galaxy import GalaxyClient, GalaxyService
+from bioagent.integrations.galaxy import GalaxyClient, GalaxyIntegrationError, GalaxyService
 
 
 class GalaxyIntegrationTests(unittest.TestCase):
@@ -30,16 +31,23 @@ class GalaxyIntegrationTests(unittest.TestCase):
             self.assertEqual(handle.state, "queued")
             self.assertTrue(str(handle.output_path).endswith(".json"))
 
-    def test_service_resolves_requested_profile(self) -> None:
+    def test_service_rejects_non_base_requested_profile(self) -> None:
         settings = Settings()
-        settings.galaxy_servers["microbiology"].enabled = True
-        settings.galaxy_servers["microbiology"].api_key = "token"
         service = GalaxyService(settings)
 
-        server_name, client = service.client_for(requested="microbiology")
+        with self.assertRaises(GalaxyIntegrationError):
+            service.client_for(requested="microbiology")
 
-        self.assertEqual(server_name, "microbiology")
-        self.assertEqual(client.settings.url, "https://microbiology.usegalaxy.org")
+    def test_service_routes_planner_selected_profile_to_base_server(self) -> None:
+        settings = Settings()
+        settings.galaxy_servers["base"].enabled = True
+        settings.galaxy_servers["base"].api_key = "token"
+        service = GalaxyService(settings)
+
+        server_name, client = service.client_for(planner_selected="microbiology")
+
+        self.assertEqual(server_name, "base")
+        self.assertEqual(client.settings.url, "https://usegalaxy.org")
 
     def test_workflow_compatibility_uses_workflow_mappings(self) -> None:
         client = GalaxyClient(GalaxyServerSettings(enabled=True, api_key="token", workflow_mappings={"bulk_rnaseq_count_matrix": {"workflow_id": "wf-1"}}))
@@ -49,6 +57,22 @@ class GalaxyIntegrationTests(unittest.TestCase):
 
         self.assertTrue(compatibility["ok"])
         self.assertEqual(compatibility["workflow_id"], "wf-1")
+
+    def test_legacy_galaxy_config_preserves_default_workflow_mappings_on_base_server(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            config_path = Path(tempdir) / "system.toml"
+            config_path.write_text(
+                "[galaxy]\n"
+                "enabled = true\n"
+                "base_url = \"https://usegalaxy.org\"\n"
+                "api_key = \"token\"\n",
+                encoding="utf-8",
+            )
+
+            settings = Settings.load(config_path)
+
+        self.assertIn("bulk_rnaseq_count_matrix", settings.galaxy_servers["base"].workflow_mappings)
+        self.assertEqual(settings.galaxy_servers["base"].workflow_mappings["bulk_rnaseq_count_matrix"]["workflow_id"], "bulk_rnaseq_count_matrix")
 
     def test_discover_workflow_candidates_normalizes_summary_and_details(self) -> None:
         client = GalaxyClient(GalaxyServerSettings(enabled=True, api_key="token", workflow_mappings={"bulk_rnaseq_count_matrix": {"workflow_id": "wf-1"}}))

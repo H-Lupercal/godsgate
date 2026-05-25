@@ -142,6 +142,9 @@ class BlastSettings:
     parallel_variants: bool = True
     short_query_threshold: int = 30
     short_query_word_size: int = 4
+    remote_fallback: bool = True
+    remote_mode: str = "fallback"  # never | fallback | always
+    remote_timeout_seconds: int = 900
 
 
 @dataclass
@@ -314,30 +317,31 @@ def _default_galaxy_servers() -> dict[str, GalaxyServerSettings]:
     return {
         "base": GalaxyServerSettings(
             url="https://usegalaxy.org",
-            domains=["general_genomics", "rnaseq", "variant_calling", "basic_workflows"],
+            domains=[
+                "general_genomics",
+                "rnaseq",
+                "variant_calling",
+                "basic_workflows",
+                "single_cell_rnaseq",
+                "spatial_omics",
+                "cell_clustering",
+                "marker_gene_analysis",
+                "microbiome",
+                "metagenomics",
+                "microbial_genomics",
+                "taxonomy",
+                "genome_assembly",
+                "genome_annotation",
+                "non_model_organisms",
+                "biodiversity",
+                "microscopy",
+                "image_segmentation",
+                "bioimage_analysis",
+                "phenotyping",
+            ],
             workflow_mappings=_default_galaxy_workflow_map(),
             download_dir="analysis/galaxy/base",
-        ),
-        "singlecell": GalaxyServerSettings(
-            url="https://singlecell.usegalaxy.org",
-            domains=["single_cell_rnaseq", "spatial_omics", "cell_clustering", "marker_gene_analysis"],
-            download_dir="analysis/galaxy/singlecell",
-        ),
-        "microbiology": GalaxyServerSettings(
-            url="https://microbiology.usegalaxy.org",
-            domains=["microbiome", "metagenomics", "microbial_genomics", "taxonomy", "isolate_analysis"],
-            download_dir="analysis/galaxy/microbiology",
-        ),
-        "biodiversity_genomics": GalaxyServerSettings(
-            url="https://biodiversity-genomics.usegalaxy.org",
-            domains=["genome_assembly", "genome_annotation", "non_model_organisms", "biodiversity"],
-            download_dir="analysis/galaxy/biodiversity_genomics",
-        ),
-        "imaging": GalaxyServerSettings(
-            url="https://imaging.usegalaxy.org",
-            domains=["microscopy", "image_segmentation", "bioimage_analysis", "phenotyping"],
-            download_dir="analysis/galaxy/imaging",
-        ),
+        )
     }
 
 
@@ -425,18 +429,9 @@ def _filter_known_keys(model_type, raw: dict) -> dict:
 
 def _load_galaxy_servers(raw: dict | None, legacy: GalaxySettings) -> dict[str, GalaxyServerSettings]:
     seeded = _default_galaxy_servers()
-    loaded: dict[str, GalaxyServerSettings] = {}
-    for server_name, default in seeded.items():
-        payload = dict(default.__dict__)
-        payload.update(_filter_known_keys(GalaxyServerSettings, dict((raw or {}).get(server_name, {}) or {})))
-        loaded[server_name] = GalaxyServerSettings(**payload)
-    for server_name, values in dict(raw or {}).items():
-        if server_name in loaded:
-            continue
-        payload = _filter_known_keys(GalaxyServerSettings, dict(values or {}))
-        if "url" not in payload:
-            payload["url"] = "https://usegalaxy.org"
-        loaded[server_name] = GalaxyServerSettings(**payload)
+    base_payload = dict(seeded["base"].__dict__)
+    base_payload.update(_filter_known_keys(GalaxyServerSettings, dict((raw or {}).get("base", {}) or {})))
+    loaded: dict[str, GalaxyServerSettings] = {"base": GalaxyServerSettings(**base_payload)}
     if raw:
         return loaded
     loaded["base"] = GalaxyServerSettings(
@@ -446,6 +441,10 @@ def _load_galaxy_servers(raw: dict | None, legacy: GalaxySettings) -> dict[str, 
         history_name_prefix=legacy.history_name_prefix,
         domains=list(loaded["base"].domains),
         default_tools=dict(legacy.default_tools),
+        workflow_mappings=dict(legacy.workflow_mappings or loaded["base"].workflow_mappings),
+        dynamic_workflow_discovery=legacy.dynamic_workflow_discovery,
+        minimum_workflow_metadata_score=legacy.minimum_workflow_metadata_score,
+        minimum_workflow_confidence=legacy.minimum_workflow_confidence,
         poll_interval_seconds=legacy.poll_interval_seconds,
         download_dir=legacy.download_dir,
         browser_fallback=legacy.browser_fallback,

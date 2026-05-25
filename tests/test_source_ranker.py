@@ -20,6 +20,31 @@ class SourceRankerTests(unittest.TestCase):
         self.assertEqual(ranked[0].source_tier, "Tier 1")
         self.assertGreater(ranked[0].trust_score, ranked[-1].trust_score)
 
+    def test_ranker_deprioritizes_off_topic_resolved_sources(self) -> None:
+        ranked = rank_sources(
+            [
+                SourceRecord(
+                    source_id="L-offtopic",
+                    url="https://example.com/off-topic",
+                    title="Off topic but reachable",
+                    source_type="paper",
+                    trust_score=0.95,
+                    metadata={"evidence_quality": "resolved_off_topic"},
+                ),
+                SourceRecord(
+                    source_id="L-relevant",
+                    url="https://example.com/relevant",
+                    title="Relevant resolved source",
+                    source_type="paper",
+                    trust_score=0.7,
+                    metadata={"evidence_quality": "resolved"},
+                ),
+            ]
+        )
+
+        self.assertEqual(ranked[0].source_id, "L-relevant")
+        self.assertLess(ranked[1].trust_score, ranked[0].trust_score)
+
 
 if __name__ == "__main__":
     unittest.main()

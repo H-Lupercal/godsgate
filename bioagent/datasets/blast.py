@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-import os
 import shutil
 import subprocess
-from typing import Iterable
+
+from bioagent.integrations.blast import inspect_blast_database
 
 
 class BlastDatasetError(RuntimeError):
@@ -47,6 +47,58 @@ def _existing_db_files(database_root: Path, database: str) -> list[Path]:
     return hits
 
 
+def _removable_db_files(database_root: Path, database: str) -> list[Path]:
+    candidates = {path for path in database_root.glob(f"{database}.*") if path.is_file() or path.is_symlink()}
+    seed_path = database_root / f"{database}_seed.fasta"
+    if seed_path.exists() and (seed_path.is_file() or seed_path.is_symlink()):
+        candidates.add(seed_path)
+    return sorted(candidates)
+
+
+def _publication_ready(metadata: dict[str, object] | None) -> bool:
+    return bool(
+        metadata
+        and metadata.get("query_ready")
+        and str(metadata.get("scientific_quality", "")).lower() == "full"
+        and not metadata.get("looks_like_smoke_test")
+        and not metadata.get("is_tiny")
+    )
+
+
+def _move_database_files_to_backup(database_root: Path, database: str) -> tuple[Path, list[tuple[Path, Path]]]:
+    backup_dir = database_root / f".{database}.preinstall-backup"
+    if backup_dir.exists():
+        shutil.rmtree(backup_dir)
+    backup_dir.mkdir(parents=True)
+    moved: list[tuple[Path, Path]] = []
+    for path in _removable_db_files(database_root, database):
+        backup_path = backup_dir / path.name
+        path.replace(backup_path)
+        moved.append((backup_path, path))
+    return backup_dir, moved
+
+
+def _restore_database_files(database_root: Path, database: str, backup: tuple[Path, list[tuple[Path, Path]]]) -> None:
+    backup_dir, moved = backup
+    moved_names = {target.name for _, target in moved}
+    for path in _removable_db_files(database_root, database):
+        if path.name in moved_names:
+            path.unlink()
+    for backup_path, original_path in moved:
+        if backup_path.exists():
+            backup_path.replace(original_path)
+    if backup_dir.exists():
+        shutil.rmtree(backup_dir)
+
+
+def _discard_backup(backup: tuple[Path, list[tuple[Path, Path]]] | None) -> None:
+    if backup is None:
+        return
+    backup_dir, _ = backup
+    if backup_dir.exists():
+        shutil.rmtree(backup_dir)
+
+
 def blast_dataset_status(database_root: str, database: str) -> BlastDatasetResult:
     root = Path(database_root)
     root.mkdir(parents=True, exist_ok=True)
@@ -81,11 +133,14 @@ def _run_update_blastdb(
     decompress: bool = True,
 ) -> None:
     database_root.mkdir(parents=True, exist_ok=True)
-    # update_blastdb.pl respects the working directory; also supports -out for download destination.
-    command = [update_blastdb, database, "-out", str(database_root)]
+    command = [update_blastdb, database]
     if decompress:
-        command.append("-decompress")
-    subprocess.run(command, check=True, capture_output=True, text=True)
+        command.append("--decompress")
+    try:
+        subprocess.run(command, check=True, capture_output=True, text=True, cwd=str(database_root))
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or exc.stdout or str(exc)).strip()
+        raise BlastDatasetError(f"update_blastdb.pl failed for '{database}': {detail}") from exc
 
 
 def bootstrap_blast_database(
@@ -93,13 +148,20 @@ def bootstrap_blast_database(
     database: str,
     update_blastdb_path: str | None = None,
     decompress: bool = True,
+    force: bool = False,
 ) -> BlastDatasetResult:
     root = Path(database_root)
     root.mkdir(parents=True, exist_ok=True)
 
     existing = _existing_db_files(root, database)
-    if existing:
+    if existing and not force:
         return blast_dataset_status(database_root, database)
+    needs_refresh = False
+    if existing and force:
+        metadata = inspect_blast_database(str(root), database)
+        if _publication_ready(metadata):
+            return blast_dataset_status(database_root, database)
+        needs_refresh = True
 
     update_blastdb = _resolve_update_blastdb_script(update_blastdb_path)
     if not update_blastdb:
@@ -108,7 +170,16 @@ def bootstrap_blast_database(
             "Install BLAST+ tools, or download prebuilt databases manually and place them under the configured blast.database_root."
         )
 
-    _run_update_blastdb(update_blastdb, database, root, decompress=decompress)
+    backup: tuple[Path, list[tuple[Path, Path]]] | None = None
+    if needs_refresh:
+        backup = _move_database_files_to_backup(root, database)
+    try:
+        _run_update_blastdb(update_blastdb, database, root, decompress=decompress)
+    except Exception:
+        if backup is not None:
+            _restore_database_files(root, database, backup)
+        raise
+    _discard_backup(backup)
     return blast_dataset_status(database_root, database)
 
 
@@ -123,4 +194,3 @@ def list_blast_databases(database_root: str) -> list[str]:
         if path.suffix in {".nhr", ".nin", ".nsq", ".phr", ".pin", ".psq"}:
             names.add(path.stem)
     return sorted(names)
-

@@ -7,7 +7,7 @@ It is designed around your target stack:
 - `Hermes` as the primary default agent runtime
 - `OpenClaw` as an alternate supported agent runtime
 - an external Hermes inference service for structured model-assisted tasks
-- optional Galaxy execution through domain-routed Galaxy server profiles such as `usegalaxy.org`, `singlecell.usegalaxy.org`, `microbiology.usegalaxy.org`, `biodiversity-genomics.usegalaxy.org`, and `imaging.usegalaxy.org`, with dynamic workflow discovery plus guarded auto-run
+- optional Galaxy execution through `https://usegalaxy.org`, with dynamic workflow discovery plus guarded auto-run for supported analysis subtypes
 - local bioinformatics tools such as `BLAST+`, `MAFFT`, `Clustal Omega`, and optionally `HMMER`
 
 The repository gives you:
@@ -86,7 +86,7 @@ python3 -m bioagent.cli validate-run outputs/<run-id>
 - routed connector selection for database evidence across gene, sequence, protein, pathway, orthology, interaction, ncRNA, and browser tasks
 - local mirror retrieval with optional remote caching
 - retrieval fallback order: `local mirror -> NCBI -> Ensembl -> UniProt`
-- BLAST program selection and local execution wrappers
+- BLAST program selection with local execution first and NCBI remote BLAST fallback when local `nt`/`nr` are missing or seed-only
 - workflow-driven homology search plans loaded from YAML
 - relaxed-hit fallback when strict filters return no strong evidence
 - hit filtering, ranking, and heuristic classification
@@ -94,7 +94,7 @@ python3 -m bioagent.cli validate-run outputs/<run-id>
 - alignment follow-up on low-confidence runs
 - heuristic function inference with optional Hermes service refinement
 - BioBlend-first Galaxy execution, dynamic published-workflow discovery, and domain-routed server selection for supported external analysis routes when configured
-- literature source collection, source summaries, claims matrix, citation map, contradictions, and evidence graph artifacts
+- multi-result literature source collection with DOI/accession/title deduplication, source diagnostics, source summaries, claims matrix, citation map, contradictions, and evidence graph artifacts
 - Markdown + HTML manuscript compilation with optional DOCX/PDF conversion through `pandoc`
 - validation artifacts including unsupported claims, citation errors, and reproducibility checks
 - frontend/API surfaces for reviewing runs, artifacts, sources, claims, citations, contradictions, and evidence graph inspection through the local backend
@@ -107,6 +107,7 @@ Each research-paper run now centers on these local artifacts:
 
 - `final_research_paper.md`, `final_research_paper.html`, and optional `docx`/`pdf`
 - `evidence/sources.json`
+- `evidence/source_diagnostics.json`
 - `evidence/source_summaries.json`
 - `evidence/claims_matrix.json` and `.csv`
 - `evidence/citation_map.json`
@@ -120,7 +121,7 @@ Each research-paper run now centers on these local artifacts:
 
 ## What You Need To Wire Locally
 
-- local BLAST databases such as `nt` and `nr` for sequence-search capabilities
+- BLAST+ binaries for sequence-search capabilities. Publication-grade local `nt` and `nr` databases are preferred when disk is available, but the default `[blast] remote_mode = "fallback"` uses NCBI remote BLAST for now when local databases are missing, seed-only, or tiny.
 - `hmmscan` + `Pfam-A.hmm` for domain annotation features
 - `mafft` or `clustalo` for alignment follow-up
 - a reachable Hermes inference service configured in `[hermes]` for model-assisted function inference
@@ -132,9 +133,11 @@ Each research-paper run now centers on these local artifacts:
   - `--assembly-fasta` for biodiversity assembly/annotation workflows
   - `--image-input` for imaging workflows
   - repeated `--galaxy-input role=/absolute/path` for generic dynamic Galaxy workflow execution
-- optional fallback workflow mappings in `workflow_mappings.<analysis_type>`; Godsgate now discovers published/importable workflows on the target Galaxy server first, then falls back to configured mappings on uncertainty
+- optional fallback workflow mappings in `workflow_mappings.<analysis_type>`; Godsgate reports static workflow availability in capability metadata, discovers published/importable workflows on the target Galaxy server first, then falls back to configured mappings on uncertainty
 - your exact Hermes or OpenClaw workflow schema if it differs from the example manifests in `configs/`
 
 ## Notes On "Fully Local"
 
 The orchestration, reasoning, state management, and tool execution are local. The frontend is primarily a review/dashboard layer over the local Godsgate API, while database retrieval wrappers are included for public sources and can prefer local mirrors or persist remote results into a local cache tree for lower-network or zero-network workflows.
+
+Remote BLAST fallback is not fully local: it sends sequence queries to NCBI BLAST through the installed BLAST+ `-remote` mode and records `execution_backend: ncbi_remote_blast` in hit provenance.

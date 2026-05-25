@@ -42,6 +42,7 @@
 - Before finishing, run the relevant checks for the files changed.
 - Add or update tests for changed behavior unless the task is explicitly docs/config only.
 - If checks cannot run, state the exact command attempted and why it failed.
+- For the current honest preprint gate branch handoff, read `docs/codex-next-steps.md` before changing validation, execution routing, or manuscript-generation behavior.
 
 ## Safety
 

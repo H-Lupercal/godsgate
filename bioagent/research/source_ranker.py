@@ -81,7 +81,13 @@ def rank_sources(sources: list[SourceRecord]) -> list[SourceRecord]:
             base_score -= 0.22
         elif evidence_quality == "seed_placeholder":
             base_score -= 0.35
-        source.trust_score = max(source.trust_score, min(base_score, 0.99))
+        elif evidence_quality == "resolved_off_topic":
+            base_score -= 0.5
+        adjusted_score = min(base_score, 0.99)
+        if evidence_quality in {"preview_only", "seed_placeholder", "resolved_off_topic"}:
+            source.trust_score = max(0.0, adjusted_score)
+        else:
+            source.trust_score = max(source.trust_score, adjusted_score)
         ranked.append(source)
     ranked.sort(key=lambda item: item.trust_score, reverse=True)
     return ranked

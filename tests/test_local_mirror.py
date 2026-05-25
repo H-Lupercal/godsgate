@@ -143,7 +143,15 @@ class LocalMirrorRetrievalTests(unittest.TestCase):
                 annotations={"header": "NP_000537.3 cellular tumor antigen p53 isoform a [Homo sapiens]", "gene_symbol": "TP53"},
             )
             calls: list[str] = []
-            orchestrator._fetch_via_database_router = lambda raw_input, identifier_kind=IdentifierKind.UNKNOWN: calls.append(raw_input) or expected  # type: ignore[method-assign]
+
+            def _router(raw_input: str, identifier_kind=IdentifierKind.UNKNOWN, allowed_sources=None):
+                calls.append(raw_input)
+                return expected
+
+            orchestrator._fetch_via_database_router = _router  # type: ignore[method-assign]
+            orchestrator.ncbi.fetch_gene_symbol = lambda key, organism: None  # type: ignore[method-assign]
+            orchestrator.ensembl.fetch_gene_symbol = lambda key, organism: None  # type: ignore[method-assign]
+            orchestrator.uniprot.fetch_gene_symbol = lambda key, organism: None  # type: ignore[method-assign]
 
             record = orchestrator.fetch_gene_symbol("TP53", "Homo_sapiens", strategy="remote_first")
 
@@ -179,7 +187,16 @@ class LocalMirrorRetrievalTests(unittest.TestCase):
         )
         orchestrator.ncbi.fetch_gene_symbol = lambda key, organism: expected  # type: ignore[method-assign]
 
-        record = orchestrator.fetch_gene_symbol("TP53", "Homo_sapiens", strategy="local_first")
+        def _disallowed_ensembl(key: str, organism: str) -> SequenceRecord:
+            raise AssertionError("Ensembl should not be called when sources exclude it")
+
+        def _disallowed_uniprot(key: str, organism: str) -> SequenceRecord:
+            raise AssertionError("UniProt should not be called when sources exclude it")
+
+        orchestrator.ensembl.fetch_gene_symbol = _disallowed_ensembl  # type: ignore[method-assign]
+        orchestrator.uniprot.fetch_gene_symbol = _disallowed_uniprot  # type: ignore[method-assign]
+
+        record = orchestrator.fetch_gene_symbol("TP53", "Homo_sapiens", strategy="local_first", sources=["local_mirror", "ncbi"])
 
         self.assertIs(record, expected)
 
@@ -213,7 +230,8 @@ class LocalMirrorRetrievalTests(unittest.TestCase):
             )
 
             record = orchestrator.resolve(
-                PipelineInput(query="ENSG00000141510", kind=QueryKind.ACCESSION, identifier_kind=IdentifierKind.ENSEMBL_GENE)
+                PipelineInput(query="ENSG00000141510", kind=QueryKind.ACCESSION, identifier_kind=IdentifierKind.ENSEMBL_GENE),
+                sources=["ensembl"],
             )
 
             self.assertEqual(record.sequence_type, SequenceType.PROTEIN)
@@ -371,7 +389,10 @@ class LocalMirrorRetrievalTests(unittest.TestCase):
     def test_ensembl_protein_resolution_is_enriched_with_ncbi_metadata(self) -> None:
         orchestrator = RetrievalOrchestrator(
             settings=RetrievalSettings(prefer_local_mirror=False),
-            settings_root=Settings(retrieval=RetrievalSettings(prefer_local_mirror=False), databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            settings_root=Settings(
+                retrieval=RetrievalSettings(prefer_local_mirror=False),
+                databases=DatabaseSettings(enabled=False, route_retrieval=False),
+            ),
             default_organism="Homo_sapiens",
         )
         orchestrator.ncbi.fetch_accession = lambda accession: None  # type: ignore[method-assign]
@@ -409,10 +430,43 @@ class LocalMirrorRetrievalTests(unittest.TestCase):
         self.assertIn("NCBI", record.metadata["metadata_enriched_from"])
         self.assertEqual(entity["canonical_name"], "cellular tumor antigen p53 isoform a")
 
+    def test_normalization_respects_local_mirror_only_source_restriction_for_metadata_enrichment(self) -> None:
+        orchestrator = RetrievalOrchestrator(
+            settings=RetrievalSettings(prefer_local_mirror=True),
+            settings_root=Settings(retrieval=RetrievalSettings(prefer_local_mirror=True), databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            default_organism="Homo_sapiens",
+        )
+        enrichment_calls = {"ncbi": 0}
+        orchestrator.local_mirror.fetch_accession = lambda accession: SequenceRecord(  # type: ignore[method-assign]
+            identifier=accession,
+            sequence="M" * 80,
+            sequence_type=SequenceType.PROTEIN,
+            organism="Homo sapiens",
+            source="local_mirror",
+            annotations={"gene_symbol": "TP53", "protein_name": "TP53-201"},
+        )
+
+        def _ncbi_enrichment(gene_symbol: str, organism: str) -> SequenceRecord:
+            enrichment_calls["ncbi"] += 1
+            raise AssertionError("NCBI enrichment should not run when sources are restricted to local_mirror")
+
+        orchestrator.ncbi.fetch_gene_symbol = _ncbi_enrichment  # type: ignore[method-assign]
+
+        record = orchestrator.resolve(
+            PipelineInput(query="P04637", kind=QueryKind.ACCESSION, identifier_kind=IdentifierKind.UNIPROT_PROTEIN),
+            sources=["local_mirror"],
+        )
+
+        self.assertEqual(record.source, "local_mirror")
+        self.assertEqual(enrichment_calls["ncbi"], 0)
+
     def test_partial_ensembl_gene_name_is_replaced_by_enriched_name(self) -> None:
         orchestrator = RetrievalOrchestrator(
             settings=RetrievalSettings(prefer_local_mirror=False),
-            settings_root=Settings(retrieval=RetrievalSettings(prefer_local_mirror=False), databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            settings_root=Settings(
+                retrieval=RetrievalSettings(prefer_local_mirror=False),
+                databases=DatabaseSettings(enabled=False, route_retrieval=False),
+            ),
             default_organism="Homo_sapiens",
         )
         orchestrator.ncbi.fetch_accession = lambda accession: None  # type: ignore[method-assign]
@@ -449,8 +503,11 @@ class LocalMirrorRetrievalTests(unittest.TestCase):
 
     def test_hbb_refseq_transcript_prefers_clean_canonical_name(self) -> None:
         orchestrator = RetrievalOrchestrator(
-            settings=RetrievalSettings(prefer_local_mirror=False),
-            settings_root=Settings(retrieval=RetrievalSettings(prefer_local_mirror=False), databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            settings=RetrievalSettings(prefer_local_mirror=False, remote_fallback=False),
+            settings_root=Settings(
+                retrieval=RetrievalSettings(prefer_local_mirror=False, remote_fallback=False),
+                databases=DatabaseSettings(enabled=False, route_retrieval=False),
+            ),
             default_organism="Homo_sapiens",
         )
         orchestrator.fetch_accession = lambda accession, identifier_kind=IdentifierKind.UNKNOWN, strategy=None, sources=None: SequenceRecord(  # type: ignore[method-assign]
@@ -470,8 +527,11 @@ class LocalMirrorRetrievalTests(unittest.TestCase):
 
     def test_hla_translation_preserves_full_gene_symbol(self) -> None:
         orchestrator = RetrievalOrchestrator(
-            settings=RetrievalSettings(prefer_local_mirror=False),
-            settings_root=Settings(retrieval=RetrievalSettings(prefer_local_mirror=False), databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            settings=RetrievalSettings(prefer_local_mirror=False, remote_fallback=False),
+            settings_root=Settings(
+                retrieval=RetrievalSettings(prefer_local_mirror=False, remote_fallback=False),
+                databases=DatabaseSettings(enabled=False, route_retrieval=False),
+            ),
             default_organism="Homo_sapiens",
         )
         orchestrator.fetch_accession = lambda accession, identifier_kind=IdentifierKind.UNKNOWN, strategy=None, sources=None: SequenceRecord(  # type: ignore[method-assign]
@@ -490,8 +550,11 @@ class LocalMirrorRetrievalTests(unittest.TestCase):
 
     def test_refseq_nucleotide_normalization_sets_canonical_organism(self) -> None:
         orchestrator = RetrievalOrchestrator(
-            settings=RetrievalSettings(prefer_local_mirror=False),
-            settings_root=Settings(retrieval=RetrievalSettings(prefer_local_mirror=False), databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            settings=RetrievalSettings(prefer_local_mirror=False, remote_fallback=False),
+            settings_root=Settings(
+                retrieval=RetrievalSettings(prefer_local_mirror=False, remote_fallback=False),
+                databases=DatabaseSettings(enabled=False, route_retrieval=False),
+            ),
             default_organism="Homo_sapiens",
         )
         orchestrator.fetch_accession = lambda accession, identifier_kind=IdentifierKind.UNKNOWN, strategy=None, sources=None: SequenceRecord(  # type: ignore[method-assign]
@@ -519,8 +582,11 @@ class LocalMirrorRetrievalTests(unittest.TestCase):
 
     def test_ensembl_gene_normalization_sets_canonical_organism(self) -> None:
         orchestrator = RetrievalOrchestrator(
-            settings=RetrievalSettings(prefer_local_mirror=False),
-            settings_root=Settings(retrieval=RetrievalSettings(prefer_local_mirror=False), databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            settings=RetrievalSettings(prefer_local_mirror=False, remote_fallback=False),
+            settings_root=Settings(
+                retrieval=RetrievalSettings(prefer_local_mirror=False, remote_fallback=False),
+                databases=DatabaseSettings(enabled=False, route_retrieval=False),
+            ),
             default_organism="Homo_sapiens",
         )
         orchestrator.fetch_accession = lambda accession, identifier_kind=IdentifierKind.UNKNOWN, strategy=None, sources=None: SequenceRecord(  # type: ignore[method-assign]
@@ -541,8 +607,11 @@ class LocalMirrorRetrievalTests(unittest.TestCase):
 
     def test_ncbi_protein_accession_sets_canonical_organism(self) -> None:
         orchestrator = RetrievalOrchestrator(
-            settings=RetrievalSettings(prefer_local_mirror=False),
-            settings_root=Settings(retrieval=RetrievalSettings(prefer_local_mirror=False), databases=DatabaseSettings(enabled=False, route_retrieval=False)),
+            settings=RetrievalSettings(prefer_local_mirror=False, remote_fallback=False),
+            settings_root=Settings(
+                retrieval=RetrievalSettings(prefer_local_mirror=False, remote_fallback=False),
+                databases=DatabaseSettings(enabled=False, route_retrieval=False),
+            ),
             default_organism="Homo_sapiens",
         )
         orchestrator.fetch_accession = lambda accession, identifier_kind=IdentifierKind.UNKNOWN, strategy=None, sources=None: SequenceRecord(  # type: ignore[method-assign]

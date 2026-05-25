@@ -49,6 +49,7 @@ def validate_methods(
     *,
     execution_decision: dict[str, object] | None = None,
     analysis_summary: dict[str, object] | None = None,
+    capability_status: dict[str, object] | None = None,
 ) -> dict[str, object]:
     quality_groups = partition_sources_by_quality(sources)
     missing_versions = [
@@ -61,6 +62,19 @@ def validate_methods(
     resolved_source_count = len(quality_groups["resolved"])
     degraded_source_count = len(quality_groups["seed_placeholder"]) + len(quality_groups["preview_only"])
     pipeline_methods_missing: list[str] = []
+    readiness_blockers: list[str] = []
+    decision = dict(execution_decision or {})
+    non_publication_blast_databases = _non_publication_blast_databases(capability_status or {}) if _sequence_branch_requested(decision) else []
+    if non_publication_blast_databases:
+        readiness_blockers.append("non_publication_blast_databases")
+    if (
+        str(decision.get("pipeline_mode", "")).lower() == "always"
+        and str(decision.get("execution_mode", "")).lower() == "literature_only"
+        and not bool(decision.get("needs_pipeline"))
+    ):
+        readiness_blockers.append("pipeline_requested_but_not_executed")
+    if str(decision.get("execution_mode", "")).lower() == "blocked":
+        readiness_blockers.append("pipeline_blocked_missing_prerequisites")
     bulk_rnaseq_pipeline = isinstance(analysis_summary, dict) and analysis_summary.get("analysis_subtype") == "bulk_rnaseq_count_matrix"
     if bulk_rnaseq_pipeline:
         provenance = dict((analysis_summary.get("methods_provenance") or {}) or {})
@@ -78,7 +92,7 @@ def validate_methods(
         if not provenance.get("downloaded_outputs") and not provenance.get("analysis_origin"):
             pipeline_methods_missing.append("analysis_origin")
     return {
-        "passed": (resolved_source_count > 0 or bulk_rnaseq_pipeline) and not pipeline_methods_missing,
+        "passed": (resolved_source_count > 0 or bulk_rnaseq_pipeline) and not pipeline_methods_missing and not readiness_blockers,
         "missing_versions": missing_versions,
         "placeholder_sources": placeholder_sources,
         "preview_sources": preview_sources,
@@ -86,6 +100,10 @@ def validate_methods(
         "resolved_source_count": resolved_source_count,
         "database_result_count": len(database_raw_results),
         "pipeline_methods_missing": pipeline_methods_missing,
+        "readiness_blockers": readiness_blockers,
+        "required_prerequisites": list(decision.get("required_prerequisites", []) or []),
+        "blocking_issues": list(decision.get("blocking_issues", []) or []),
+        "non_publication_blast_databases": non_publication_blast_databases,
     }
 
 
@@ -97,15 +115,39 @@ def validate_evidence_quality(
     groups = partition_sources_by_quality(sources)
     bulk_rnaseq_pipeline = isinstance(analysis_summary, dict) and analysis_summary.get("analysis_subtype") == "bulk_rnaseq_count_matrix"
     resolved_ids = [source.source_id for source in groups["resolved"]]
+    off_topic_ids = [source.source_id for source in groups["resolved_off_topic"]]
     preview_ids = [source.source_id for source in groups["preview_only"]]
     placeholder_ids = [source.source_id for source in groups["seed_placeholder"]]
-    passed = bool(resolved_ids) or bulk_rnaseq_pipeline
+    minimum_relevant_resolved_sources = 3
+    readiness_blockers: list[str] = []
+    if not bulk_rnaseq_pipeline and len(resolved_ids) < minimum_relevant_resolved_sources:
+        readiness_blockers.append("minimum_relevant_resolved_sources")
+    placeholder_dominated = bool(placeholder_ids) and len(placeholder_ids) > len(resolved_ids) and len(placeholder_ids) >= 3
+    if placeholder_dominated and not bulk_rnaseq_pipeline:
+        readiness_blockers.append("placeholder_dominated_evidence")
+    passed = bulk_rnaseq_pipeline or not readiness_blockers
+    if passed:
+        result_mode = "completed"
+    elif not resolved_ids:
+        result_mode = "incomplete_relevant_evidence"
+    elif "minimum_relevant_resolved_sources" in readiness_blockers:
+        result_mode = "insufficient_relevant_evidence"
+    elif "placeholder_dominated_evidence" in readiness_blockers:
+        result_mode = "placeholder_dominated_evidence"
+    else:
+        result_mode = "incomplete_relevant_evidence"
     return {
         "passed": passed,
         "resolved_sources": resolved_ids,
+        "relevant_resolved_sources": resolved_ids,
+        "relevant_resolved_source_count": len(resolved_ids),
+        "minimum_relevant_resolved_sources": minimum_relevant_resolved_sources,
+        "off_topic_resolved_sources": off_topic_ids,
         "preview_sources": preview_ids,
         "placeholder_sources": placeholder_ids,
-        "result_mode": "completed" if passed else "incomplete_placeholder_evidence",
+        "placeholder_dominated": placeholder_dominated,
+        "readiness_blockers": readiness_blockers,
+        "result_mode": result_mode,
     }
 
 
@@ -136,6 +178,7 @@ def validate_results(
 ) -> dict[str, object]:
     text = "\n".join(section.content for section in sections)
     uncited_artifacts = [path for path in figure_paths + table_paths if Path(path).name not in text]
+    scaffold_markers = _manuscript_scaffold_markers(text)
     missing_analysis_artifacts: list[str] = []
     contrast_count = 0
     if isinstance(analysis_summary, dict) and analysis_summary.get("analysis_subtype") == "bulk_rnaseq_count_matrix":
@@ -146,11 +189,12 @@ def validate_results(
                 missing_analysis_artifacts.append(name)
         contrast_count = len(list(((analysis_summary.get("differential_expression") or {}).get("contrasts", []) or [])))
     return {
-        "passed": not uncited_artifacts and bool(sections) and not missing_analysis_artifacts and (contrast_count > 0 or not analysis_summary),
+        "passed": not uncited_artifacts and bool(sections) and not missing_analysis_artifacts and not scaffold_markers and (contrast_count > 0 or not analysis_summary),
         "uncited_artifacts": uncited_artifacts,
         "section_count": len(sections),
         "missing_analysis_artifacts": missing_analysis_artifacts,
         "contrast_count": contrast_count,
+        "scaffold_markers": scaffold_markers,
     }
 
 
@@ -203,7 +247,18 @@ def build_finish_validation_report(
         "style_match": max(0.0, 1.0 - min(float(style_check.get("drift_score", 0.0)) / 10.0, 1.0)),
     }
     passed = all(item["passed"] for item in checks[:-1])
-    if not evidence_check.get("passed"):
+    failed_checks = [str(item["name"]) for item in checks[:-1] if not item["passed"]]
+    readiness_blockers = collect_blocking_reasons(
+        checks,
+        evidence_check=evidence_check,
+        methods_check=methods_check,
+        results_check=results_check,
+    )
+    if failed_checks:
+        summary = "Godsgate did not mark this run preprint-ready. Blocking checks: " + ", ".join(failed_checks) + "."
+        if readiness_blockers:
+            summary += " Blocking reasons: " + ", ".join(readiness_blockers) + "."
+    elif not evidence_check.get("passed"):
         summary = "Godsgate preserved provenance and diagnostics, but the run did not gather enough resolved evidence to justify a grounded manuscript."
     else:
         summary = "Godsgate produced a grounded manuscript package with explicit evidence, citation, methods, results, limitation, and reproducibility checks."
@@ -220,6 +275,8 @@ def write_extended_validation_outputs(
     citation_check: dict[str, object],
     evidence_check: dict[str, object],
     reproducibility_check: dict[str, object],
+    methods_check: dict[str, object] | None = None,
+    results_check: dict[str, object] | None = None,
 ) -> dict[str, str]:
     quality_dir = Path(output_dir) / "quality_checks"
     quality_dir.mkdir(parents=True, exist_ok=True)
@@ -249,6 +306,12 @@ def write_extended_validation_outputs(
                 {
                     "submission_ready": bool(report.passed),
                     "blocking_checks": [item["name"] for item in report.checks if not item["passed"] and item["name"] != "docx_pdf_converter_available"],
+                    "blocking_reasons": collect_blocking_reasons(
+                        report.checks,
+                        evidence_check=evidence_check,
+                        methods_check=methods_check or {},
+                        results_check=results_check or {},
+                    ),
                     "summary": report.summary,
                 }
             ),
@@ -263,3 +326,69 @@ def write_extended_validation_outputs(
         "reproducibility_check": str(reproducibility_path),
         "submission_readiness": str(submission_path),
     }
+
+
+def _non_publication_blast_databases(capability_status: dict[str, object]) -> list[str]:
+    remote_blast = dict(capability_status.get("remote_blast", {}) or {})
+    if remote_blast.get("configured") and remote_blast.get("ready"):
+        return []
+    blocked: list[str] = []
+    for name in ("blast_nt", "blast_nr"):
+        payload = dict(capability_status.get(name, {}) or {})
+        metadata = dict(payload.get("metadata", {}) or {})
+        quality = str(metadata.get("scientific_quality", "")).lower()
+        publication_ready = bool(metadata.get("publication_ready")) if "publication_ready" in metadata else (
+            bool(metadata.get("query_ready"))
+            and quality == "full"
+            and not bool(metadata.get("is_tiny"))
+            and not bool(metadata.get("looks_like_smoke_test"))
+        )
+        if not publication_ready or quality == "seed" or bool(metadata.get("is_tiny")) or bool(metadata.get("looks_like_smoke_test")):
+            blocked.append(name)
+    return blocked
+
+
+def _sequence_branch_requested(decision: dict[str, object]) -> bool:
+    return (
+        str(decision.get("analysis_subtype", "")).lower() == "sequence"
+        or str(decision.get("input_type", "")).lower() in {"sequence", "accession"}
+        or str(decision.get("branch", "")).lower().startswith("sequence_pipeline")
+    )
+
+
+def _manuscript_scaffold_markers(text: str) -> list[str]:
+    markers = [
+        "Required evidence:",
+        "Citations routed to this section:",
+        "Missing information or review notes:",
+        "Establish the biological or computational context and define the research gap.",
+        "Summarize evidence synthesis and any executed pipeline outputs.",
+    ]
+    return [marker for marker in markers if marker in text]
+
+
+def collect_blocking_reasons(
+    checks: list[dict[str, object]],
+    *,
+    evidence_check: dict[str, object],
+    methods_check: dict[str, object],
+    results_check: dict[str, object],
+) -> list[str]:
+    failed_checks = [str(item["name"]) for item in checks if not item["passed"] and item["name"] != "docx_pdf_converter_available"]
+    reasons: list[str] = []
+    reasons.extend(str(item) for item in evidence_check.get("readiness_blockers", []) or [])
+    reasons.extend(str(item) for item in methods_check.get("readiness_blockers", []) or [])
+    reasons.extend(str(item) for item in methods_check.get("pipeline_methods_missing", []) or [])
+    reasons.extend(str(item) for item in methods_check.get("blocking_issues", []) or [])
+    reasons.extend(str(item) for item in methods_check.get("required_prerequisites", []) or [])
+    reasons.extend(str(item) for item in methods_check.get("non_publication_blast_databases", []) or [])
+    reasons.extend(str(item) for item in results_check.get("scaffold_markers", []) or [])
+    if not reasons:
+        reasons.extend(failed_checks)
+    seen: set[str] = set()
+    unique: list[str] = []
+    for reason in reasons:
+        if reason and reason not in seen:
+            unique.append(reason)
+            seen.add(reason)
+    return unique

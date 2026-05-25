@@ -19,7 +19,7 @@ def draft_sections(
     drafts: list[SectionDraft] = []
     figure_paths = figure_paths or []
     for section in manuscript_plan.sections:
-        lines = [f"## {section.name}", "", section.purpose, ""]
+        lines = [f"## {section.name}", ""]
         cited_sources: set[str] = set()
         used_claims: list[str] = []
         for claim_id in section.required_claims:
@@ -35,10 +35,6 @@ def draft_sections(
             suffix = f" [{', '.join(citation_labels)}]" if citation_labels else ""
             lines.append(f"- {claim.claim}{suffix}")
             used_claims.append(claim.claim_id)
-        if section.required_evidence:
-            lines.extend(["", "Required evidence:", *[f"- {item}" for item in section.required_evidence]])
-        if section.required_citations:
-            lines.extend(["", "Citations routed to this section:", *[f"- {item}" for item in section.required_citations]])
         lines.extend(_section_specific_lines(section.name, plan.central_question, pipeline_decision, figure_paths, section.missing_information, analysis_summary))
         drafts.append(
             SectionDraft(
@@ -115,9 +111,9 @@ def _section_specific_lines(
         lines.extend(
             [
                 "",
-                f"In summary, the evidence assembled for {question} supports a structured manuscript output while preserving explicit limitations and next-step uncertainty.",
+                f"In summary, the evidence assembled for {question} supports only the claims and limitations documented in this run.",
             ]
         )
     if missing_information:
-        lines.extend(["", "Missing information or review notes:", *[f"- {item}" for item in missing_information]])
+        lines.extend(["", "Limitations for reviewer attention:", *[f"- {item}" for item in missing_information]])
     return lines

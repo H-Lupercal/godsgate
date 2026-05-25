@@ -1,6 +1,6 @@
 # Galaxy Integration
 
-Godsgate supports a registry of Galaxy server profiles and can route projects to a domain workbench automatically. The primary operating mode is now dynamic workflow discovery with guardrails, with configured mappings kept as a conservative fallback.
+Godsgate targets one Galaxy host: `https://usegalaxy.org`. Domain-specific work still uses dynamic workflow discovery and configured mappings, but all Galaxy-capable branches route through the single `base` server profile.
 
 ## Supported architecture
 
@@ -13,7 +13,7 @@ Godsgate supports a registry of Galaxy server profiles and can route projects to
 
 ## Config
 
-Set `default_galaxy_server` and one or more `[galaxy_servers.<name>]` sections in `configs/system.toml`:
+Set `default_galaxy_server` and `[galaxy_servers.base]` in `configs/system.toml`:
 
 ```toml
 default_galaxy_server = "base"
@@ -23,43 +23,31 @@ enabled = true
 url = "https://usegalaxy.org"
 api_key = "..."
 history_name_prefix = "godsgate"
-domains = ["general_genomics", "rnaseq", "variant_calling", "basic_workflows"]
+domains = ["general_genomics", "rnaseq", "variant_calling", "basic_workflows", "single_cell_rnaseq", "microbiome", "genome_assembly", "microscopy"]
 workflow_mappings = { bulk_rnaseq_count_matrix = { workflow_id = "bulk_rnaseq_count_matrix", selection_keywords = ["bulk rna-seq", "differential expression", "count matrix", "deseq"], preferred_workflow_names = [], minimum_selection_confidence = 0.7, input_roles = { count_matrix = "count_matrix", sample_sheet = "sample_sheet" }, output_roles = { qc_summary = "qc_summary", differential_expression = "differential_expression", enrichment = "enrichment", contrasts = "contrasts" } } }
 dynamic_workflow_discovery = true
 minimum_workflow_metadata_score = 0.6
 minimum_workflow_confidence = 0.7
 browser_fallback = true
-
-[galaxy_servers.singlecell]
-enabled = true
-url = "https://singlecell.usegalaxy.org"
-api_key = "..."
-history_name_prefix = "godsgate"
-domains = ["single_cell_rnaseq", "spatial_omics", "cell_clustering", "marker_gene_analysis"]
-workflow_mappings = { singlecell_count_matrix = { workflow_id = "", selection_keywords = ["single cell", "scrna", "clustering", "marker genes"], preferred_workflow_names = [], minimum_selection_confidence = 0.75, input_roles = { count_matrix = "count_matrix", sample_sheet = "sample_sheet" }, output_roles = { qc_summary = "qc_summary", clusters = "clusters", marker_genes = "marker_genes" } } }
-dynamic_workflow_discovery = true
-browser_fallback = true
 ```
 
-The legacy `[galaxy]` section is still loaded as a compatibility fallback.
+The legacy `[galaxy]` section is still loaded as a compatibility fallback into `galaxy_servers.base`.
 
 ## Routing
 
-Godsgate routes Galaxy-suitable work to these default profiles:
+Godsgate routes all Galaxy-suitable work to `base`:
 
-- `singlecell` for single-cell and spatial omics
-- `microbiology` for microbiome, metagenomics, taxonomy, and isolate workflows
-- `biodiversity_genomics` for genome assembly, annotation, and non-model organism work
-- `imaging` for microscopy, segmentation, and bioimage analysis
-- `base` for general genomics and everything else Galaxy-suitable
+- bulk RNA-seq, single-cell, microbiology, biodiversity-genomics, imaging, and generic Galaxy workflows all use `https://usegalaxy.org`
+- project classification still chooses the analysis subtype and input contract
+- explicit `--galaxy-server base` is accepted; any non-base override is rejected
 
-Use `--galaxy-server <name>` to override the automatic choice.
+Do not configure `singlecell.usegalaxy.org`, `microbiology.usegalaxy.org`, `biodiversity-genomics.usegalaxy.org`, or `imaging.usegalaxy.org` as Godsgate server profiles.
 
 ## Dynamic execution model
 
 For Galaxy-backed work, Godsgate now follows this flow:
 
-1. choose the target Galaxy server from project classification or `--galaxy-server`
+1. choose the `base` Galaxy server
 2. validate the subtype-specific input contract
 3. discover published or importable workflows on that server
 4. filter and heuristic-score candidates by domain, input contract, and metadata completeness
@@ -68,17 +56,18 @@ For Galaxy-backed work, Godsgate now follows this flow:
 7. otherwise fall back to the configured `workflow_mappings.<analysis_type>.workflow_id`
 8. if neither path is safe, block with structured diagnostics
 
-Doctor checks now report both API reachability and workflow catalog readiness per configured server.
+Doctor checks now report API reachability and workflow catalog readiness for `galaxy.base` only.
 
 ## Supported dynamic input contracts
 
 The first dynamic execution classes are:
 
-- `base`: `bulk_rnaseq_count_matrix`, `generic_galaxy_workflow`
-- `singlecell`: `singlecell_count_matrix`
-- `microbiology`: `microbiology_taxonomy_table`
-- `biodiversity_genomics`: `biodiversity_assembly_annotation`
-- `imaging`: `imaging_segmentation`
+- `bulk_rnaseq_count_matrix`
+- `singlecell_count_matrix`
+- `microbiology_taxonomy_table`
+- `biodiversity_assembly_annotation`
+- `imaging_segmentation`
+- `generic_galaxy_workflow`
 
 CLI/runtime inputs for those contracts are:
 
@@ -105,7 +94,7 @@ python -m bioagent.cli research-paper "tomato root RNA-seq drought stress analys
   --contrasts stress:control
 ```
 
-The `base` Galaxy server profile is the default route for this branch unless `--galaxy-server` overrides it.
+The `base` Galaxy server profile is the only route for this branch.
 
 Workflow selection uses a Hermes-first path:
 
@@ -131,4 +120,5 @@ Galaxy-backed runs write:
 - `analysis/dynamic_galaxy_output_manifest.json` for dynamic non-bulk runs
 - selected `server_name`, `server_url`, and tool identifiers in Galaxy job metadata
 - `workflow_selection_mode`, `workflow_selection_confidence`, `workflow_selection_reason`, `workflow_candidates_considered`, `fallback_reason`, `input_role_mapping`, and `output_role_mapping` in execution metadata
+- static `workflow_availability` for configured Galaxy workflow mappings in `environment/capability_status.json`
 - downloaded artifacts under the configured Galaxy download directory

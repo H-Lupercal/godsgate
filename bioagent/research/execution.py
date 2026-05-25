@@ -5,11 +5,11 @@ import json
 import re
 
 from bioagent.config import Settings
-from bioagent.integrations.blast import inspect_blast_database
+from bioagent.integrations.blast import inspect_blast_database, remote_blast_available
 from bioagent.integrations.galaxy import resolve_galaxy_server
 from bioagent.models import ResearchPlan
 from bioagent.pipeline.galaxy_contracts import can_load_dynamic_galaxy_contract
-from bioagent.pipeline.input_parser import parse_input
+from bioagent.pipeline.input_parser import looks_like_sequence, parse_input
 
 
 NONSEQUENCE_BRANCHES = {
@@ -43,6 +43,35 @@ SEQUENCE_CLASSIFICATION_PHRASES = (
     "sequence classification",
 )
 ACCESSION_PATTERN = re.compile(r"\b(?:[A-Z]{1,3}_\d+(?:\.\d+)?|[A-Z]{2,4}\d{5,}(?:\.\d+)?|[A-NR-Z][0-9][A-Z0-9]{3}[0-9])\b")
+GENE_SYMBOL_PATTERN = re.compile(r"\b[A-Z][A-Z0-9-]{1,15}\b")
+GENE_TARGET_EXCLUSIONS = {
+    "BLAST",
+    "CDD",
+    "DNA",
+    "FASTA",
+    "HMMER",
+    "INTERPRO",
+    "MAFFT",
+    "NCBI",
+    "PFAM",
+    "RNA",
+    "RNA-SEQ",
+    "SARS",
+}
+COMPUTATIONAL_PIPELINE_TERMS = (
+    "blast",
+    "alignment",
+    "align",
+    "domain",
+    "homolog",
+    "homology",
+    "sequence retrieval",
+    "sequence similarity",
+    "pipeline",
+    "differential expression",
+    "pathway enrichment",
+    "count matrix",
+)
 
 
 def build_intent_profile(topic: str, runtime_options: dict[str, object] | None = None) -> dict[str, object]:
@@ -127,6 +156,9 @@ def decide_execution_mode(
     normalized = " ".join(topic.split())
     lowered = normalized.lower()
     context_sequence_candidate = _context_sequence_candidate(runtime_options)
+    context_pipeline_target = _context_pipeline_target_candidate(runtime_options)
+    topic_pipeline_target = _topic_pipeline_target_candidate(normalized)
+    embedded_sequence_candidate = _embedded_sequence_candidate(normalized)
     intent_profile = build_intent_profile(topic, runtime_options)
     pipeline_mode = str(intent_profile.get("pipeline_mode", "auto"))
     work_mode = str(intent_profile.get("work_mode", "research_and_pipeline"))
@@ -157,9 +189,33 @@ def decide_execution_mode(
     if wants_research and not pipeline_requested and is_review_request:
         branch_reason = "literature_review_request"
 
-    if pipeline_requested and context_sequence_candidate and missing_sequence_payload:
+    if pipeline_requested and embedded_sequence_candidate:
         blocking = _pipeline_blockers(settings)
-        route = "galaxy_pipeline" if galaxy_ready else "local_pipeline"
+        route = _sequence_pipeline_route(blocking, galaxy_ready)
+        branch = "sequence_pipeline_galaxy" if route == "galaxy_pipeline" else "sequence_pipeline_local"
+        executable = True
+        branch_reason = "embedded_sequence"
+        classification["input_type"] = "sequence"
+        classification["analysis_subtype"] = "sequence"
+        if route == "local_pipeline" and blocking:
+            branch = "blocked"
+            executable = False
+            required_prerequisites = blocking
+    elif pipeline_requested and context_pipeline_target:
+        blocking = _pipeline_blockers(settings)
+        route = _sequence_pipeline_route(blocking, galaxy_ready)
+        branch = "sequence_pipeline_galaxy" if route == "galaxy_pipeline" else "sequence_pipeline_local"
+        executable = True
+        branch_reason = "context_gene_or_accession"
+        classification["input_type"] = "accession" if ACCESSION_PATTERN.search(context_pipeline_target) else "sequence"
+        classification["analysis_subtype"] = "sequence"
+        if route == "local_pipeline" and blocking:
+            branch = "blocked"
+            executable = False
+            required_prerequisites = blocking
+    elif pipeline_requested and context_sequence_candidate:
+        blocking = _pipeline_blockers(settings)
+        route = _sequence_pipeline_route(blocking, galaxy_ready)
         branch = "sequence_pipeline_galaxy" if route == "galaxy_pipeline" else "sequence_pipeline_local"
         executable = True
         branch_reason = "context_sequence_or_accession"
@@ -169,9 +225,21 @@ def decide_execution_mode(
             branch = "blocked"
             executable = False
             required_prerequisites = blocking
+    elif pipeline_requested and classification["input_type"] == "generic_text" and topic_pipeline_target:
+        blocking = _pipeline_blockers(settings)
+        route = _sequence_pipeline_route(blocking, galaxy_ready)
+        branch = "sequence_pipeline_galaxy" if route == "galaxy_pipeline" else "sequence_pipeline_local"
+        executable = True
+        branch_reason = "topic_gene_or_accession"
+        classification["input_type"] = "accession" if ACCESSION_PATTERN.search(topic_pipeline_target) else "sequence"
+        classification["analysis_subtype"] = "sequence"
+        if route == "local_pipeline" and blocking:
+            branch = "blocked"
+            executable = False
+            required_prerequisites = blocking
     elif pipeline_requested and (is_sequence_like or looks_like_single_symbol):
         blocking = _pipeline_blockers(settings)
-        route = "galaxy_pipeline" if galaxy_ready else "local_pipeline"
+        route = _sequence_pipeline_route(blocking, galaxy_ready)
         branch = "sequence_pipeline_galaxy" if route == "galaxy_pipeline" else "sequence_pipeline_local"
         executable = True
         branch_reason = "sequence_like_input"
@@ -205,6 +273,13 @@ def decide_execution_mode(
         required_prerequisites = ["No supported non-sequence pipeline branch is configured for this input type."]
     elif pipeline_requested and classification["input_type"] == "generic_text":
         branch_reason = "forced_godsgate_for_general_request" if pipeline_mode == "always" else "no_computational_trigger"
+        if pipeline_mode == "always" and work_mode == "research_and_pipeline" and _looks_computational_pipeline_request(lowered):
+            branch = "blocked_missing_pipeline_target"
+            route = "local_pipeline"
+            execution_mode = "blocked"
+            executable = False
+            branch_reason = "missing_pipeline_target"
+            required_prerequisites = ["Provide a sequence, accession, gene target, or supported non-sequence input files for forced pipeline execution."]
     if missing_sequence_payload and not context_sequence_candidate and not is_sequence_like and not looks_like_single_symbol:
         branch = "blocked"
         route = "local_pipeline"
@@ -238,7 +313,7 @@ def decide_execution_mode(
         research_mode=research_mode,
         intent_profile=intent_profile,
         result_mode=_initial_result_mode(execution_mode, branch_reason),
-        query_override=context_sequence_candidate,
+        query_override=embedded_sequence_candidate or context_pipeline_target or context_sequence_candidate or topic_pipeline_target,
     )
 
 
@@ -252,18 +327,29 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
     nr_ready = _blast_db_present(blast_root, settings.blast.nr_database)
     nt_metadata = inspect_blast_database(str(blast_root), settings.blast.nt_database) if nt_ready else None
     nr_metadata = inspect_blast_database(str(blast_root), settings.blast.nr_database) if nr_ready else None
+    remote_mode = str(getattr(settings.blast, "remote_mode", "fallback") or "fallback").strip().lower()
+    if remote_mode not in {"never", "fallback", "always"}:
+        remote_mode = "fallback"
+    remote_ready = remote_blast_available(settings.blast)
     statuses = {
         "blast_nt": {
             "configured": settings.blast.enabled,
             "ready": bool(nt_metadata.get("query_ready")) if nt_metadata else nt_ready,
             "database": settings.blast.nt_database,
-            "metadata": _blast_metadata_payload(nt_metadata, nt_ready),
+            "metadata": _blast_metadata_payload(nt_metadata, nt_ready, settings.blast.nt_database, blast_root),
         },
         "blast_nr": {
             "configured": settings.blast.enabled,
             "ready": bool(nr_metadata.get("query_ready")) if nr_metadata else nr_ready,
             "database": settings.blast.nr_database,
-            "metadata": _blast_metadata_payload(nr_metadata, nr_ready),
+            "metadata": _blast_metadata_payload(nr_metadata, nr_ready, settings.blast.nr_database, blast_root),
+        },
+        "remote_blast": {
+            "configured": bool(settings.blast.enabled and remote_mode != "never" and getattr(settings.blast, "remote_fallback", True)),
+            "ready": remote_ready,
+            "mode": remote_mode,
+            "provider": "NCBI BLAST",
+            "databases": {"nt": settings.blast.nt_database, "nr": settings.blast.nr_database},
         },
         "pfam": {"configured": settings.domains.enabled, "ready": pfam_path.exists()},
         "alignment": {"configured": settings.alignment.enabled, "ready": settings.alignment.enabled},
@@ -279,6 +365,7 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
                     "url": server.url,
                     "domains": list(server.domains),
                     "workflow_mappings": sorted(list(server.workflow_mappings)),
+                    "workflow_availability": _workflow_availability_payload(server.workflow_mappings),
                     "dynamic_workflow_discovery": bool(server.dynamic_workflow_discovery),
                     "minimum_workflow_metadata_score": float(server.minimum_workflow_metadata_score),
                     "minimum_workflow_confidence": float(server.minimum_workflow_confidence),
@@ -354,13 +441,20 @@ def write_execution_artifacts(
 def _pipeline_blockers(settings: Settings) -> list[str]:
     blockers: list[str] = []
     blast_root = Path(settings.blast.database_root)
-    if settings.blast.enabled and not _blast_db_present(blast_root, settings.blast.nt_database):
+    remote_ready = remote_blast_available(settings.blast)
+    if settings.blast.enabled and not remote_ready and not _blast_db_present(blast_root, settings.blast.nt_database):
         blockers.append(f"missing BLAST database: {settings.blast.nt_database}")
-    if settings.blast.enabled and not _blast_db_present(blast_root, settings.blast.nr_database):
+    if settings.blast.enabled and not remote_ready and not _blast_db_present(blast_root, settings.blast.nr_database):
         blockers.append(f"missing BLAST database: {settings.blast.nr_database}")
     if settings.domains.enabled and not Path(settings.domains.pfam_database).exists():
         blockers.append("missing Pfam-A.hmm")
     return blockers
+
+
+def _sequence_pipeline_route(local_blockers: list[str], galaxy_ready: bool) -> str:
+    if not local_blockers:
+        return "local_pipeline"
+    return "galaxy_pipeline" if galaxy_ready else "local_pipeline"
 
 
 def _blast_db_present(root: Path, db_name: str) -> bool:
@@ -369,15 +463,51 @@ def _blast_db_present(root: Path, db_name: str) -> bool:
     return any(base.with_suffix(suffix).exists() for suffix in suffixes)
 
 
-def _blast_metadata_payload(metadata: dict[str, object] | None, present: bool) -> dict[str, object]:
+def _blast_metadata_payload(metadata: dict[str, object] | None, present: bool, db_name: str, blast_root: Path) -> dict[str, object]:
     payload = dict(metadata or {})
+    payload.setdefault("database", db_name)
     payload.setdefault("query_ready", present)
     payload.setdefault("scientific_quality", "unknown")
     payload.setdefault("sequence_count", None)
     payload.setdefault("total_bases_or_residues", payload.get("residue_count"))
     payload.setdefault("looks_like_smoke_test", False)
     payload.setdefault("is_tiny", False)
+    payload["publication_ready"] = _blast_publication_ready(payload)
+    payload["install_command"] = f"bioagent datasets blast --database {db_name} --install --force"
+    payload["configured_path"] = str(blast_root / db_name)
     return payload
+
+
+def _blast_publication_ready(metadata: dict[str, object]) -> bool:
+    return bool(
+        metadata.get("query_ready")
+        and str(metadata.get("scientific_quality", "")).lower() == "full"
+        and not metadata.get("looks_like_smoke_test")
+        and not metadata.get("is_tiny")
+    )
+
+
+def _workflow_availability_payload(workflow_mappings: dict[str, dict[str, object]]) -> dict[str, dict[str, object]]:
+    availability: dict[str, dict[str, object]] = {}
+    for analysis_type, raw_mapping in sorted((workflow_mappings or {}).items()):
+        mapping = dict(raw_mapping or {})
+        workflow_id = str(mapping.get("workflow_id") or "").strip()
+        preferred_names = [str(item) for item in list(mapping.get("preferred_workflow_names", []) or []) if str(item).strip()]
+        if workflow_id:
+            selection_mode = "configured_workflow_id"
+        elif preferred_names:
+            selection_mode = "dynamic_preferred_name"
+        else:
+            selection_mode = "unconfigured"
+        availability[str(analysis_type)] = {
+            "configured": bool(workflow_id),
+            "workflow_id": workflow_id,
+            "selection_mode": selection_mode,
+            "description": str(mapping.get("description") or ""),
+            "input_roles": dict(mapping.get("input_roles", {}) or {}),
+            "output_roles": dict(mapping.get("output_roles", {}) or {}),
+        }
+    return availability
 
 
 def _classify_project(normalized: str, lowered: str, parsed) -> dict[str, str]:
@@ -389,10 +519,13 @@ def _classify_project(normalized: str, lowered: str, parsed) -> dict[str, str]:
     elif parsed is not None and parsed.kind.value == "accession":
         input_type = "sequence"
         analysis_subtype = "sequence"
+    elif _embedded_sequence_candidate(normalized):
+        input_type = "sequence"
+        analysis_subtype = "sequence"
     elif any(token in lowered for token in ("fastq", "bam", "vcf")):
         input_type = "reads_or_alignments"
         analysis_subtype = "reads_or_alignments"
-    elif any(token in lowered for token in ("count matrix", "counts matrix", "10x", "scrna", "scRNA".lower(), "spatial transcriptomics")):
+    elif any(token in lowered for token in ("count matrix", "counts matrix", "10x", "scrna", "scRNA".lower(), "spatial transcriptomics")) or _looks_like_rnaseq_execution_request(lowered):
         input_type = "count_matrix"
         analysis_subtype = "bulk_rnaseq_count_matrix"
     elif any(token in lowered for token in ("assembly", "contig", "scaffold", "genome annotation")):
@@ -419,7 +552,7 @@ def _classify_project(normalized: str, lowered: str, parsed) -> dict[str, str]:
     elif input_type == "count_matrix":
         scientific_goal = "general_genomics"
         analysis_subtype = "bulk_rnaseq_count_matrix"
-    if any(token in lowered for token in ("workflow", "galaxy tool", "galaxy workflow")):
+    if "galaxy tool" in lowered or "galaxy workflow" in lowered or (input_type == "generic_text" and "workflow" in lowered):
         analysis_subtype = "generic_galaxy_workflow"
     return {"input_type": input_type, "scientific_goal": scientific_goal, "analysis_subtype": analysis_subtype}
 
@@ -442,8 +575,109 @@ def _context_sequence_candidate(runtime_options: dict[str, object]) -> str | Non
     return None
 
 
+def _context_pipeline_target_candidate(runtime_options: dict[str, object]) -> str | None:
+    context = str(runtime_options.get("context") or runtime_options.get("organism_or_context") or "")
+    return _pipeline_gene_target_candidate(context, include_organism=True)
+
+
+def _topic_pipeline_target_candidate(value: str) -> str | None:
+    return _pipeline_target_candidate(value, include_organism=True)
+
+
+def _pipeline_target_candidate(value: str, *, include_organism: bool) -> str | None:
+    normalized = " ".join(str(value or "").split())
+    if not normalized:
+        return None
+    accession = ACCESSION_PATTERN.search(normalized)
+    if accession:
+        return accession.group(0)
+    gene_symbol = _gene_symbol_candidate(normalized)
+    if not gene_symbol:
+        return None
+    organism = _organism_hint(normalized) if include_organism else None
+    return f"{gene_symbol} [{organism}]" if organism else gene_symbol
+
+
+def _pipeline_gene_target_candidate(value: str, *, include_organism: bool) -> str | None:
+    normalized = " ".join(str(value or "").split())
+    if not normalized:
+        return None
+    gene_symbol = _gene_symbol_candidate(normalized)
+    if not gene_symbol:
+        return None
+    organism = _organism_hint(normalized) if include_organism else None
+    return f"{gene_symbol} [{organism}]" if organism else gene_symbol
+
+
+def _gene_symbol_candidate(value: str) -> str | None:
+    for match in GENE_SYMBOL_PATTERN.finditer(value):
+        raw_token = match.group(0).strip()
+        if raw_token.endswith("-"):
+            continue
+        if raw_token != raw_token.upper():
+            continue
+        token = raw_token.upper()
+        if token in GENE_TARGET_EXCLUSIONS:
+            continue
+        if token.startswith("RNA"):
+            continue
+        if token.startswith("SARS-"):
+            continue
+        if any(char.isdigit() for char in token) or 3 <= len(token) <= 6:
+            return token
+    return None
+
+
+def _organism_hint(value: str) -> str | None:
+    lowered = value.lower()
+    hits: list[str] = []
+    if "homo sapiens" in lowered or "human" in lowered:
+        hits.append("Homo sapiens")
+    if "mus musculus" in lowered or "mouse" in lowered or "murine" in lowered:
+        hits.append("Mus musculus")
+    if "danio rerio" in lowered or "zebrafish" in lowered or "zebra fish" in lowered:
+        hits.append("Danio rerio")
+    if "Homo sapiens" in hits:
+        return "Homo sapiens"
+    if len(set(hits)) == 1:
+        return hits[0]
+    return None
+
+
+def _looks_computational_pipeline_request(lowered: str) -> bool:
+    return any(term in lowered for term in COMPUTATIONAL_PIPELINE_TERMS)
+
+
+def _embedded_sequence_candidate(value: str) -> str | None:
+    for token in re.findall(r"\b[A-Za-z*]{20,}\b", value):
+        if not token.isupper():
+            continue
+        if looks_like_sequence(token):
+            parsed = parse_input(token)
+            if parsed.sequence:
+                return parsed.sequence
+    return None
+
+
+def _looks_like_rnaseq_execution_request(lowered: str) -> bool:
+    has_rnaseq = any(token in lowered for token in ("rna-seq", "rnaseq", "rna seq", "transcriptome", "transcriptomic"))
+    has_analysis = any(
+        token in lowered
+        for token in (
+            "differential expression",
+            "pathway enrichment",
+            "treated",
+            "untreated",
+            "sample",
+            "samples",
+            "count data",
+        )
+    )
+    return has_rnaseq and has_analysis
+
+
 def _selected_galaxy_server(settings: Settings, scientific_goal: str, runtime_options: dict[str, object] | None) -> str:
-    planner_selected = scientific_goal if scientific_goal in settings.galaxy_servers else "base"
+    planner_selected = scientific_goal if scientific_goal != "general" else "base"
     server_name, _ = resolve_galaxy_server(settings, planner_selected=planner_selected, runtime_options=runtime_options)
     return server_name
 
@@ -500,7 +734,7 @@ def _decision(
 
 
 def _initial_result_mode(execution_mode: str, routing_reason: str) -> str:
-    if execution_mode == "blocked" and routing_reason == "missing_sequence_or_accession":
+    if execution_mode == "blocked" and routing_reason in {"missing_sequence_or_accession", "missing_pipeline_target"}:
         return "blocked_missing_input"
     if execution_mode == "blocked":
         return "blocked"
@@ -612,6 +846,8 @@ def _decision_reason(branch: str, routing_reason: str, intent_profile: dict[str,
         if routing_reason == "missing_sequence_or_accession":
             return "This request implies sequence-level analysis, but no raw sequence, FASTA, accession, or single-gene target was provided."
         return "Sequence-like input requires real analysis, but local prerequisites are missing."
+    if branch == "blocked_missing_pipeline_target":
+        return "Forced pipeline execution was requested, but no concrete sequence, accession, gene target, or supported non-sequence input files were provided."
     if branch in {"sequence_pipeline_local", "sequence_pipeline_galaxy"}:
         return "Sequence-like input requires computational analysis."
     if branch == "nonsequence_pipeline_bulk_rnaseq":
