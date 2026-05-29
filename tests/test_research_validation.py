@@ -7,7 +7,16 @@ from bioagent.research.claims import build_claims_matrix
 from bioagent.research.planning import build_research_plan
 from bioagent.research.source_quality import source_evidence_quality
 from bioagent.research.source_relevance import apply_source_relevance, score_source_relevance
-from bioagent.research.validators import build_finish_validation_report, validate_claims, validate_evidence_quality, validate_methods, validate_results
+from bioagent.research.novelty import build_novelty_claims
+from bioagent.research.validators import (
+    build_finish_validation_report,
+    validate_claims,
+    validate_evidence_quality,
+    validate_methods,
+    validate_reproducibility,
+    validate_novelty,
+    validate_results,
+)
 
 
 def _source(source_id: str, *, source_type: str, quality: str, database_name: str = "") -> SourceRecord:
@@ -173,6 +182,49 @@ class ResearchValidationTests(unittest.TestCase):
         self.assertTrue(check["passed"])
         self.assertEqual(check["non_publication_blast_databases"], [])
 
+    def test_synthesis_novelty_passes_with_independent_resolved_sources(self) -> None:
+        sources = [
+            _source("L-pubmed-1", source_type="paper", quality="resolved", database_name="PubMed"),
+            _source("L-europepmc-1", source_type="paper", quality="resolved", database_name="Europe PMC"),
+            _source("D-uniprot-1", source_type="database", quality="resolved", database_name="UniProt"),
+            _source("D-ensembl-1", source_type="database", quality="resolved", database_name="Ensembl"),
+        ]
+
+        claims = build_novelty_claims(
+            "TP53 stress-response pathway synthesis",
+            sources,
+            novelty_mode="synthesis",
+        )
+        check = validate_novelty(
+            claims,
+            sources,
+            novelty_mode="synthesis",
+        )
+
+        self.assertTrue(check["passed"])
+        self.assertEqual(check["novelty_mode"], "synthesis")
+        self.assertEqual(check["supported_novelty_type"], "synthesis_novelty")
+        self.assertEqual(check["supported_claim_count"], 1)
+        self.assertIn("testable", claims[0]["claim"].lower())
+
+    def test_sequence_novelty_blocks_without_completed_similarity_evidence(self) -> None:
+        sources = [
+            _source("L-pubmed-1", source_type="paper", quality="resolved", database_name="PubMed"),
+            _source("D-uniprot-1", source_type="database", quality="resolved", database_name="UniProt"),
+            _source("D-ensembl-1", source_type="database", quality="resolved", database_name="Ensembl"),
+        ]
+
+        check = validate_novelty(
+            [],
+            sources,
+            novelty_mode="sequence",
+            execution_decision={"execution_mode": "local_pipeline", "branch": "sequence_pipeline_local", "analysis_subtype": "sequence"},
+            analysis_summary={"mode": "local_pipeline", "top_hits": [], "errors": []},
+        )
+
+        self.assertFalse(check["passed"])
+        self.assertIn("sequence_similarity_evidence_missing", check["readiness_blockers"])
+
     def test_results_validation_blocks_scaffold_markers_in_final_manuscript(self) -> None:
         sections = [
             SectionDraft(
@@ -186,6 +238,45 @@ class ResearchValidationTests(unittest.TestCase):
         self.assertFalse(check["passed"])
         self.assertIn("Required evidence:", check["scaffold_markers"])
         self.assertIn("Missing information or review notes:", check["scaffold_markers"])
+
+    def test_results_validation_blocks_sequence_novelty_language_without_sequence_backend(self) -> None:
+        sections = [
+            SectionDraft(
+                section_name="Results",
+                content="## Results\n\nThis previously unknown protein is absent from public databases and represents a novel sequence.",
+            )
+        ]
+
+        check = validate_results(
+            sections,
+            [],
+            [],
+            execution_decision={"execution_mode": "local_pipeline", "branch": "sequence_pipeline_local", "analysis_subtype": "sequence"},
+            analysis_summary={"mode": "local_pipeline", "top_hits": [], "errors": []},
+        )
+
+        self.assertFalse(check["passed"])
+        self.assertIn("unsupported_sequence_novelty_language", check["readiness_blockers"])
+
+    def test_reproducibility_check_does_not_require_validation_report_before_it_is_written(self) -> None:
+        with self.subTest("pre_validation_report_artifacts"):
+            import tempfile
+            from pathlib import Path
+
+            with tempfile.TemporaryDirectory() as tempdir:
+                root = Path(tempdir)
+                (root / "evidence").mkdir()
+                (root / "quality_checks").mkdir()
+                (root / "state.json").write_text("{}", encoding="utf-8")
+                (root / "evidence" / "sources.json").write_text("[]", encoding="utf-8")
+                (root / "evidence" / "claims_matrix.json").write_text("[]", encoding="utf-8")
+                (root / "evidence" / "novelty_claims.json").write_text("[]", encoding="utf-8")
+                (root / "evidence" / "citation_map.json").write_text("{}", encoding="utf-8")
+
+                check = validate_reproducibility(root)
+
+                self.assertTrue(check["passed"])
+                self.assertNotIn("validation_report", check["missing"])
 
     def test_finish_validation_summary_names_specific_readiness_blockers(self) -> None:
         relevant = _source("L-crossref-1", source_type="paper", quality="resolved", database_name="Crossref")

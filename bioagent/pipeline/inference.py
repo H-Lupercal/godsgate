@@ -128,7 +128,7 @@ class FunctionInferenceEngine:
         ]
         if summary_downgraded:
             next_steps = [
-                "Install full BLAST databases or rerun in a non-seed environment for stronger homology evidence.",
+                "Use completed remote similarity search, an institutional backend, or a user-provided curated database for stronger homology evidence.",
                 "Retry with a curated identifier if the biological entity is already known.",
                 "Treat current motifs or weak domain cues as provisional only.",
             ]

@@ -48,7 +48,7 @@ Key behaviors now covered:
 - Literature retrieval uses compact derived queries while preserving the original prompt in source metadata.
 - Literature retrieval now requests multiple structured records per supported connector, deduplicates by DOI/accession/title, and writes `evidence/source_diagnostics.json`.
 - Embedded peptide/protein sequence prompts route to sequence analysis.
-- Seed BLAST databases are treated as non-publication-grade for local evidence, and NCBI remote BLAST fallback can satisfy sequence readiness when BLAST+ `-remote` is available.
+- Seed BLAST databases are treated as non-publication-grade for local evidence. NCBI remote BLAST fallback can attempt sequence searches, but completed remote hits are required before sequence-novelty claims are allowed.
 - BLAST doctor/capability metadata now reports `publication_ready`, install hints, configured paths, and sequence/letter counts when available.
 - BLAST capability metadata now reports `remote_blast`; remote hits carry `execution_backend: ncbi_remote_blast` provenance.
 - Galaxy capability metadata now reports static workflow availability for configured workflow mappings.
@@ -88,7 +88,7 @@ No known code blocker remains for the honest preprint gate or the Codex routing/
 Operational or validation work still remains before claiming production-grade preprint output:
 
 1. Start a real Otto service and verify Godsgate can use the fallback path against `/otto/v1/generate`. The current doctor run still reports Hermes inference unavailable at `127.0.0.1:8000`.
-2. Keep NCBI remote BLAST fallback enabled for sequence-paper runs until there is enough disk for publication-grade local `nt` and `nr`. The current local databases are intentionally detected as smoke-test seed databases, but remote BLAST can satisfy the sequence-readiness gate when BLAST+ `-remote` is available.
+2. Keep NCBI remote BLAST fallback enabled for sequence-paper runs, but do not treat availability alone as a substitute for sequence evidence. The current local databases are intentionally detected as smoke-test seed databases; sequence-novelty claims require completed remote hits, an institutional backend, or a user-provided curated database.
 3. Configure working Galaxy network/API access and a real/importable `bulk_rnaseq_count_matrix` workflow if real RNA-seq execution is required. The latest run reached the bulk RNA-seq branch but blocked because the base Galaxy server did not expose workflow `bulk_rnaseq_count_matrix`.
 4. Manually audit retrieved citations before representing any generated output as scientifically correct. Current tests validate gating behavior, source diagnostics, and artifact honesty, not the full truth of every cited paper.
 5. Commit and ship the branch when the user is ready. The working tree contains intentional uncommitted changes for this branch.

@@ -41,6 +41,7 @@ from bioagent.pipeline.hit_analysis import analyze_hits, is_placeholder_blast_hi
 from bioagent.pipeline.input_parser import parse_input
 from bioagent.pipeline.preprocessing import preprocess_sequence
 from bioagent.pipeline.reporting import write_report
+from bioagent.pipeline.retrieval import InvalidIdentifierError, OrganismHintRequiredError
 from bioagent.pipeline.state import StateStore
 from bioagent.research import (
     build_citations,
@@ -48,13 +49,16 @@ from bioagent.research import (
     build_database_evidence_bundle,
     build_database_sources,
     build_literature_sources,
+    build_novelty_claims,
     build_intent_profile,
     build_research_plan,
     decide_pipeline_need,
+    novelty_claim_records,
     rank_sources,
     summarize_sources,
     write_citation_outputs,
     write_claim_outputs,
+    write_novelty_outputs,
     write_source_outputs,
 )
 from bioagent.research.evidence_graph import write_evidence_artifacts
@@ -68,6 +72,7 @@ from bioagent.research.validators import (
     validate_evidence_quality,
     validate_limitations,
     validate_methods,
+    validate_novelty,
     validate_reproducibility,
     validate_results,
     validate_style,
@@ -135,6 +140,8 @@ class WorkflowContext:
     validation_report: PaperValidationReport | None = None
     citation_check: dict[str, object] | None = None
     claim_check: dict[str, object] | None = None
+    novelty_claims: list[dict[str, object]] = field(default_factory=list)
+    novelty_check: dict[str, object] | None = None
     runtime_options: dict[str, object] = field(default_factory=dict)
     intent_profile: dict[str, object] | None = None
     clarification_transcript: list[dict[str, str]] = field(default_factory=list)
@@ -728,9 +735,11 @@ class WorkflowExecutor:
             pipeline_used=bool((context.execution_decision or context.pipeline_decision or {}).get("needs_pipeline")),
             analysis_summary=context.analysis,
         )
+        self._refresh_novelty_claims(context)
         context.citations = build_citations(context.sources, context.claims)
         claim_paths = write_claim_outputs(context.state_store.state.output_dir, context.claims)
         citation_paths = write_citation_outputs(context.state_store.state.output_dir, context.citations)
+        novelty_paths = write_novelty_outputs(context.state_store.state.output_dir, context.novelty_claims)
         evidence_paths = write_evidence_artifacts(
             context.state_store.state.output_dir,
             context.claims,
@@ -739,8 +748,28 @@ class WorkflowExecutor:
         )
         context.state_store.set_context("claims", context.claims)
         context.state_store.set_context("citations", context.citations)
-        context.state_store.set_context("claim_output_paths", {**claim_paths, **citation_paths, **evidence_paths})
+        context.state_store.set_context("novelty_claims", context.novelty_claims)
+        context.state_store.set_context("claim_output_paths", {**claim_paths, **citation_paths, **novelty_paths, **evidence_paths})
         return {"claim_count": len(context.claims), "event_name": "claim_extracted"}
+
+    def _refresh_novelty_claims(self, context: WorkflowContext) -> None:
+        context.novelty_claims = build_novelty_claims(
+            context.raw_input,
+            context.sources,
+            novelty_mode=self._novelty_mode(context),
+            execution_decision=context.execution_decision or context.pipeline_decision,
+            analysis_summary=context.analysis,
+        )
+        base_claims = [claim for claim in context.claims if not claim.claim_id.startswith("N-")]
+        context.claims = base_claims + novelty_claim_records(context.novelty_claims)
+
+    def _novelty_mode(self, context: WorkflowContext) -> str:
+        configured = context.runtime_options.get("novelty_mode")
+        if configured:
+            return str(configured)
+        settings = getattr(self.pipeline, "settings", None)
+        novelty_settings = getattr(settings, "novelty", None)
+        return str(getattr(novelty_settings, "mode", "synthesis") or "synthesis")
 
     def _step_decide_if_pipeline_needed(self, context: WorkflowContext) -> dict[str, object]:
         if context.execution_decision is None:
@@ -784,26 +813,68 @@ class WorkflowExecutor:
         return self._run_sequence_pipeline_branch(context)
 
     def _write_blocked_nonsequence_pipeline_state(self, context: WorkflowContext, branch: str) -> dict[str, object]:
+        return self._write_blocked_pipeline_state(context, branch)
+
+    def _write_blocked_pipeline_state(
+        self,
+        context: WorkflowContext,
+        branch: str,
+        *,
+        required_prerequisites: list[str] | None = None,
+        blocking_issues: list[str] | None = None,
+        route: str | None = None,
+        scientific_goal: object | None = None,
+        analysis_subtype: object | None = None,
+    ) -> dict[str, object]:
         analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
-        required_prerequisites = list((context.execution_decision or {}).get("required_prerequisites", []) or [])
+        decision = dict(context.execution_decision or {})
+        required = [str(item) for item in (required_prerequisites or decision.get("required_prerequisites", []) or []) if str(item)]
+        issues = [str(item) for item in (blocking_issues or decision.get("blocking_issues", []) or required) if str(item)]
+        decision.update(
+            {
+                "execution_mode": "blocked",
+                "executable": False,
+                "needs_pipeline": True,
+                "branch": branch,
+                "route": route or decision.get("route") or "local_pipeline",
+                "required_prerequisites": required,
+                "blocking_issues": issues,
+                "result_mode": "blocked",
+            }
+        )
+        if scientific_goal is not None:
+            decision["scientific_goal"] = scientific_goal
+        if analysis_subtype is not None:
+            decision["analysis_subtype"] = analysis_subtype
+        context.execution_decision = decision
+        context.pipeline_decision = decision
         summary = {
             "skipped": False,
             "mode": "blocked_missing_prerequisites",
             "branch": branch,
-            "route": (context.execution_decision or {}).get("route"),
-            "scientific_goal": (context.execution_decision or {}).get("scientific_goal"),
-            "analysis_subtype": (context.execution_decision or {}).get("analysis_subtype"),
-            "required_prerequisites": required_prerequisites,
-            "blocking_issues": list((context.execution_decision or {}).get("blocking_issues", []) or required_prerequisites),
+            "route": decision.get("route"),
+            "scientific_goal": decision.get("scientific_goal"),
+            "analysis_subtype": decision.get("analysis_subtype"),
+            "required_prerequisites": required,
+            "blocking_issues": issues,
         }
         (analysis_dir / "pipeline_state.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
         (analysis_dir / "report.md").write_text(
             "# Pipeline Blocked\n\n"
             f"- Branch: {branch}\n"
             "- Mode: blocked_missing_prerequisites\n"
-            f"- Required prerequisites: {', '.join(required_prerequisites) if required_prerequisites else 'not recorded'}\n",
+            f"- Required prerequisites: {', '.join(required) if required else 'not recorded'}\n",
             encoding="utf-8",
         )
+        write_execution_artifacts(
+            context.state_store.state.output_dir,
+            execution_decision=decision,
+            capability_status=context.capability_status,
+            galaxy_jobs=context.galaxy_jobs,
+        )
+        context.analysis = summary
+        context.state_store.set_context("pipeline_decision", decision)
+        context.state_store.set_context("execution_decision", decision)
         context.state_store.set_context("analysis_pipeline_summary", summary)
         return {"skipped": False, "mode": "blocked_missing_prerequisites", "branch": branch, "event_name": "pipeline_blocked"}
 
@@ -833,9 +904,26 @@ class WorkflowExecutor:
                 encoding="utf-8",
             )
             return {"skipped": False, "mode": "galaxy_pipeline", "job_id": handle.get("job_id"), "event_name": "pipeline_started"}
-        parsed = parse_input(pipeline_input)
-        record = self.pipeline.retrieval.resolve(parsed, strategy=context.workflow.retrieval.strategy, sources=context.workflow.retrieval.sources)
-        preprocessing = preprocess_sequence(record)
+        try:
+            parsed = parse_input(pipeline_input)
+            record = self.pipeline.retrieval.resolve(parsed, strategy=context.workflow.retrieval.strategy, sources=context.workflow.retrieval.sources)
+            preprocessing = preprocess_sequence(record)
+        except (InvalidIdentifierError, OrganismHintRequiredError, LookupError) as exc:
+            return self._write_blocked_pipeline_state(
+                context,
+                str((context.execution_decision or {}).get("branch") or "sequence_pipeline_local"),
+                required_prerequisites=[str(exc)],
+                blocking_issues=[str(exc)],
+            )
+        except RuntimeError as exc:
+            if "Retrieval is disabled" not in str(exc):
+                raise
+            return self._write_blocked_pipeline_state(
+                context,
+                str((context.execution_decision or {}).get("branch") or "sequence_pipeline_local"),
+                required_prerequisites=[str(exc)],
+                blocking_issues=[str(exc)],
+            )
         hits: list[BlastHit] = []
         errors: list[str] = []
         try:
@@ -862,6 +950,7 @@ class WorkflowExecutor:
             "domains": to_jsonable(domains),
             "errors": errors,
         }
+        context.analysis = summary
         json_path = analysis_dir / "pipeline_state.json"
         md_path = analysis_dir / "report.md"
         json_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
@@ -1040,6 +1129,11 @@ class WorkflowExecutor:
     def _step_draft_sections(self, context: WorkflowContext) -> dict[str, object]:
         if context.research_plan is None:
             context.research_plan = build_research_plan(context.raw_input)
+        self._refresh_novelty_claims(context)
+        context.citations = build_citations(context.sources, context.claims)
+        claim_paths = write_claim_outputs(context.state_store.state.output_dir, context.claims)
+        citation_paths = write_citation_outputs(context.state_store.state.output_dir, context.citations)
+        novelty_paths = write_novelty_outputs(context.state_store.state.output_dir, context.novelty_claims)
         context.manuscript_plan = build_manuscript_plan(context.research_plan, context.claims, context.sources)
         context.section_drafts = draft_sections(
             context.research_plan,
@@ -1057,8 +1151,14 @@ class WorkflowExecutor:
             sections=[section.section_name for section in context.section_drafts],
         )
         context.state_store.set_context("manuscript_plan", context.manuscript_plan)
+        context.state_store.set_context("claims", context.claims)
+        context.state_store.set_context("citations", context.citations)
+        context.state_store.set_context("novelty_claims", context.novelty_claims)
         context.state_store.set_context("section_drafts", context.section_drafts)
-        context.state_store.set_context("claim_output_paths", {**context.state_store.state.context.get("claim_output_paths", {}), **evidence_paths})
+        context.state_store.set_context(
+            "claim_output_paths",
+            {**context.state_store.state.context.get("claim_output_paths", {}), **claim_paths, **citation_paths, **novelty_paths, **evidence_paths},
+        )
         return {"section_count": len(context.section_drafts), "event_name": "section_drafted"}
 
     def _step_style_rewrite(self, context: WorkflowContext) -> dict[str, object]:
@@ -1104,6 +1204,13 @@ class WorkflowExecutor:
         reproducibility_check = validate_reproducibility(context.state_store.state.output_dir)
         style_check = validate_style(context.style_report or {})
         evidence_check = validate_evidence_quality(context.sources, analysis_summary=context.analysis)
+        context.novelty_check = validate_novelty(
+            context.novelty_claims,
+            context.sources,
+            novelty_mode=self._novelty_mode(context),
+            execution_decision=context.execution_decision,
+            analysis_summary=context.analysis,
+        )
         context.validation_report = build_finish_validation_report(
             claim_check=context.claim_check,
             citation_check=context.citation_check or {},
@@ -1113,6 +1220,7 @@ class WorkflowExecutor:
             limitations_check=limitations_check,
             reproducibility_check=reproducibility_check,
             style_check=style_check,
+            novelty_check=context.novelty_check,
             converter_error=None,
             converter_required=self._converter_required(context),
         )
@@ -1126,6 +1234,7 @@ class WorkflowExecutor:
             reproducibility_check=reproducibility_check,
             methods_check=methods_check,
             results_check=results_check,
+            novelty_check=context.novelty_check,
         )
         _update_execution_summary_with_validation(
             context.state_store.state.output_dir,
@@ -1133,9 +1242,11 @@ class WorkflowExecutor:
             evidence_check=evidence_check,
             methods_check=methods_check,
             results_check=results_check,
+            novelty_check=context.novelty_check,
         )
         context.state_store.set_context("claim_check", context.claim_check)
         context.state_store.set_context("evidence_check", evidence_check)
+        context.state_store.set_context("novelty_check", context.novelty_check)
         context.state_store.set_context("validation_paths", {**validation_paths, **extended_paths})
         context.paper_outputs["submission_ready"] = bool(context.validation_report.passed)
         context.paper_outputs["execution_mode"] = str((context.execution_decision or {}).get("execution_mode", "literature_only"))
@@ -1173,6 +1284,13 @@ class WorkflowExecutor:
             reproducibility_check = validate_reproducibility(context.state_store.state.output_dir)
             style_check = validate_style(context.style_report or {})
             evidence_check = validate_evidence_quality(context.sources, analysis_summary=context.analysis)
+            context.novelty_check = validate_novelty(
+                context.novelty_claims,
+                context.sources,
+                novelty_mode=self._novelty_mode(context),
+                execution_decision=context.execution_decision,
+                analysis_summary=context.analysis,
+            )
             context.validation_report = build_finish_validation_report(
                 claim_check=context.claim_check or {},
                 citation_check=context.citation_check or {},
@@ -1182,6 +1300,7 @@ class WorkflowExecutor:
                 limitations_check=limitations_check,
                 reproducibility_check=reproducibility_check,
                 style_check=style_check,
+                novelty_check=context.novelty_check,
                 converter_error=outputs.get("converter_error"),
                 converter_required=self._converter_required(context),
             )
@@ -1195,6 +1314,7 @@ class WorkflowExecutor:
                 reproducibility_check=reproducibility_check,
                 methods_check=methods_check,
                 results_check=results_check,
+                novelty_check=context.novelty_check,
             )
             _update_execution_summary_with_validation(
                 context.state_store.state.output_dir,
@@ -1202,8 +1322,10 @@ class WorkflowExecutor:
                 evidence_check=evidence_check,
                 methods_check=methods_check,
                 results_check=results_check,
+                novelty_check=context.novelty_check,
             )
             context.state_store.set_context("evidence_check", evidence_check)
+            context.state_store.set_context("novelty_check", context.novelty_check)
         context.paper_outputs.update(outputs)
         context.paper_outputs["submission_ready"] = bool(context.validation_report.passed) if context.validation_report else False
         context.paper_outputs["execution_mode"] = str((context.execution_decision or {}).get("execution_mode", "literature_only"))
@@ -1675,7 +1797,7 @@ class WorkflowExecutor:
             return
         next_steps: list[str] = []
         if evidence_quality.get("smoke_test_environment") or evidence_quality.get("tiny_blast_databases"):
-            next_steps.append("Install full BLAST databases before treating homology results as biologically complete.")
+            next_steps.append("Use completed remote similarity search, an institutional backend, or a user-provided curated database before treating homology results as biologically complete.")
         normalization = (context.record.metadata or {}).get("normalization", {}) if context.record and isinstance(context.record.metadata, dict) else {}
         if isinstance(normalization, dict) and normalization.get("parsed_kind") in {"gene_symbol", "accession"}:
             next_steps.append("Retry with a curated canonical protein accession if you want sequence-first follow-up on a specific product.")
@@ -1753,7 +1875,7 @@ def _blocked_readiness_sections(context: WorkflowContext) -> list[SectionDraft]:
             "",
             "Next steps:",
             "- Add topic-specific resolved evidence before requesting a preprint-style manuscript.",
-            "- Provide real pipeline inputs or install publication-grade databases when computational analysis is required.",
+            "- Provide real pipeline inputs and a completed remote, institutional, or user-provided backend when computational sequence evidence is required.",
             "- Re-run validation after the evidence and execution blockers are cleared.",
         ]
     )
@@ -1767,6 +1889,7 @@ def _update_execution_summary_with_validation(
     evidence_check: dict[str, object],
     methods_check: dict[str, object],
     results_check: dict[str, object],
+    novelty_check: dict[str, object] | None = None,
 ) -> None:
     summary_path = Path(output_dir) / "analysis" / "execution_summary.json"
     if not summary_path.is_file():
@@ -1784,12 +1907,15 @@ def _update_execution_summary_with_validation(
         evidence_check=evidence_check,
         methods_check=methods_check,
         results_check=results_check,
+        novelty_check=novelty_check or {},
     )
     summary["preprint_ready"] = bool(report.passed)
     summary["validation_result_mode"] = "passed" if report.passed else "blocked"
     summary["validation_blocking_reasons"] = blocking_reasons
     if report.passed:
-        summary["result_mode"] = summary.get("execution_result_mode") or summary.get("result_mode")
+        execution_result_mode = summary.get("execution_result_mode") or summary.get("result_mode")
+        summary["result_mode"] = "completed" if execution_result_mode == "validation_blocked" else (execution_result_mode or "completed")
+        summary["blocking_issues"] = []
     else:
         summary["result_mode"] = "validation_blocked"
         existing = [str(item) for item in summary.get("blocking_issues", []) or []]

@@ -313,7 +313,7 @@ class ControllerWorkflowTests(unittest.TestCase):
             self.assertEqual(result["state"].context["alignment_decision"]["reason"], "smoke_test_environment")
             self.assertTrue(
                 result["inference"].recommended_next_steps
-                and result["inference"].recommended_next_steps[0].startswith("Install full BLAST databases")
+                and result["inference"].recommended_next_steps[0].startswith("Use completed remote similarity search")
             )
             self.assertFalse(any("alignment" in step.lower() for step in result["inference"].recommended_next_steps[:1]))
             self.assertEqual(result["state"].context["stop_reason"], "stalled_environment_limited")

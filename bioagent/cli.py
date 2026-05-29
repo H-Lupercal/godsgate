@@ -395,6 +395,12 @@ def _add_paper_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--paper-format", default="md,html", help="Comma-separated paper formats (md,html,docx,pdf).")
     parser.add_argument("--citation-style", default="apa", choices=("apa", "nature", "cell", "mla"))
     parser.add_argument("--target-length", default="standard", choices=("short", "standard", "full"))
+    parser.add_argument(
+        "--novelty-mode",
+        default=None,
+        choices=("synthesis", "sequence", "off"),
+        help="Novelty gate to apply: synthesis is laptop-friendly; sequence requires completed similarity evidence.",
+    )
     parser.add_argument("--include-supplement", action="store_true", default=True, help="Generate supplementary files.")
     parser.add_argument("--include-repo-export", action="store_true", help="Generate repo_export/ scaffolding.")
     parser.add_argument("--human-review-gates", action="store_true", help="Enable explicit review checkpoints.")
@@ -448,6 +454,7 @@ def _paper_runtime_options(args: argparse.Namespace) -> dict[str, object]:
         "allow_code_generation": bool(args.allow_code_generation),
         "citation_style": args.citation_style,
         "target_length": args.target_length,
+        "novelty_mode": args.novelty_mode,
         "paper_format": args.paper_format,
         "include_supplement": bool(args.include_supplement),
         "include_repo_export": bool(args.include_repo_export),

@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from bioagent.app.main import _runtime_options_from_payload
 from bioagent.app.store import ResearchRunStore
 
 
@@ -51,6 +52,31 @@ class FrontendSupportTests(unittest.TestCase):
             self.assertTrue(detail["artifacts"]["unsupported_claims"].endswith("unsupported_claims.json"))
             self.assertTrue(detail["artifacts"]["evidence_quality"].endswith("evidence_quality.json"))
             self.assertEqual(store.get_events("run-123")[0]["event"], "paper_compiled")
+
+    def test_api_runtime_options_map_organism_hint_to_context(self):
+        options = _runtime_options_from_payload(
+            {
+                "topic": "Build a TP53 paper",
+                "organism_hint": "Homo sapiens",
+                "pipeline_mode": "always",
+                "research_mode": "always",
+            }
+        )
+
+        self.assertEqual(options["context"], "Homo sapiens")
+        self.assertEqual(options["pipeline_mode"], "always")
+        self.assertEqual(options["research_mode"], "always")
+
+    def test_api_runtime_options_keep_explicit_context_over_organism_hint(self):
+        options = _runtime_options_from_payload(
+            {
+                "topic": "Build a TP53 paper",
+                "context": "Use TP53 [Mus musculus]",
+                "organism_hint": "Homo sapiens",
+            }
+        )
+
+        self.assertEqual(options["context"], "Use TP53 [Mus musculus]")
 
 
 if __name__ == "__main__":

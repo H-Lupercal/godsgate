@@ -10,8 +10,8 @@ from unittest.mock import patch
 from bioagent.config import AlignmentSettings, BlastSettings, DomainSettings, PipelineSettings, RetrievalSettings, Settings
 from bioagent.controller import AutonomousBioPipeline
 from bioagent.integrations.galaxy import GalaxyIntegrationError
-from bioagent.models import BlastHit, SequenceRecord, SequenceType
-from bioagent.workflow.executor import WorkflowContext, WorkflowExecutor
+from bioagent.models import BlastHit, PaperValidationReport, SequenceRecord, SequenceType
+from bioagent.workflow.executor import WorkflowContext, WorkflowExecutor, _update_execution_summary_with_validation
 
 
 class ResearchWorkflowExecutorTests(unittest.TestCase):
@@ -73,10 +73,12 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertTrue((output_dir / "evidence" / "citation_map.json").is_file())
             self.assertTrue((output_dir / "evidence" / "evidence_graph.json").is_file())
             self.assertTrue((output_dir / "evidence" / "contradictions.json").is_file())
+            self.assertTrue((output_dir / "evidence" / "novelty_claims.json").is_file())
             self.assertTrue((output_dir / "quality_checks" / "final_validation_report.md").is_file())
             self.assertTrue((output_dir / "quality_checks" / "unsupported_claims.json").is_file())
             self.assertTrue((output_dir / "quality_checks" / "citation_errors.json").is_file())
             self.assertTrue((output_dir / "quality_checks" / "evidence_quality.json").is_file())
+            self.assertTrue((output_dir / "quality_checks" / "novelty_readiness.json").is_file())
             self.assertTrue((output_dir / "quality_checks" / "reproducibility_check.json").is_file())
             self.assertTrue((output_dir / "quality_checks" / "submission_readiness.json").is_file())
             self.assertTrue((output_dir / "analysis" / "workflow_decisions.json").is_file())
@@ -134,8 +136,39 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
 
             output_dir = Path(result["state"].output_dir)
             pipeline_state = json.loads((output_dir / "analysis" / "pipeline_state.json").read_text(encoding="utf-8"))
+            submission_readiness = json.loads((output_dir / "quality_checks" / "submission_readiness.json").read_text(encoding="utf-8"))
             self.assertFalse(pipeline_state.get("skipped", False))
             self.assertEqual(pipeline_state.get("mode"), "local_pipeline")
+            self.assertIn("results_consistent", submission_readiness.get("blocking_checks", []))
+            self.assertIn("sequence_similarity_evidence_missing", submission_readiness.get("blocking_reasons", []))
+
+    def test_research_paper_missing_organism_hint_blocks_instead_of_crashing(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            settings = Settings(
+                pipeline=PipelineSettings(output_root=tempdir, workflow_root="configs", default_agent="hermes"),
+                retrieval=RetrievalSettings(enabled=False, remote_fallback=False),
+                blast=BlastSettings(enabled=False),
+                domains=DomainSettings(enabled=False),
+                alignment=AlignmentSettings(enabled=False),
+            )
+            pipeline = AutonomousBioPipeline(settings)
+
+            result = pipeline.run(
+                "Build a preprint-level synthesis around TP53, metabolic stress, ferroptosis, and p53-dependent tumor suppression.",
+                agent_name="hermes",
+                workflow_path="configs/hermes_research_paper_workflow.yaml",
+                runtime_options={"work_mode": "research_and_pipeline", "pipeline_mode": "always", "research_mode": "always", "paper_format": "md"},
+            )
+
+            output_dir = Path(result["state"].output_dir)
+            pipeline_state = json.loads((output_dir / "analysis" / "pipeline_state.json").read_text(encoding="utf-8"))
+            submission_readiness = json.loads((output_dir / "quality_checks" / "submission_readiness.json").read_text(encoding="utf-8"))
+            manuscript = (output_dir / "final_research_paper.md").read_text(encoding="utf-8")
+
+            self.assertEqual(pipeline_state.get("mode"), "blocked_missing_prerequisites")
+            self.assertIn("TP53", " ".join(pipeline_state.get("required_prerequisites", [])))
+            self.assertFalse(submission_readiness["submission_ready"])
+            self.assertTrue(manuscript.startswith("# Preprint Readiness Blocked"))
 
     def test_research_paper_uses_context_accession_for_sequence_pipeline(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
@@ -185,6 +218,43 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertEqual(decisions["query_override"], "YP_009724390.1")
             self.assertEqual(pipeline_state["record"]["identifier"], "YP_009724390.1")
             self.assertTrue((output_dir / "final_research_paper.md").is_file())
+
+    def test_passing_validation_update_clears_stale_blocking_issues(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            root = Path(tempdir)
+            analysis_dir = root / "analysis"
+            analysis_dir.mkdir()
+            summary_path = analysis_dir / "execution_summary.json"
+            summary_path.write_text(
+                json.dumps(
+                    {
+                        "execution_mode": "literature_only",
+                        "result_mode": "validation_blocked",
+                        "blocking_issues": ["reproducibility_complete"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            report = PaperValidationReport(
+                passed=True,
+                checks=[{"name": "resolved_evidence_present", "passed": True}],
+                score={},
+                summary="ready",
+            )
+
+            _update_execution_summary_with_validation(
+                root,
+                report=report,
+                evidence_check={"passed": True},
+                methods_check={"passed": True},
+                results_check={"passed": True},
+                novelty_check={"passed": True},
+            )
+
+            updated = json.loads(summary_path.read_text(encoding="utf-8"))
+            self.assertTrue(updated["preprint_ready"])
+            self.assertEqual(updated["validation_blocking_reasons"], [])
+            self.assertEqual(updated["blocking_issues"], [])
 
     def test_research_paper_workflow_marks_blocked_when_pipeline_is_required_but_local_dbs_are_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:

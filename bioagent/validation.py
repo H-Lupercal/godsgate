@@ -107,21 +107,21 @@ def _check_blast(settings: Settings) -> list[EnvironmentCheck]:
                     detail = (
                         f"Detected smoke-test seed BLAST files for '{db_name}' under {blast_root} "
                         f"({metadata_payload.get('sequence_count')} sequences; {metadata_payload.get('total_bases_or_residues')} total letters). "
-                        "NCBI remote BLAST fallback is available and will be used for publication-grade sequence searches until a real local database is installed."
+                        "NCBI remote BLAST fallback is available; completed remote hits are still required before sequence-novelty claims are allowed."
                     )
                 else:
                     status = "warning"
                     detail = (
                         f"Detected BLAST database files for '{db_name}' under {blast_root}; local BLAST is query-ready but only backed by a smoke-test seed database "
                         f"({metadata_payload.get('sequence_count')} sequences; {metadata_payload.get('total_bases_or_residues')} total letters). "
-                        "Homology runs will execute, but biological evidence will remain incomplete until a real database is installed."
+                        "Homology runs will execute, but biological evidence remains incomplete without completed remote, institutional, or user-provided database evidence."
                     )
             elif metadata_payload.get("is_tiny"):
                 if remote_ready:
                     detail = (
                         f"Detected tiny local BLAST files for '{db_name}' under {blast_root} "
                         f"({metadata_payload.get('sequence_count')} sequences; {metadata_payload.get('total_bases_or_residues')} total letters). "
-                        "NCBI remote BLAST fallback is available and will be used for publication-grade sequence searches until a real local database is installed."
+                        "NCBI remote BLAST fallback is available; completed remote hits are still required before sequence-novelty claims are allowed."
                     )
                 else:
                     status = "warning"

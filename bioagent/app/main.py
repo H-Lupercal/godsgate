@@ -21,6 +21,47 @@ DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "configs" / "system.toml"
 DEFAULT_OUTPUTS = Path(__file__).resolve().parents[2] / "outputs"
 
 
+def _runtime_options_from_payload(payload: dict[str, Any]) -> dict[str, object]:
+    options: dict[str, object] = {
+        "style_name": str(payload.get("style", "final_research_paper")),
+        "style_reference": "pipeline_example/final_research_paper.txt",
+        "online_first": bool(payload.get("online_first", True)),
+        "allow_code_generation": bool(payload.get("allow_code_generation", False)),
+        "citation_style": str(payload.get("citation_style", "apa")),
+        "target_length": str(payload.get("target_length", "standard")),
+        "paper_format": str(payload.get("paper_format", "md,html")),
+        "include_supplement": bool(payload.get("include_supplement", True)),
+        "include_repo_export": bool(payload.get("include_repo_export", False)),
+        "human_review_gates": bool(payload.get("human_review_gates", False)),
+        "auto": bool(payload.get("auto", False)),
+    }
+    context = str(payload.get("context") or "").strip()
+    organism_hint = str(payload.get("organism_hint") or "").strip()
+    if context or organism_hint:
+        options["context"] = context or organism_hint
+    passthrough_keys = (
+        "work_mode",
+        "pipeline_mode",
+        "research_mode",
+        "primary_output",
+        "galaxy_server",
+        "analysis_subtype",
+        "novelty_mode",
+        "count_matrix_path",
+        "sample_sheet_path",
+        "taxonomy_table_path",
+        "assembly_fasta_path",
+        "image_input_path",
+        "contrasts",
+        "galaxy_inputs",
+    )
+    for key in passthrough_keys:
+        value = payload.get(key)
+        if value not in (None, ""):
+            options[key] = value
+    return options
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Serve the Godsgate research-paper web API and frontend.")
     parser.add_argument("--host", default="127.0.0.1")
@@ -124,19 +165,7 @@ def _make_handler(config_path: str, workflow_path: str) -> type[BaseHTTPRequestH
                 topic = str(payload.get("topic") or payload.get("input") or "").strip()
                 if not topic:
                     raise ValueError("topic is required")
-                runtime_options = {
-                    "style_name": str(payload.get("style", "final_research_paper")),
-                    "style_reference": "pipeline_example/final_research_paper.txt",
-                    "online_first": bool(payload.get("online_first", True)),
-                    "allow_code_generation": bool(payload.get("allow_code_generation", False)),
-                    "citation_style": str(payload.get("citation_style", "apa")),
-                    "target_length": str(payload.get("target_length", "standard")),
-                    "paper_format": str(payload.get("paper_format", "md,html")),
-                    "include_supplement": bool(payload.get("include_supplement", True)),
-                    "include_repo_export": bool(payload.get("include_repo_export", False)),
-                    "human_review_gates": bool(payload.get("human_review_gates", False)),
-                    "auto": bool(payload.get("auto", False)),
-                }
+                runtime_options = _runtime_options_from_payload(payload)
                 pipeline = AutonomousBioPipeline.from_config(config_path)
                 result = pipeline.run(
                     topic,

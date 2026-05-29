@@ -126,6 +126,11 @@ class DatabaseSettings:
 
 
 @dataclass
+class NoveltySettings:
+    mode: str = "synthesis"  # synthesis | sequence | off
+
+
+@dataclass
 class BlastSettings:
     enabled: bool = True
     database_root: str = "data/blast"
@@ -350,6 +355,7 @@ class Settings:
     pipeline: PipelineSettings = field(default_factory=PipelineSettings)
     retrieval: RetrievalSettings = field(default_factory=RetrievalSettings)
     databases: DatabaseSettings = field(default_factory=DatabaseSettings)
+    novelty: NoveltySettings = field(default_factory=NoveltySettings)
     blast: BlastSettings = field(default_factory=BlastSettings)
     domains: DomainSettings = field(default_factory=DomainSettings)
     alignment: AlignmentSettings = field(default_factory=AlignmentSettings)
@@ -371,6 +377,7 @@ class Settings:
             pipeline=PipelineSettings(**_filter_known_keys(PipelineSettings, raw.get("pipeline", {}))),
             retrieval=RetrievalSettings(**_filter_known_keys(RetrievalSettings, raw.get("retrieval", {}))),
             databases=DatabaseSettings(**_filter_known_keys(DatabaseSettings, raw.get("databases", {}))),
+            novelty=NoveltySettings(**_filter_known_keys(NoveltySettings, raw.get("novelty", {}))),
             blast=BlastSettings(**_filter_known_keys(BlastSettings, raw.get("blast", {}))),
             domains=DomainSettings(**_filter_known_keys(DomainSettings, raw.get("domains", {}))),
             alignment=AlignmentSettings(**_filter_known_keys(AlignmentSettings, raw.get("alignment", {}))),
@@ -387,6 +394,7 @@ def settings_to_toml(settings: Settings) -> str:
         "pipeline": settings.pipeline.__dict__,
         "retrieval": settings.retrieval.__dict__,
         "databases": settings.databases.__dict__,
+        "novelty": settings.novelty.__dict__,
         "blast": settings.blast.__dict__,
         "domains": settings.domains.__dict__,
         "alignment": settings.alignment.__dict__,

@@ -28,6 +28,9 @@ supported_connectors = ["ncbi_gene", "ncbi_genbank", "ncbi_refseq", "ncbi_protei
 experimental_connectors = ["ensembl_genomes", "geo", "arrayexpress", "eggnog", "string", "panther", "smart", "cath", "brenda", "cazy", "merops", "biogrid", "orthodb", "ucsc", "ena", "ddbj", "scop", "superfamily", "tigrfams", "biocyc", "oma", "prosite"]
 disabled_connectors = []
 
+[novelty]
+mode = "synthesis"
+
 [blast]
 enabled = true
 database_root = "data/blast"

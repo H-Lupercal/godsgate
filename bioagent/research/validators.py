@@ -4,6 +4,7 @@ from pathlib import Path
 import json
 
 from bioagent.models import ClaimRecord, PaperValidationReport, SectionDraft, SourceRecord, to_jsonable
+from bioagent.research.novelty import normalize_novelty_mode, sequence_similarity_evidence_available
 from bioagent.research.source_quality import partition_sources_by_quality, source_evidence_quality
 
 
@@ -157,8 +158,8 @@ def validate_reproducibility(output_dir: str | Path) -> dict[str, object]:
         "state": root / "state.json",
         "sources": root / "evidence" / "sources.json",
         "claims": root / "evidence" / "claims_matrix.json",
+        "novelty_claims": root / "evidence" / "novelty_claims.json",
         "citation_map": root / "evidence" / "citation_map.json",
-        "validation_report": root / "quality_checks" / "final_validation_report.md",
     }
     missing = [name for name, path in required.items() if not path.exists()]
     return {
@@ -179,8 +180,16 @@ def validate_results(
     text = "\n".join(section.content for section in sections)
     uncited_artifacts = [path for path in figure_paths + table_paths if Path(path).name not in text]
     scaffold_markers = _manuscript_scaffold_markers(text)
+    unsupported_novelty_language = _unsupported_sequence_novelty_language(text, execution_decision, analysis_summary)
     missing_analysis_artifacts: list[str] = []
     contrast_count = 0
+    sequence_analysis = _sequence_analysis_summary(analysis_summary)
+    sequence_similarity_missing = sequence_analysis and not sequence_similarity_evidence_available(analysis_summary)
+    readiness_blockers: list[str] = []
+    if unsupported_novelty_language:
+        readiness_blockers.append("unsupported_sequence_novelty_language")
+    if sequence_similarity_missing:
+        readiness_blockers.append("sequence_similarity_evidence_missing")
     if isinstance(analysis_summary, dict) and analysis_summary.get("analysis_subtype") == "bulk_rnaseq_count_matrix":
         artifacts = dict(analysis_summary.get("artifacts", {}) or {})
         for name in ("qc_summary", "differential_expression", "enrichment", "contrasts", "methods_provenance"):
@@ -188,13 +197,88 @@ def validate_results(
             if not path.is_file():
                 missing_analysis_artifacts.append(name)
         contrast_count = len(list(((analysis_summary.get("differential_expression") or {}).get("contrasts", []) or [])))
+    analysis_results_ok = (
+        not analysis_summary
+        or (isinstance(analysis_summary, dict) and analysis_summary.get("analysis_subtype") == "bulk_rnaseq_count_matrix" and contrast_count > 0)
+        or (sequence_analysis and not sequence_similarity_missing)
+        or (isinstance(analysis_summary, dict) and not sequence_analysis and analysis_summary.get("analysis_subtype") != "bulk_rnaseq_count_matrix")
+    )
     return {
-        "passed": not uncited_artifacts and bool(sections) and not missing_analysis_artifacts and not scaffold_markers and (contrast_count > 0 or not analysis_summary),
+        "passed": (
+            not uncited_artifacts
+            and bool(sections)
+            and not missing_analysis_artifacts
+            and not scaffold_markers
+            and not readiness_blockers
+            and analysis_results_ok
+        ),
         "uncited_artifacts": uncited_artifacts,
         "section_count": len(sections),
         "missing_analysis_artifacts": missing_analysis_artifacts,
         "contrast_count": contrast_count,
         "scaffold_markers": scaffold_markers,
+        "unsupported_novelty_language": unsupported_novelty_language,
+        "readiness_blockers": readiness_blockers,
+    }
+
+
+def validate_novelty(
+    novelty_claims: list[dict[str, object]],
+    sources: list[SourceRecord],
+    *,
+    novelty_mode: object | None = "synthesis",
+    execution_decision: dict[str, object] | None = None,
+    analysis_summary: dict[str, object] | None = None,
+) -> dict[str, object]:
+    mode = normalize_novelty_mode(novelty_mode)
+    if mode == "off":
+        return {
+            "passed": True,
+            "novelty_mode": mode,
+            "supported_novelty_type": "off",
+            "supported_claim_count": 0,
+            "readiness_blockers": [],
+        }
+    resolved_sources = [source for source in partition_sources_by_quality(sources)["resolved"]]
+    providers = _independent_source_providers(resolved_sources)
+    paper_count = len([source for source in resolved_sources if source.source_type in {"paper", "preprint", "website"}])
+    database_count = len([source for source in resolved_sources if source.source_type == "database"])
+    source_ids = {source.source_id for source in resolved_sources}
+    claim_type = "sequence_novelty" if mode == "sequence" else "synthesis_novelty"
+    supported_claims = [
+        claim
+        for claim in novelty_claims
+        if str(claim.get("novelty_type")) == claim_type
+        and bool(claim.get("claim"))
+        and all(str(source_id) in source_ids for source_id in list(claim.get("supporting_sources", []) or []))
+    ]
+    blockers: list[str] = []
+    if mode == "sequence":
+        if not sequence_similarity_evidence_available(analysis_summary):
+            blockers.append("sequence_similarity_evidence_missing")
+        elif not supported_claims:
+            blockers.append("sequence_novelty_claim_missing")
+    else:
+        if len(resolved_sources) < 3:
+            blockers.append("minimum_relevant_resolved_sources")
+        if len(providers) < 2:
+            blockers.append("independent_source_support_missing")
+        if paper_count == 0 or database_count == 0:
+            blockers.append("literature_database_bridge_missing")
+        if not supported_claims:
+            blockers.append("synthesis_novelty_claim_missing")
+    passed = not blockers
+    return {
+        "passed": passed,
+        "novelty_mode": mode,
+        "supported_novelty_type": claim_type if passed else None,
+        "supported_claim_count": len(supported_claims),
+        "readiness_blockers": blockers,
+        "resolved_source_count": len(resolved_sources),
+        "independent_source_count": len(providers),
+        "paper_source_count": paper_count,
+        "database_source_count": database_count,
+        "claim_ids": [str(claim.get("claim_id")) for claim in supported_claims],
     }
 
 
@@ -222,7 +306,8 @@ def build_finish_validation_report(
     limitations_check: dict[str, object],
     reproducibility_check: dict[str, object],
     style_check: dict[str, object],
-    converter_error: str | None,
+    novelty_check: dict[str, object] | None = None,
+    converter_error: str | None = None,
     converter_required: bool = False,
 ) -> PaperValidationReport:
     checks = [
@@ -234,8 +319,10 @@ def build_finish_validation_report(
         {"name": "limitations_present", "passed": bool(limitations_check.get("passed"))},
         {"name": "reproducibility_complete", "passed": bool(reproducibility_check.get("passed"))},
         {"name": "style_within_range", "passed": bool(style_check.get("passed"))},
-        {"name": "docx_pdf_converter_available", "passed": (converter_error is None) if converter_required else True},
     ]
+    if novelty_check is not None:
+        checks.append({"name": "novelty_supported", "passed": bool(novelty_check.get("passed"))})
+    checks.append({"name": "docx_pdf_converter_available", "passed": (converter_error is None) if converter_required else True})
     score = {
         "evidence_resolution": 0.95 if evidence_check.get("passed") else 0.15,
         "scientific_accuracy": 0.95 if claim_check.get("passed") else 0.4,
@@ -253,6 +340,7 @@ def build_finish_validation_report(
         evidence_check=evidence_check,
         methods_check=methods_check,
         results_check=results_check,
+        novelty_check=novelty_check or {},
     )
     if failed_checks:
         summary = "Godsgate did not mark this run preprint-ready. Blocking checks: " + ", ".join(failed_checks) + "."
@@ -277,12 +365,14 @@ def write_extended_validation_outputs(
     reproducibility_check: dict[str, object],
     methods_check: dict[str, object] | None = None,
     results_check: dict[str, object] | None = None,
+    novelty_check: dict[str, object] | None = None,
 ) -> dict[str, str]:
     quality_dir = Path(output_dir) / "quality_checks"
     quality_dir.mkdir(parents=True, exist_ok=True)
     unsupported_path = quality_dir / "unsupported_claims.json"
     citation_errors_path = quality_dir / "citation_errors.json"
     evidence_quality_path = quality_dir / "evidence_quality.json"
+    novelty_readiness_path = quality_dir / "novelty_readiness.json"
     reproducibility_path = quality_dir / "reproducibility_check.json"
     submission_path = quality_dir / "submission_readiness.json"
     unsupported_path.write_text(json.dumps(to_jsonable(claim_check.get("unsupported_claims", [])), indent=2), encoding="utf-8")
@@ -299,6 +389,8 @@ def write_extended_validation_outputs(
         encoding="utf-8",
     )
     evidence_quality_path.write_text(json.dumps(to_jsonable(evidence_check), indent=2), encoding="utf-8")
+    if novelty_check is not None:
+        novelty_readiness_path.write_text(json.dumps(to_jsonable(novelty_check), indent=2), encoding="utf-8")
     reproducibility_path.write_text(json.dumps(to_jsonable(reproducibility_check), indent=2), encoding="utf-8")
     submission_path.write_text(
         json.dumps(
@@ -311,6 +403,7 @@ def write_extended_validation_outputs(
                         evidence_check=evidence_check,
                         methods_check=methods_check or {},
                         results_check=results_check or {},
+                        novelty_check=novelty_check or {},
                     ),
                     "summary": report.summary,
                 }
@@ -323,6 +416,7 @@ def write_extended_validation_outputs(
         "unsupported_claims": str(unsupported_path),
         "citation_errors": str(citation_errors_path),
         "evidence_quality": str(evidence_quality_path),
+        **({"novelty_readiness": str(novelty_readiness_path)} if novelty_check is not None else {}),
         "reproducibility_check": str(reproducibility_path),
         "submission_readiness": str(submission_path),
     }
@@ -373,6 +467,7 @@ def collect_blocking_reasons(
     evidence_check: dict[str, object],
     methods_check: dict[str, object],
     results_check: dict[str, object],
+    novelty_check: dict[str, object] | None = None,
 ) -> list[str]:
     failed_checks = [str(item["name"]) for item in checks if not item["passed"] and item["name"] != "docx_pdf_converter_available"]
     reasons: list[str] = []
@@ -383,6 +478,8 @@ def collect_blocking_reasons(
     reasons.extend(str(item) for item in methods_check.get("required_prerequisites", []) or [])
     reasons.extend(str(item) for item in methods_check.get("non_publication_blast_databases", []) or [])
     reasons.extend(str(item) for item in results_check.get("scaffold_markers", []) or [])
+    reasons.extend(str(item) for item in results_check.get("readiness_blockers", []) or [])
+    reasons.extend(str(item) for item in (novelty_check or {}).get("readiness_blockers", []) or [])
     if not reasons:
         reasons.extend(failed_checks)
     seen: set[str] = set()
@@ -392,3 +489,44 @@ def collect_blocking_reasons(
             unique.append(reason)
             seen.add(reason)
     return unique
+
+
+def _independent_source_providers(sources: list[SourceRecord]) -> list[str]:
+    seen: set[str] = set()
+    providers: list[str] = []
+    for source in sources:
+        provider = str(source.database_name or source.provider or source.source_type or "").strip()
+        if provider and provider not in seen:
+            seen.add(provider)
+            providers.append(provider)
+    return providers
+
+
+def _unsupported_sequence_novelty_language(
+    text: str,
+    execution_decision: dict[str, object] | None,
+    analysis_summary: dict[str, object] | None,
+) -> list[str]:
+    lowered = text.lower()
+    phrases = [
+        "previously unknown protein",
+        "previously unknown sequence",
+        "absent from public databases",
+        "novel sequence",
+        "novel protein",
+        "uncharacterized sequence",
+    ]
+    hits = [phrase for phrase in phrases if phrase in lowered]
+    if not hits:
+        return []
+    return hits
+
+
+def _sequence_analysis_summary(analysis_summary: dict[str, object] | None) -> bool:
+    if not isinstance(analysis_summary, dict):
+        return False
+    if analysis_summary.get("analysis_subtype") == "sequence":
+        return True
+    if str(analysis_summary.get("mode", "")).lower() in {"local_pipeline", "sequence_pipeline_local", "sequence_pipeline_galaxy"}:
+        return bool(analysis_summary.get("record") or "top_hits" in analysis_summary)
+    return False
