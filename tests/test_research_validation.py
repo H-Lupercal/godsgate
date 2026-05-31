@@ -258,6 +258,68 @@ class ResearchValidationTests(unittest.TestCase):
         self.assertFalse(check["passed"])
         self.assertIn("unsupported_sequence_novelty_language", check["readiness_blockers"])
 
+    def test_dynamic_non_bulk_manifest_only_outputs_do_not_pass_results_or_methods(self) -> None:
+        sources = [_source("L-crossref-1", source_type="paper", quality="resolved", database_name="Crossref")]
+        analysis_summary = {
+            "analysis_subtype": "biodiversity_assembly_annotation",
+            "methods_provenance": {
+                "analysis_subtype": "biodiversity_assembly_annotation",
+                "input_files": {"assembly_fasta": "/tmp/assembly.fa"},
+                "selected_server": "base",
+                "workflow_id": "wf-assembly",
+                "analysis_origin": "dynamic_workflow_manifest_only",
+                "downloaded_outputs": {},
+            },
+            "artifacts": {"dynamic_manifest": "/tmp/dynamic_galaxy_output_manifest.json"},
+        }
+
+        methods = validate_methods(
+            sources,
+            [],
+            execution_decision={"execution_mode": "galaxy_pipeline", "branch": "nonsequence_pipeline_biodiversity_dynamic"},
+            analysis_summary=analysis_summary,
+        )
+        results = validate_results([SectionDraft("Results", "## Results\n\nManifest recorded.\n")], [], [], analysis_summary=analysis_summary)
+
+        self.assertFalse(methods["passed"])
+        self.assertIn("downloaded_outputs", methods["pipeline_methods_missing"])
+        self.assertFalse(results["passed"])
+        self.assertIn("manifest_only_dynamic_outputs", results["readiness_blockers"])
+
+    def test_blocked_bulk_rnaseq_after_staging_does_not_report_staged_inputs_missing(self) -> None:
+        sources = [_source("L-crossref-1", source_type="paper", quality="resolved", database_name="Crossref")]
+        execution_decision = {
+            "execution_mode": "blocked",
+            "branch": "nonsequence_pipeline_bulk_rnaseq",
+            "analysis_subtype": "bulk_rnaseq_count_matrix",
+            "required_prerequisites": ["Galaxy server 'base' does not expose workflow 'bulk_rnaseq_count_matrix'."],
+            "blocking_issues": ["Galaxy server 'base' does not expose workflow 'bulk_rnaseq_count_matrix'."],
+        }
+        analysis_summary = {
+            "mode": "blocked_missing_prerequisites",
+            "analysis_subtype": "bulk_rnaseq_count_matrix",
+            "required_prerequisites": execution_decision["required_prerequisites"],
+        }
+
+        methods = validate_methods(
+            sources,
+            [],
+            execution_decision=execution_decision,
+            analysis_summary=analysis_summary,
+        )
+        results = validate_results(
+            [SectionDraft("Results", "## Results\n\nPipeline execution was blocked before Galaxy submission.\n")],
+            [],
+            [],
+            execution_decision=execution_decision,
+            analysis_summary=analysis_summary,
+        )
+
+        self.assertFalse(methods["passed"])
+        self.assertIn("pipeline_blocked_missing_prerequisites", methods["readiness_blockers"])
+        self.assertEqual(methods["pipeline_methods_missing"], [])
+        self.assertEqual(results["missing_analysis_artifacts"], [])
+
     def test_reproducibility_check_does_not_require_validation_report_before_it_is_written(self) -> None:
         with self.subTest("pre_validation_report_artifacts"):
             import tempfile

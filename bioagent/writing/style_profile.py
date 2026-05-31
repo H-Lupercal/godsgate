@@ -6,7 +6,10 @@ import re
 
 
 def extract_style_profile(reference_paper: str | Path) -> dict[str, object]:
-    text = Path(reference_paper).read_text(encoding="utf-8")
+    reference_path = Path(reference_paper)
+    if not reference_path.is_file():
+        return _neutral_style_profile(reference_path, fallback_reason="missing_style_reference")
+    text = reference_path.read_text(encoding="utf-8")
     paragraphs = [item.strip() for item in text.split("\n\n") if item.strip()]
     sentences = re.split(r"(?<=[.!?])\s+", text.replace("\n", " ").strip())
     sentences = [item for item in sentences if item]
@@ -14,7 +17,7 @@ def extract_style_profile(reference_paper: str | Path) -> dict[str, object]:
     avg_paragraph_length = round(sum(len(item.split()) for item in paragraphs) / max(len(paragraphs), 1), 2)
     headings = [line.strip() for line in text.splitlines() if re.match(r"^\d+(?:\.\d+)?\s", line.strip())]
     return {
-        "reference_path": str(reference_paper),
+        "reference_path": str(reference_path),
         "sentence_length": avg_sentence_length,
         "paragraph_length": avg_paragraph_length,
         "tone": "measured, specific, manuscript-focused",
@@ -23,6 +26,21 @@ def extract_style_profile(reference_paper: str | Path) -> dict[str, object]:
         "limitations_style": "explicit and non-defensive",
         "citation_density": "moderate",
         "section_structure": headings[:12],
+    }
+
+
+def _neutral_style_profile(reference_path: Path, *, fallback_reason: str) -> dict[str, object]:
+    return {
+        "reference_path": str(reference_path),
+        "sentence_length": 18.0,
+        "paragraph_length": 85.0,
+        "tone": "measured, specific, manuscript-focused",
+        "caution_level": "high",
+        "novelty_style": "state evidence first, then narrow interpretation",
+        "limitations_style": "explicit and non-defensive",
+        "citation_density": "moderate",
+        "section_structure": ["Introduction", "Methods", "Results", "Discussion"],
+        "fallback_reason": fallback_reason,
     }
 
 

@@ -13,6 +13,10 @@ Workflow rules:
   - what organism, sequence, accession, dataset, or output is most important
 - first classify the input as gene symbol, accession, FASTA, or raw sequence
 - if sequence data is missing, prefer local mirrors first, then try NCBI, Ensembl, and UniProt
+- if a Galaxy-backed non-sequence pipeline needs data files, search public dataset sources and direct public URLs before asking the user for local files
+- stage public data only when it can be converted into a validated Galaxy input contract; otherwise block honestly with candidate diagnostics
+- before submitting a Galaxy workflow, prefer trusted workflow registry entries; untrusted but plausible workflows require review and promotion before auto-run
+- never treat seed-only or placeholder database/source records as retrieved pipeline data
 - choose BLAST programs based on sequence type
 - if strict hit filters fail, inspect relaxed evidence before giving up
 - if confidence stays weak, request domain annotation and alignment follow-up

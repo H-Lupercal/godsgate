@@ -5,6 +5,7 @@ import shutil
 
 from bioagent.agent.hermes_inference import HermesInferenceClient
 from bioagent.config import Settings
+from bioagent.galaxy_workflows import is_placeholder_workflow_id
 from bioagent.integrations.blast import inspect_blast_database, remote_blast_available
 from bioagent.integrations.galaxy import GalaxyClient
 from bioagent.models import EnvironmentCheck, to_jsonable
@@ -301,8 +302,11 @@ def _check_galaxy(settings: Settings) -> list[EnvironmentCheck]:
                         "dynamic_workflow_discovery": bool(server_settings.dynamic_workflow_discovery),
                         "workflow_catalog_ok": bool(catalog_probe.get("ok")),
                         "workflow_count": int(catalog_probe.get("workflow_count", 0) or 0),
+                        "account_workflow_count": int(catalog_probe.get("account_workflow_count", 0) or 0),
+                        "published_workflow_count": int(catalog_probe.get("published_workflow_count", 0) or 0),
                         "workflow_mappings": sorted(list(server_settings.workflow_mappings)),
                         "workflow_availability": _workflow_availability_payload(server_settings.workflow_mappings),
+                        "workflow_candidate_availability": {},
                     },
                 )
             )
@@ -393,14 +397,14 @@ def _workflow_availability_payload(workflow_mappings: dict[str, dict[str, object
         mapping = dict(raw_mapping or {})
         workflow_id = str(mapping.get("workflow_id") or "").strip()
         preferred_names = [str(item) for item in list(mapping.get("preferred_workflow_names", []) or []) if str(item).strip()]
-        if workflow_id:
+        if workflow_id and not is_placeholder_workflow_id(workflow_id, [str(analysis_type)]):
             selection_mode = "configured_workflow_id"
         elif preferred_names:
             selection_mode = "dynamic_preferred_name"
         else:
             selection_mode = "unconfigured"
         availability[str(analysis_type)] = {
-            "configured": bool(workflow_id),
+            "configured": selection_mode != "unconfigured",
             "workflow_id": workflow_id,
             "selection_mode": selection_mode,
             "description": str(mapping.get("description") or ""),

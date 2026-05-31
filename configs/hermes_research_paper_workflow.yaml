@@ -75,6 +75,12 @@
   "tools": [
     {"name": "search_literature", "callable": "bioagent.tools.registry:search_literature"},
     {"name": "search_databases", "callable": "bioagent.tools.registry:search_databases"},
+    {"name": "discover_public_datasets", "callable": "bioagent.tools.registry:discover_public_datasets"},
+    {"name": "stage_public_dataset", "callable": "bioagent.tools.registry:stage_public_dataset"},
+    {"name": "resolve_pipeline_inputs", "callable": "bioagent.tools.registry:resolve_pipeline_inputs"},
+    {"name": "list_galaxy_workflows", "callable": "bioagent.tools.registry:list_galaxy_workflows"},
+    {"name": "discover_galaxy_workflows", "callable": "bioagent.tools.registry:discover_galaxy_workflows"},
+    {"name": "validate_galaxy_workflow_registry", "callable": "bioagent.tools.registry:validate_galaxy_workflow_registry"},
     {"name": "read_source", "callable": "bioagent.tools.registry:read_source"},
     {"name": "fetch_ncbi_data", "callable": "bioagent.tools.registry:fetch_ncbi_data"},
     {"name": "run_blast", "callable": "bioagent.tools.registry:run_blast"},
@@ -89,7 +95,7 @@
     "require_evidence_for_claims": true,
     "require_citations": true,
     "style_name": "final_research_paper",
-    "style_reference": "pipeline_example/final_research_paper.txt",
+    "style_reference": "configs/style_reference.md",
     "include_repo_export": false,
     "target_length": "standard"
   },

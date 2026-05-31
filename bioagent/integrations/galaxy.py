@@ -4,11 +4,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
 from bioagent.config import GalaxyServerSettings, GalaxySettings, Settings
+from bioagent.galaxy_workflows import is_placeholder_workflow_id
 
 try:
     from bioblend.galaxy import GalaxyInstance
@@ -18,6 +20,13 @@ except ImportError:  # pragma: no cover - optional dependency at test time
 
 class GalaxyIntegrationError(RuntimeError):
     pass
+
+
+class GalaxyWorkflowReviewRequired(GalaxyIntegrationError):
+    def __init__(self, review_payload: dict[str, Any]) -> None:
+        self.review_payload = dict(review_payload or {})
+        message = str(self.review_payload.get("message") or "Galaxy workflow review is required before auto-run.")
+        super().__init__(message)
 
 
 @dataclass
@@ -95,10 +104,13 @@ class GalaxyClient:
             workflows = list(self._backend.list_workflows() or [])
         except Exception as exc:
             return {"ok": False, "detail": f"Workflow catalog probe failed: {exc}", "workflow_count": 0, "server_name": self.server_name}
+        workflow_count = len(_dedupe_workflow_summaries(workflows))
         return {
             "ok": True,
-            "detail": f"Workflow discovery is available with {len(workflows)} visible workflows.",
-            "workflow_count": len(workflows),
+            "detail": f"Workflow discovery is available with {workflow_count} account-visible workflows; published workflow search is deferred until execution.",
+            "workflow_count": workflow_count,
+            "account_workflow_count": len(workflows),
+            "published_workflow_count": 0,
             "server_name": self.server_name,
         }
 
@@ -126,7 +138,7 @@ class GalaxyClient:
             return {"ok": False, "reason": "Galaxy is not configured.", "server_name": self.server_name}
         mapping = dict(self.settings.workflow_mappings.get(analysis_type, {}) or {})
         workflow_id = str(mapping.get("workflow_id", "")).strip()
-        if not workflow_id:
+        if is_placeholder_workflow_id(workflow_id, [analysis_type]):
             return {
                 "ok": False,
                 "reason": f"No Galaxy workflow mapping is configured for analysis type '{analysis_type}'.",
@@ -141,26 +153,47 @@ class GalaxyClient:
             }
         return {"ok": True, "server_name": self.server_name, "workflow_id": workflow_id, "mapping": mapping}
 
+    def workflow_exists(self, workflow_id: str) -> bool:
+        if not self.is_configured():
+            return False
+        return bool(self._backend.workflow_exists(workflow_id))
+
+    def show_workflow(self, workflow_id: str) -> dict[str, Any]:
+        if not self.is_configured():
+            return {}
+        return dict(self._backend.show_workflow(workflow_id) or {})
+
     def discover_workflow_candidates(self, analysis_type: str) -> list[dict[str, Any]]:
         if not self.is_configured():
             return []
         if not self.settings.dynamic_workflow_discovery:
             return []
         mapping = dict(self.settings.workflow_mappings.get(analysis_type, {}) or {})
-        workflow_summaries = list(self._backend.list_workflows() or [])
+        account_summaries = [dict(item, _godsgate_source="account") for item in list(self._backend.list_workflows() or [])]
+        raw_published = self._discover_published_workflow_summaries(mapping, analysis_type)
+        published_summaries = [dict(item, _godsgate_source="published") for item in raw_published]
+        workflow_summaries = _prefilter_workflow_summaries(
+            _dedupe_workflow_summaries([*account_summaries, *published_summaries]),
+            mapping,
+            analysis_type,
+        )
         candidates: list[dict[str, Any]] = []
         for summary in workflow_summaries:
             workflow_id = str(summary.get("id", "")).strip()
             if not workflow_id:
                 continue
-            details = dict(self._backend.show_workflow(workflow_id) or {})
+            try:
+                details = dict(self._backend.show_workflow(workflow_id) or {})
+            except Exception:
+                details = {}
             steps = details.get("steps", {}) if isinstance(details, dict) else {}
-            step_values = list(steps.values()) if isinstance(steps, dict) else list(steps or [])
-            input_labels = [
-                str(step.get("label") or step.get("name") or "").strip()
-                for step in step_values
-                if isinstance(step, dict) and str(step.get("type", "")).lower() == "data_input"
-            ]
+            step_values = [
+                {**dict(step), "_step_key": str(step_id)}
+                for step_id, step in steps.items()
+                if isinstance(step, dict)
+            ] if isinstance(steps, dict) else list(steps or [])
+            input_steps = _workflow_input_steps(details, step_values)
+            source = str(summary.get("_godsgate_source") or "account")
             candidate = {
                 "id": workflow_id,
                 "name": str(details.get("name") or summary.get("name") or "").strip(),
@@ -169,12 +202,25 @@ class GalaxyClient:
                 "importable": bool(details.get("importable", summary.get("importable", False))),
                 "annotation": str(details.get("annotation") or summary.get("annotation") or "").strip(),
                 "step_count": len(step_values),
-                "input_labels": [item for item in input_labels if item],
+                "input_labels": [str(item.get("label", "")).strip() for item in input_steps if str(item.get("label", "")).strip()],
+                "input_steps": input_steps,
                 "configured_fallback_workflow_id": str(mapping.get("workflow_id", "")).strip(),
                 "analysis_type": analysis_type,
+                "source": source,
+                "requires_import": source != "account",
+                "missing_tools": list(details.get("missing_tools", summary.get("missing_tools", [])) or []),
             }
             candidates.append(candidate)
         return candidates
+
+    def _discover_published_workflow_summaries(self, mapping: dict[str, Any], analysis_type: str) -> list[dict[str, Any]]:
+        summaries: list[dict[str, Any]] = []
+        for search_term in _published_workflow_search_terms(mapping, analysis_type):
+            try:
+                summaries.extend(list(self._backend.list_published_workflows(search=search_term, limit=10) or []))
+            except Exception:
+                continue
+        return _dedupe_workflow_summaries(summaries)
 
     def submit_job(
         self,
@@ -224,6 +270,24 @@ class GalaxyClient:
         handle.metadata = {**(handle.metadata or {}), "job_status": payload}
         return handle
 
+    def wait_for_completion(self, handle: GalaxyJobHandle, timeout_seconds: int | None = None) -> GalaxyJobHandle:
+        timeout = int(timeout_seconds if timeout_seconds is not None else self.settings.workflow_timeout_seconds)
+        interval = max(int(self.settings.poll_interval_seconds), 0)
+        deadline = time.monotonic() + max(timeout, 0)
+        terminal_ok = {"ok"}
+        terminal_error = {"error", "failed", "cancelled", "canceled", "deleted", "discarded"}
+        while True:
+            handle = self.poll_job(handle)
+            state = str(handle.state or "").lower()
+            if state in terminal_ok:
+                return handle
+            if state in terminal_error:
+                raise GalaxyIntegrationError(f"Galaxy workflow did not complete successfully; terminal state was '{handle.state}'.")
+            if time.monotonic() >= deadline:
+                raise GalaxyIntegrationError(f"Galaxy workflow timed out after {timeout} seconds; last state was '{handle.state}'.")
+            if interval:
+                time.sleep(interval)
+
     def download_artifact(self, handle: GalaxyJobHandle, dataset_id: str, destination: str | Path | None = None) -> str:
         target = Path(destination or handle.output_path or f"{dataset_id}.dat")
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -250,17 +314,19 @@ class GalaxyClient:
         workflow_resolution: dict[str, Any] | None = None,
     ) -> GalaxyJobHandle:
         resolution = dict(workflow_resolution or {})
-        compatibility = self.check_workflow_compatibility(analysis_type)
-        if not compatibility.get("ok"):
-            raise GalaxyIntegrationError(str(compatibility.get("reason")))
-        mapping = dict(compatibility.get("mapping", {}) or {})
-        workflow_id = str(compatibility.get("workflow_id", ""))
+        mapping = dict(self.settings.workflow_mappings.get(analysis_type, {}) or {})
         selected_workflow_id = str(resolution.get("selected_workflow_id", "")).strip()
         input_role_mapping = dict(resolution.get("input_role_mapping", {}) or {})
-        if selected_workflow_id:
-            if not self._backend.workflow_exists(selected_workflow_id):
-                raise GalaxyIntegrationError(f"Galaxy server '{self.server_name}' does not expose workflow '{selected_workflow_id}'.")
-            workflow_id = selected_workflow_id
+        inputs_by = str(resolution.get("inputs_by") or mapping.get("inputs_by") or "").strip() or None
+        workflow_import: dict[str, Any] | None = None
+        if selected_workflow_id and resolution.get("selection_mode") != "fallback_configured_mapping":
+            workflow_id, workflow_import = self._resolve_selected_workflow(selected_workflow_id, resolution)
+        else:
+            compatibility = self.check_workflow_compatibility(analysis_type)
+            if not compatibility.get("ok"):
+                raise GalaxyIntegrationError(str(compatibility.get("reason")))
+            mapping = dict(compatibility.get("mapping", {}) or {})
+            workflow_id = str(compatibility.get("workflow_id", ""))
         history_id = self._ensure_history(history_name)
         uploaded_inputs: dict[str, dict[str, str]] = {}
         input_roles = dict(mapping.get("input_roles", {}) or {})
@@ -271,7 +337,7 @@ class GalaxyClient:
                 raise GalaxyIntegrationError(f"Galaxy upload for role '{local_role}' did not return a dataset id.")
             remote_role = str(input_role_mapping.get(local_role) or input_roles.get(local_role, local_role))
             uploaded_inputs[remote_role] = {"src": "hda", "id": dataset_id}
-        response = self._backend.invoke_workflow(workflow_id, history_id, uploaded_inputs, parameters or {})
+        response = self._backend.invoke_workflow(workflow_id, history_id, uploaded_inputs, parameters or {}, inputs_by=inputs_by)
         artifact_dir = Path(output_dir)
         artifact_dir.mkdir(parents=True, exist_ok=True)
         handle = GalaxyJobHandle(
@@ -288,11 +354,29 @@ class GalaxyClient:
                 "analysis_type": analysis_type,
                 "workflow_mapping": mapping,
                 "workflow_resolution": resolution,
+                "workflow_import": workflow_import,
+                "inputs_by": inputs_by,
                 "uploaded_inputs": uploaded_inputs,
                 "response": response,
             },
         )
         return handle
+
+    def _resolve_selected_workflow(self, workflow_id: str, resolution: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+        if self._backend.workflow_exists(workflow_id):
+            return workflow_id, None
+        selected_candidate = dict(resolution.get("selected_candidate", {}) or {})
+        if not bool(selected_candidate.get("requires_import")) and not bool(selected_candidate.get("importable")):
+            raise GalaxyIntegrationError(f"Galaxy server '{self.server_name}' does not expose workflow '{workflow_id}'.")
+        if not bool(selected_candidate.get("importable", selected_candidate.get("published", False))):
+            raise GalaxyIntegrationError(f"Galaxy workflow '{workflow_id}' is not importable on server '{self.server_name}'.")
+        imported = dict(self._backend.import_workflow(workflow_id) or {})
+        imported_id = str(imported.get("id", "")).strip()
+        if not imported_id:
+            raise GalaxyIntegrationError(f"Galaxy import for workflow '{workflow_id}' did not return a workflow id.")
+        if not self._backend.workflow_exists(imported_id):
+            raise GalaxyIntegrationError(f"Imported Galaxy workflow '{imported_id}' is not visible on server '{self.server_name}'.")
+        return imported_id, {"source_workflow_id": workflow_id, "imported_workflow_id": imported_id, "response": imported}
 
     def collect_workflow_outputs(
         self,
@@ -407,14 +491,52 @@ class _BioBlendBackend:
     def list_workflows(self) -> list[dict[str, Any]]:
         return list(self.instance.workflows.get_workflows() or [])
 
+    def list_published_workflows(self, *, search: str | None = None, limit: int = 25) -> list[dict[str, Any]]:
+        try:
+            return list(self.instance.workflows.get_workflows(show_published=True, search=search, limit=limit) or [])
+        except TypeError:
+            try:
+                return list(self.instance.workflows.get_workflows(published=True) or [])[:limit]
+            except TypeError:
+                pass
+        try:
+            params = {"show_published": "true", "limit": str(limit)}
+            if search:
+                params["search"] = search
+            response = self.instance.make_get_request(f"{self.instance.base_url}/workflows", params=params)
+            payload = response.json()
+        except TypeError:
+            return []
+        except Exception:
+            return []
+        return list(payload if isinstance(payload, list) else [])
+
     def show_workflow(self, workflow_id: str) -> dict[str, Any]:
         return dict(self.instance.workflows.show_workflow(workflow_id))
+
+    def import_workflow(self, workflow_id: str) -> dict[str, Any]:
+        try:
+            return dict(self.instance.workflows.import_shared_workflow(workflow_id))
+        except AttributeError:
+            response = self.instance.make_post_request(
+                f"{self.instance.base_url}/workflows/import",
+                payload={"workflow_id": workflow_id},
+            )
+            payload = response.json()
+            return dict(payload if isinstance(payload, dict) else {})
 
     def upload_file(self, history_id: str, file_path: Path) -> dict[str, Any]:
         return dict(self.instance.tools.upload_file(str(file_path), history_id))
 
-    def invoke_workflow(self, workflow_id: str, history_id: str, inputs: dict[str, Any], parameters: dict[str, Any]) -> dict[str, Any]:
-        return dict(self.instance.workflows.invoke_workflow(workflow_id, inputs=inputs, history_id=history_id, params=parameters))
+    def invoke_workflow(self, workflow_id: str, history_id: str, inputs: dict[str, Any], parameters: dict[str, Any], *, inputs_by: str | None = None) -> dict[str, Any]:
+        kwargs = {"inputs": inputs, "history_id": history_id, "params": parameters}
+        if inputs_by:
+            kwargs["inputs_by"] = inputs_by
+        try:
+            return dict(self.instance.workflows.invoke_workflow(workflow_id, **kwargs))
+        except TypeError:
+            kwargs.pop("inputs_by", None)
+            return dict(self.instance.workflows.invoke_workflow(workflow_id, **kwargs))
 
     def show_invocation(self, invocation_id: str) -> dict[str, Any]:
         return dict(self.instance.invocations.show_invocation(invocation_id))
@@ -482,14 +604,33 @@ class _HttpGalaxyBackend:
         payload = self._request_json("/api/workflows")
         return list(payload if isinstance(payload, list) else [])
 
+    def list_published_workflows(self, *, search: str | None = None, limit: int = 25) -> list[dict[str, Any]]:
+        query = {"show_published": "true", "limit": str(max(limit, 1))}
+        if search:
+            query["search"] = search
+        payload = self._request_json(f"/api/workflows?{urllib.parse.urlencode(query)}")
+        return list(payload if isinstance(payload, list) else [])
+
     def show_workflow(self, workflow_id: str) -> dict[str, Any]:
         return dict(self._request_json(f"/api/workflows/{urllib.parse.quote(workflow_id, safe='')}"))
+
+    def import_workflow(self, workflow_id: str) -> dict[str, Any]:
+        return dict(
+            self._request_json(
+                "/api/workflows/import",
+                method="POST",
+                payload={"workflow_id": workflow_id},
+            )
+        )
 
     def upload_file(self, history_id: str, file_path: Path) -> dict[str, Any]:
         raise GalaxyIntegrationError("Galaxy workflow file uploads require the BioBlend backend.")
 
-    def invoke_workflow(self, workflow_id: str, history_id: str, inputs: dict[str, Any], parameters: dict[str, Any]) -> dict[str, Any]:
-        return dict(self._request_json(f"/api/workflows/{urllib.parse.quote(workflow_id, safe='')}/invocations", method="POST", payload={"history": f"hist_id={history_id}", "inputs": inputs, "parameters": parameters}))
+    def invoke_workflow(self, workflow_id: str, history_id: str, inputs: dict[str, Any], parameters: dict[str, Any], *, inputs_by: str | None = None) -> dict[str, Any]:
+        payload = {"history": f"hist_id={history_id}", "inputs": inputs, "parameters": parameters}
+        if inputs_by:
+            payload["inputs_by"] = inputs_by
+        return dict(self._request_json(f"/api/workflows/{urllib.parse.quote(workflow_id, safe='')}/invocations", method="POST", payload=payload))
 
     def show_invocation(self, invocation_id: str) -> dict[str, Any]:
         return dict(self._request_json(f"/api/invocations/{urllib.parse.quote(invocation_id, safe='')}"))
@@ -539,6 +680,81 @@ def _runtime_server(runtime_options: dict[str, object] | None) -> str | None:
         return None
     text = str(value).strip()
     return text or None
+
+
+def _dedupe_workflow_summaries(summaries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    deduped: dict[str, dict[str, Any]] = {}
+    for raw in summaries:
+        item = dict(raw or {})
+        workflow_id = str(item.get("id", "")).strip()
+        if not workflow_id:
+            continue
+        existing = deduped.get(workflow_id, {})
+        if existing.get("_godsgate_source") == "account":
+            continue
+        deduped[workflow_id] = {**existing, **item}
+    return list(deduped.values())
+
+
+def _prefilter_workflow_summaries(
+    summaries: list[dict[str, Any]],
+    mapping: dict[str, Any],
+    analysis_type: str,
+    *,
+    published_limit: int = 25,
+) -> list[dict[str, Any]]:
+    account = [item for item in summaries if item.get("_godsgate_source") == "account"]
+    published = [item for item in summaries if item.get("_godsgate_source") != "account"]
+    terms = _workflow_summary_terms(mapping, analysis_type)
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for item in published:
+        haystack = " ".join(
+            str(item.get(key, "")).lower()
+            for key in ("name", "annotation", "owner", "tags")
+        )
+        score = sum(1.0 for term in terms if term and term in haystack)
+        if score > 0:
+            scored.append((score, item))
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [*account, *[item for _, item in scored[:published_limit]]]
+
+
+def _workflow_summary_terms(mapping: dict[str, Any], analysis_type: str) -> list[str]:
+    raw_terms: list[str] = []
+    raw_terms.extend(str(analysis_type).replace("_", " ").split())
+    for value in list(mapping.get("selection_keywords", []) or []) + list(mapping.get("preferred_workflow_names", []) or []):
+        text = str(value).strip().lower()
+        if text:
+            raw_terms.append(text)
+            raw_terms.extend(text.replace("-", " ").split())
+    return sorted({term for term in raw_terms if len(term) > 2})
+
+
+def _published_workflow_search_terms(mapping: dict[str, Any], analysis_type: str) -> list[str]:
+    preferred = [str(item).strip().lower() for item in list(mapping.get("preferred_workflow_names", []) or []) if str(item).strip()]
+    keywords = [str(item).strip().lower() for item in list(mapping.get("selection_keywords", []) or []) if str(item).strip()]
+    fallback = str(analysis_type).replace("_", " ").strip().lower()
+    terms = [*preferred, *keywords[:4], fallback]
+    return [term for index, term in enumerate(terms) if term and term not in terms[:index]]
+
+
+def _workflow_input_steps(details: dict[str, Any], step_values: list[Any]) -> list[dict[str, str]]:
+    inputs = details.get("inputs", {}) if isinstance(details, dict) else {}
+    input_steps: list[dict[str, str]] = []
+    if isinstance(inputs, dict):
+        for step_id, payload in inputs.items():
+            item = dict(payload or {}) if isinstance(payload, dict) else {}
+            label = str(item.get("label") or item.get("name") or step_id).strip()
+            input_steps.append({"id": str(step_id), "label": label})
+    for step in step_values:
+        if not isinstance(step, dict) or str(step.get("type", "")).lower() != "data_input":
+            continue
+        step_id = str(step.get("id") or step.get("_step_key") or step.get("order_index") or "").strip()
+        label = str(step.get("label") or step.get("name") or step_id).strip()
+        if not step_id or any(item["id"] == step_id for item in input_steps):
+            continue
+        input_steps.append({"id": step_id, "label": label})
+    return input_steps
 
 
 def _coerce_server_settings(settings: GalaxyServerSettings | GalaxySettings) -> GalaxyServerSettings:

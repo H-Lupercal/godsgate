@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from bioagent.config import AlignmentSettings, BlastSettings, DomainSettings, PipelineSettings, RetrievalSettings, Settings
 from bioagent.controller import AutonomousBioPipeline
-from bioagent.integrations.galaxy import GalaxyIntegrationError
+from bioagent.integrations.galaxy import GalaxyIntegrationError, GalaxyWorkflowReviewRequired
 from bioagent.models import BlastHit, PaperValidationReport, SequenceRecord, SequenceType
 from bioagent.workflow.executor import WorkflowContext, WorkflowExecutor, _update_execution_summary_with_validation
 
@@ -59,7 +59,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             pipeline = AutonomousBioPipeline(settings)
 
             result = pipeline.run(
-                "Resurrection plant lncRNA evidence synthesis",
+                "Tomato root RNA-seq evidence synthesis",
                 agent_name="hermes",
                 workflow_path="configs/hermes_research_paper_workflow.yaml",
                 runtime_options={"include_repo_export": False, "target_length": "short", "pipeline_mode": "always", "research_mode": "always"},
@@ -283,6 +283,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
                 domains=DomainSettings(enabled=False),
                 alignment=AlignmentSettings(enabled=False),
             )
+            settings.dataset_acquisition.enabled = False
             settings.galaxy_servers["base"].enabled = True
             settings.galaxy_servers["base"].api_key = "token"
             pipeline = AutonomousBioPipeline(settings)
@@ -479,6 +480,114 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertNotIn("methods_complete", submission_readiness.get("blocking_checks", []))
             self.assertNotIn("resolved_evidence_present", submission_readiness.get("blocking_checks", []))
 
+    def test_research_paper_workflow_acquires_public_matrix_before_bulk_galaxy_run(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            root = Path(tempdir)
+            public_matrix = root / "public_counts.tsv"
+            public_matrix.write_text(
+                "gene_id\tcontrol_1\tcontrol_2\tstress_1\tstress_2\n"
+                "GeneA\t10\t12\t30\t28\n"
+                "GeneB\t40\t42\t8\t10\n",
+                encoding="utf-8",
+            )
+            settings = Settings(
+                pipeline=PipelineSettings(output_root=tempdir, workflow_root="configs", default_agent="hermes"),
+                retrieval=RetrievalSettings(enabled=False, remote_fallback=False),
+                blast=BlastSettings(enabled=False),
+                domains=DomainSettings(enabled=False),
+                alignment=AlignmentSettings(enabled=False),
+            )
+            settings.dataset_acquisition.cache_dir = str(root / "cache")
+            settings.galaxy_servers["base"].enabled = True
+            settings.galaxy_servers["base"].api_key = "token"
+            pipeline = AutonomousBioPipeline(settings)
+            captured: dict[str, object] = {}
+
+            def _fake_bulk_runner(*, contract, output_dir, galaxy_server=None, runtime_options=None, history_name=None, topic=""):
+                captured["contract"] = contract
+                captured["runtime_options"] = dict(runtime_options or {})
+                analysis_dir = Path(output_dir).parent
+                figure_dir = analysis_dir / "figures"
+                table_dir = analysis_dir / "tables"
+                figure_dir.mkdir(parents=True, exist_ok=True)
+                table_dir.mkdir(parents=True, exist_ok=True)
+                qc_path = analysis_dir / "qc_summary.json"
+                de_path = analysis_dir / "differential_expression.json"
+                enrichment_path = analysis_dir / "enrichment.json"
+                contrasts_path = analysis_dir / "contrasts.json"
+                methods_path = analysis_dir / "methods_provenance.json"
+                qc_path.write_text(json.dumps({"sample_count": 4, "gene_count": 2}, indent=2), encoding="utf-8")
+                de_path.write_text(
+                    json.dumps({"contrasts": [{"contrast_name": "stress_vs_control", "top_genes": [{"gene_id": "GeneA"}]}]}, indent=2),
+                    encoding="utf-8",
+                )
+                enrichment_path.write_text(json.dumps({"contrasts": [{"contrast_name": "stress_vs_control", "themes": []}]}, indent=2), encoding="utf-8")
+                contrasts_path.write_text(json.dumps({"contrasts": contract["contrasts"]}, indent=2), encoding="utf-8")
+                methods = {
+                    "input_files": {"count_matrix_path": contract["count_matrix_path"], "sample_sheet_path": contract["sample_sheet_path"]},
+                    "selected_server": "base",
+                    "workflow_id": "wf-1",
+                    "contrasts": contract["contrasts"],
+                    "analysis_origin": "downloaded_galaxy_outputs",
+                    "downloaded_outputs": {"qc_summary": str(qc_path)},
+                    "data_acquisition": dict((runtime_options or {}).get("data_acquisition", {}) or {}),
+                }
+                methods_path.write_text(json.dumps(methods, indent=2), encoding="utf-8")
+                analysis_summary = {
+                    "analysis_subtype": "bulk_rnaseq_count_matrix",
+                    "artifacts": {
+                        "qc_summary": str(qc_path),
+                        "differential_expression": str(de_path),
+                        "enrichment": str(enrichment_path),
+                        "contrasts": str(contrasts_path),
+                        "methods_provenance": str(methods_path),
+                    },
+                    "methods_provenance": methods,
+                    "differential_expression": json.loads(de_path.read_text(encoding="utf-8")),
+                    "enrichment": json.loads(enrichment_path.read_text(encoding="utf-8")),
+                    "figures": [],
+                    "tables": [],
+                }
+                return {
+                    "server_name": "base",
+                    "history_id": "hist-1",
+                    "job_id": "job-1",
+                    "invocation_id": "inv-1",
+                    "workflow_id": "wf-1",
+                    "state": "ok",
+                    "host": "https://usegalaxy.org",
+                    "output_path": str(analysis_dir / "bulk_rnaseq.json"),
+                    "metadata": {},
+                    "downloaded_outputs": {"qc_summary": str(qc_path)},
+                    "workflow_resolution": {"selection_mode": "metadata_selected", "workflow_selection_confidence": 0.82},
+                    "analysis_summary": analysis_summary,
+                }
+
+            with patch.object(pipeline, "run_dynamic_galaxy_analysis", side_effect=_fake_bulk_runner):
+                result = pipeline.run(
+                    "Use public tomato root RNA-seq count matrix data to run differential expression for drought stress.",
+                    agent_name="hermes",
+                    workflow_path="configs/hermes_research_paper_workflow.yaml",
+                    runtime_options={
+                        "pipeline_mode": "always",
+                        "research_mode": "always",
+                        "data_url": public_matrix.as_uri(),
+                        "paper_format": "md",
+                    },
+                )
+
+            output_dir = Path(result["state"].output_dir)
+            pipeline_state = json.loads((output_dir / "analysis" / "pipeline_state.json").read_text(encoding="utf-8"))
+            acquisition_dir = output_dir / "analysis" / "data_acquisition"
+            runtime_options = dict(captured["runtime_options"])
+
+            self.assertEqual(pipeline_state.get("mode"), "galaxy_pipeline")
+            self.assertTrue(Path(runtime_options["count_matrix_path"]).is_file())
+            self.assertTrue(Path(runtime_options["sample_sheet_path"]).is_file())
+            self.assertTrue((acquisition_dir / "candidates.json").is_file())
+            self.assertTrue((acquisition_dir / "staged_contract.json").is_file())
+            self.assertEqual(runtime_options["data_acquisition"]["selected_candidate"]["source"], "direct_url")
+
     def test_research_paper_workflow_records_dynamic_galaxy_failure_without_crashing(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
             count_matrix = Path(tempdir) / "counts.tsv"
@@ -512,6 +621,48 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertEqual(pipeline_state.get("branch"), "nonsequence_pipeline_bulk_rnaseq")
             self.assertIn("Galaxy API unavailable", " ".join(pipeline_state.get("required_prerequisites", [])))
             self.assertIn("methods_complete", submission_readiness.get("blocking_checks", []))
+
+    def test_research_paper_workflow_writes_review_required_artifacts_for_untrusted_workflow(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            count_matrix = Path(tempdir) / "counts.tsv"
+            sample_sheet = Path(tempdir) / "samples.tsv"
+            count_matrix.write_text("gene_id\tcontrol_1\tstress_1\nGeneA\t10\t20\n", encoding="utf-8")
+            sample_sheet.write_text("sample_id\tcondition\ncontrol_1\tcontrol\nstress_1\tstress\n", encoding="utf-8")
+            settings = Settings(
+                pipeline=PipelineSettings(output_root=tempdir, workflow_root="configs", default_agent="hermes"),
+                retrieval=RetrievalSettings(enabled=False, remote_fallback=False),
+                blast=BlastSettings(enabled=False),
+                domains=DomainSettings(enabled=False),
+                alignment=AlignmentSettings(enabled=False),
+            )
+            settings.galaxy_servers["base"].enabled = True
+            settings.galaxy_servers["base"].api_key = "token"
+            pipeline = AutonomousBioPipeline(settings)
+            review_payload = {
+                "analysis_subtype": "bulk_rnaseq_count_matrix",
+                "server_name": "base",
+                "selected_candidate": {"candidate_id": "review-wf", "name": "Bulk RNA-seq review candidate"},
+                "promotion_command": "python3 -m bioagent.cli galaxy-workflows promote --candidate-id review-wf --analysis-subtype bulk_rnaseq_count_matrix",
+                "workflow_candidates_considered": [{"candidate_id": "review-wf"}],
+            }
+
+            with patch.object(pipeline, "run_dynamic_galaxy_analysis", side_effect=GalaxyWorkflowReviewRequired(review_payload)):
+                result = pipeline.run(
+                    "tomato root RNA-seq count matrix drought stress analysis",
+                    agent_name="hermes",
+                    workflow_path="configs/hermes_research_paper_workflow.yaml",
+                    runtime_options={"count_matrix_path": str(count_matrix), "sample_sheet_path": str(sample_sheet), "paper_format": "md"},
+                )
+
+            output_dir = Path(result["state"].output_dir)
+            pipeline_state = json.loads((output_dir / "analysis" / "pipeline_state.json").read_text(encoding="utf-8"))
+            review_artifact = output_dir / "analysis" / "galaxy_workflows" / "workflow_review_required.json"
+            execution_summary = json.loads((output_dir / "analysis" / "execution_summary.json").read_text(encoding="utf-8"))
+
+            self.assertEqual(pipeline_state.get("mode"), "workflow_review_required")
+            self.assertTrue(review_artifact.is_file())
+            self.assertEqual(json.loads(review_artifact.read_text(encoding="utf-8"))["selected_candidate"]["candidate_id"], "review-wf")
+            self.assertIn("workflow_review_required", execution_summary.get("blocking_issues", []))
 
 
 if __name__ == "__main__":

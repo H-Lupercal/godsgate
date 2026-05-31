@@ -1,0 +1,19 @@
+[registry]
+version = 1
+
+# Add trusted Galaxy workflows here after validating them with:
+# python3 -m bioagent.cli galaxy-workflows discover --analysis-subtype bulk_rnaseq_count_matrix
+# python3 -m bioagent.cli galaxy-workflows promote --candidate-id <workflow-id> --analysis-subtype bulk_rnaseq_count_matrix
+#
+# Example:
+# [workflows.bulk_rnaseq_deseq2]
+# server_name = "base"
+# workflow_id = "real-galaxy-workflow-id"
+# source_type = "account"
+# status = "trusted"
+# analysis_subtypes = ["bulk_rnaseq_count_matrix"]
+# inputs_by = "step_id"
+# input_roles = { count_matrix = "0", sample_sheet = "1" }
+# output_roles = { qc_summary = "qc_summary", differential_expression = "de_results", enrichment = "enrichment", contrasts = "contrasts" }
+# selection_keywords = ["bulk rna-seq", "count matrix", "deseq", "differential expression"]
+# description = "Trusted bulk RNA-seq workflow from count matrix and sample sheet."

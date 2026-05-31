@@ -247,16 +247,28 @@ def decide_execution_mode(
             branch = "blocked"
             executable = False
             required_prerequisites = blocking
-    dynamic_analysis_subtype = _dynamic_analysis_subtype(classification, runtime_options)
+    if pipeline_requested and classification["input_type"] == "reads_or_alignments" and _auto_data_enabled(settings, runtime_options):
+        classification["analysis_subtype"] = "generic_galaxy_workflow"
+    dynamic_analysis_subtype = _dynamic_analysis_subtype(classification, runtime_options, settings=settings)
     if pipeline_requested and dynamic_analysis_subtype in EXECUTABLE_NONSEQUENCE_BRANCHES:
         branch = EXECUTABLE_NONSEQUENCE_BRANCHES[str(dynamic_analysis_subtype)]
         route = "galaxy_pipeline"
         classification["analysis_subtype"] = str(dynamic_analysis_subtype)
         branch_reason = f"analysis_subtype:{classification['analysis_subtype']}"
+        missing_dynamic_inputs = _missing_dynamic_input_options(classification["analysis_subtype"], runtime_options)
+        acquisition_pending = bool(missing_dynamic_inputs) and _auto_data_enabled(settings, runtime_options)
         required_prerequisites = _dynamic_galaxy_prerequisites(classification["analysis_subtype"], runtime_options, settings, selected_server)
+        if acquisition_pending:
+            required_prerequisites = [
+                item
+                for item in required_prerequisites
+                if not item.startswith("Missing required runtime option:")
+                and not item.startswith("Generic dynamic Galaxy execution requires at least one")
+                and not item.startswith("The runtime inputs are incomplete")
+            ]
         executable = not required_prerequisites
         if executable:
-            execution_mode = "galaxy_pipeline"
+            execution_mode = "data_acquisition_pending" if acquisition_pending else "galaxy_pipeline"
         else:
             execution_mode = "blocked"
     elif pipeline_requested and classification["scientific_goal"] in NONSEQUENCE_BRANCHES:
@@ -314,6 +326,12 @@ def decide_execution_mode(
         intent_profile=intent_profile,
         result_mode=_initial_result_mode(execution_mode, branch_reason),
         query_override=embedded_sequence_candidate or context_pipeline_target or context_sequence_candidate or topic_pipeline_target,
+        data_acquisition={
+            "enabled": _auto_data_enabled(settings, runtime_options),
+            "missing_input_roles": _missing_dynamic_input_options(classification["analysis_subtype"], runtime_options),
+        }
+        if execution_mode == "data_acquisition_pending"
+        else None,
     )
 
 
@@ -423,6 +441,7 @@ def write_execution_artifacts(
                 "workflow_selection_reason": latest_workflow_resolution.get("workflow_selection_reason"),
                 "workflow_fallback_reason": latest_workflow_resolution.get("fallback_reason"),
                 "query_override": execution_decision.get("query_override"),
+                "data_acquisition": execution_decision.get("data_acquisition"),
             },
             indent=2,
         ),
@@ -493,14 +512,14 @@ def _workflow_availability_payload(workflow_mappings: dict[str, dict[str, object
         mapping = dict(raw_mapping or {})
         workflow_id = str(mapping.get("workflow_id") or "").strip()
         preferred_names = [str(item) for item in list(mapping.get("preferred_workflow_names", []) or []) if str(item).strip()]
-        if workflow_id:
+        if workflow_id and not _looks_like_placeholder_workflow_id(workflow_id, str(analysis_type)):
             selection_mode = "configured_workflow_id"
         elif preferred_names:
             selection_mode = "dynamic_preferred_name"
         else:
             selection_mode = "unconfigured"
         availability[str(analysis_type)] = {
-            "configured": bool(workflow_id),
+            "configured": selection_mode != "unconfigured",
             "workflow_id": workflow_id,
             "selection_mode": selection_mode,
             "description": str(mapping.get("description") or ""),
@@ -508,6 +527,15 @@ def _workflow_availability_payload(workflow_mappings: dict[str, dict[str, object
             "output_roles": dict(mapping.get("output_roles", {}) or {}),
         }
     return availability
+
+
+def _looks_like_placeholder_workflow_id(workflow_id: str, analysis_type: str) -> bool:
+    normalized = workflow_id.strip().lower()
+    if not normalized:
+        return True
+    if normalized == analysis_type.strip().lower():
+        return True
+    return any(token in normalized for token in ("todo", "example", "placeholder", "your-workflow-id", "workflow_id"))
 
 
 def _classify_project(normalized: str, lowered: str, parsed) -> dict[str, str]:
@@ -707,6 +735,7 @@ def _decision(
     intent_profile: dict[str, object],
     result_mode: str,
     query_override: str | None = None,
+    data_acquisition: dict[str, object] | None = None,
 ) -> dict[str, object]:
     payload = {
         "execution_mode": execution_mode,
@@ -730,10 +759,14 @@ def _decision(
     }
     if query_override:
         payload["query_override"] = query_override
+    if data_acquisition is not None:
+        payload["data_acquisition"] = data_acquisition
     return payload
 
 
 def _initial_result_mode(execution_mode: str, routing_reason: str) -> str:
+    if execution_mode == "data_acquisition_pending":
+        return "data_acquisition_pending"
     if execution_mode == "blocked" and routing_reason in {"missing_sequence_or_accession", "missing_pipeline_target"}:
         return "blocked_missing_input"
     if execution_mode == "blocked":
@@ -824,15 +857,41 @@ def _dynamic_galaxy_prerequisites(analysis_subtype: str, runtime_options: dict[s
     return prerequisites
 
 
-def _dynamic_analysis_subtype(classification: dict[str, str], runtime_options: dict[str, object]) -> str | None:
+def _dynamic_analysis_subtype(classification: dict[str, str], runtime_options: dict[str, object], settings: Settings | None = None) -> str | None:
     analysis_subtype = str(classification.get("analysis_subtype", "")).strip()
     if analysis_subtype == "bulk_rnaseq_count_matrix":
         return analysis_subtype
     if analysis_subtype in EXECUTABLE_NONSEQUENCE_BRANCHES and can_load_dynamic_galaxy_contract(runtime_options=runtime_options, analysis_subtype=analysis_subtype):
         return analysis_subtype
+    if settings is not None and analysis_subtype in EXECUTABLE_NONSEQUENCE_BRANCHES and _auto_data_enabled(settings, runtime_options):
+        return analysis_subtype
     if runtime_options.get("galaxy_inputs"):
         return "generic_galaxy_workflow"
     return None
+
+
+def _auto_data_enabled(settings: Settings, runtime_options: dict[str, object]) -> bool:
+    if not getattr(settings, "dataset_acquisition", None):
+        return False
+    if not bool(settings.dataset_acquisition.enabled):
+        return False
+    if bool(runtime_options.get("no_auto_data")):
+        return False
+    return True
+
+
+def _missing_dynamic_input_options(analysis_subtype: str, runtime_options: dict[str, object]) -> list[str]:
+    subtype_requirements = {
+        "bulk_rnaseq_count_matrix": ("count_matrix_path", "sample_sheet_path"),
+        "singlecell_count_matrix": ("count_matrix_path", "sample_sheet_path"),
+        "microbiology_taxonomy_table": ("taxonomy_table_path",),
+        "biodiversity_assembly_annotation": ("assembly_fasta_path",),
+        "imaging_segmentation": ("image_input_path",),
+    }
+    missing = [option for option in subtype_requirements.get(analysis_subtype, ()) if not str(runtime_options.get(option, "")).strip()]
+    if analysis_subtype == "generic_galaxy_workflow" and not runtime_options.get("galaxy_inputs"):
+        missing.append("galaxy_inputs")
+    return missing
 
 
 def _decision_reason(branch: str, routing_reason: str, intent_profile: dict[str, object]) -> str:

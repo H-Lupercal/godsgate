@@ -43,7 +43,6 @@ Thumbs.db
 *.log
 logs/
 wget-log
-pipeline_example/logs/
 
 # Local run artifacts (bioagent default output_root / workflow run_directory)
 outputs/
@@ -60,68 +59,6 @@ data/blast/
 data/domains/
 data/retrieval/
 
-# Pipeline example: re-downloadable raw data and heavy intermediates
-pipeline_example/data/fastq_raw/
-pipeline_example/data/fastq_trimmed/
-pipeline_example/data/selaginella/raw/
-pipeline_example/data/selaginella/trimmed/
-pipeline_example/data/selaginella/aligned/
-pipeline_example/data/selaginella/stringtie/*.gtf
-pipeline_example/data/selaginella/stringtie/*_final.gtf
-pipeline_example/data/selaginella/stringtie/*.ctab
-pipeline_example/data/selaginella/stringtie/merged.gtf
-pipeline_example/*.fastq
-pipeline_example/*.fastq.gz
-pipeline_example/*.sra
-pipeline_example/*.sralite
-pipeline_example/*.bam
-pipeline_example/*.bam.bai
-pipeline_example/*.sam
-pipeline_example/references/GSE157098_Cp_transcriptome_assembly_V2.fa
-pipeline_example/references/selaginella_transcriptome.fa
-pipeline_example/references/selaginella_transcriptome.fa.fai
-pipeline_example/references/Plant_logitModel.RData
-pipeline_example/references/Plant_logitModel.RData.gz
-pipeline_example/references/Plant.hexamer.tsv
-pipeline_example/references/Cp_transcriptome_index*
-pipeline_example/references/selaginella_index*
-pipeline_example/references/annotation.gff3
-pipeline_example/references/annotation.gtf
-pipeline_example/references/blast_db/
-pipeline_example/references/rfam/
-pipeline_example/references/mirna/hairpin.fa
-pipeline_example/references/mirna/hairpin.fa.gz
-pipeline_example/results/hisat2_aligned/
-pipeline_example/results/stringtie_output/*.gtf
-pipeline_example/results/arabidopsis_blast_db.*
-pipeline_example/results/selaginella_transcriptome_db.*
-pipeline_example/results/arabidopsis_cdna.fa
-pipeline_example/results/arabidopsis_lncrna.fa
-pipeline_example/results/arabidopsis_lncrna.fa.gz
-pipeline_example/results/partner_sequences.fa
-pipeline_example/results/wgcna_hub_sequences.fa
-pipeline_example/results/selaginella_mstrg_sequences.fa
-pipeline_example/results/selaginella_partner_sequences.fa
-pipeline_example/results/conserved_candidates_selaginella_hits.fa
-pipeline_example/results/candidate_sequences.fa
-pipeline_example/results/cpc2_candidates
-pipeline_example/results/cpc2_candidates.feat
-pipeline_example/results/cpc2_candidates.tmp.*
-pipeline_example/results/coding_potential.txt
-pipeline_example/results/figures/S1_lncrna_length_distribution.png
-pipeline_example/results/figures/S2_lncrna_cpc2_distribution.png
-pipeline_example/fasterq.tmp.*/
-pipeline_example/.ncbi/
-pipeline_example/SRR6345601/
-pipeline_example/SRR6345603/
-pipeline_example/SRR6345604/
-pipeline_example/SRR6345610/
-pipeline_example/SRR6345613/
-pipeline_example/SRR6345614/
-pipeline_example/SRR6345615/
-pipeline_example/SRR6345616/
-pipeline_example/SRR6345617/
-
 # Temp files
 *.tmp
 *.temp
@@ -132,7 +69,6 @@ Miniconda3-latest-Linux-x86_64.sh
 sratoolkit.current-ubuntu64.tar.gz
 CPAT_run_info.log
 full_runinfo.csv
-runinfo_PRJNA660052.csv
 
 # Local tooling / workflow metadata
 .codex
@@ -141,6 +77,4 @@ runinfo_PRJNA660052.csv
 _bmad/
 _bmad-output/
 docs/superpowers/
-pipeline_example/.codex
-pipeline_example/.codex/
 .snakemake/.ncbi/

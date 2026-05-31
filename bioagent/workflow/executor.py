@@ -8,7 +8,7 @@ import json
 
 from bioagent.integrations.alignment import AlignmentUnavailableError
 from bioagent.integrations.blast import BlastPrerequisiteError
-from bioagent.integrations.galaxy import GalaxyIntegrationError
+from bioagent.integrations.galaxy import GalaxyIntegrationError, GalaxyWorkflowReviewRequired
 from bioagent.export.repo_packager import package_repo_export
 from bioagent.figures.evidence_summary import generate_evidence_summary_figure
 from bioagent.figures.table_renderer import generate_tables
@@ -34,7 +34,7 @@ from bioagent.models import (
     to_jsonable,
 )
 from bioagent.pipeline.alignment_analysis import summarize_alignment_output
-from bioagent.pipeline.galaxy_contracts import load_dynamic_galaxy_contract
+from bioagent.pipeline.galaxy_contracts import can_load_dynamic_galaxy_contract, load_dynamic_galaxy_contract
 from bioagent.pipeline.convergence import build_evidence_state, summarize_pass_delta
 from bioagent.pipeline.domains import DomainPrerequisiteError
 from bioagent.pipeline.hit_analysis import analyze_hits, is_placeholder_blast_hit
@@ -878,6 +878,64 @@ class WorkflowExecutor:
         context.state_store.set_context("analysis_pipeline_summary", summary)
         return {"skipped": False, "mode": "blocked_missing_prerequisites", "branch": branch, "event_name": "pipeline_blocked"}
 
+    def _write_workflow_review_required_pipeline_state(
+        self,
+        context: WorkflowContext,
+        branch: str,
+        review_payload: dict[str, object],
+    ) -> dict[str, object]:
+        analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
+        workflow_dir = analysis_dir / "galaxy_workflows"
+        workflow_dir.mkdir(parents=True, exist_ok=True)
+        review_path = workflow_dir / "workflow_review_required.json"
+        if not review_path.is_file():
+            review_path.write_text(json.dumps(review_payload, indent=2), encoding="utf-8")
+        decision = dict(context.execution_decision or {})
+        decision.update(
+            {
+                "execution_mode": "blocked",
+                "executable": False,
+                "needs_pipeline": True,
+                "branch": branch,
+                "route": decision.get("route") or "galaxy_pipeline",
+                "required_prerequisites": ["Galaxy workflow review is required before auto-run."],
+                "blocking_issues": ["workflow_review_required"],
+                "result_mode": "workflow_review_required",
+            }
+        )
+        context.execution_decision = decision
+        context.pipeline_decision = decision
+        summary = {
+            "skipped": False,
+            "mode": "workflow_review_required",
+            "branch": branch,
+            "route": decision.get("route"),
+            "scientific_goal": decision.get("scientific_goal"),
+            "analysis_subtype": decision.get("analysis_subtype"),
+            "required_prerequisites": decision["required_prerequisites"],
+            "blocking_issues": decision["blocking_issues"],
+            "workflow_review": review_payload,
+        }
+        (analysis_dir / "pipeline_state.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        (analysis_dir / "report.md").write_text(
+            "# Workflow Review Required\n\n"
+            f"- Branch: {branch}\n"
+            "- Mode: workflow_review_required\n"
+            f"- Promotion command: {review_payload.get('promotion_command', 'not recorded')}\n",
+            encoding="utf-8",
+        )
+        write_execution_artifacts(
+            context.state_store.state.output_dir,
+            execution_decision=decision,
+            capability_status=context.capability_status,
+            galaxy_jobs=context.galaxy_jobs,
+        )
+        context.analysis = summary
+        context.state_store.set_context("pipeline_decision", decision)
+        context.state_store.set_context("execution_decision", decision)
+        context.state_store.set_context("analysis_pipeline_summary", summary)
+        return {"skipped": False, "mode": "workflow_review_required", "branch": branch, "event_name": "workflow_review_required"}
+
     def _run_sequence_pipeline_branch(self, context: WorkflowContext) -> dict[str, object]:
         analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
         pipeline_input = str((context.execution_decision or {}).get("query_override") or context.raw_input)
@@ -1008,6 +1066,36 @@ class WorkflowExecutor:
         analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
         analysis_subtype = str((context.execution_decision or {}).get("analysis_subtype", "generic_galaxy_workflow"))
         scientific_goal = str((context.execution_decision or {}).get("scientific_goal", "general_genomics"))
+        if str((context.execution_decision or {}).get("execution_mode")) == "data_acquisition_pending" or not can_load_dynamic_galaxy_contract(
+            runtime_options=context.runtime_options,
+            analysis_subtype=analysis_subtype,
+        ):
+            acquisition = self.pipeline.resolve_pipeline_inputs(
+                context.raw_input,
+                analysis_subtype,
+                runtime_options=context.runtime_options,
+                output_dir=analysis_dir,
+            )
+            context.state_store.set_context("data_acquisition", acquisition)
+            if not bool(acquisition.get("ok")):
+                required = [str(item) for item in list(acquisition.get("required_prerequisites", []) or []) if str(item)]
+                issues = [str(item) for item in list(acquisition.get("blocking_issues", []) or []) if str(item)] or ["blocked_missing_public_data"]
+                return self._write_blocked_pipeline_state(
+                    context,
+                    branch,
+                    required_prerequisites=required,
+                    blocking_issues=issues,
+                    route="galaxy_pipeline",
+                    scientific_goal=scientific_goal,
+                    analysis_subtype=analysis_subtype,
+                )
+            context.runtime_options = dict(acquisition.get("runtime_options", {}) or {})
+            context.state_store.set_context("runtime_options", context.runtime_options)
+            context.execution_decision = dict(context.execution_decision or {})
+            context.execution_decision["execution_mode"] = "galaxy_pipeline"
+            context.execution_decision["result_mode"] = "completed"
+            context.execution_decision["data_acquisition"] = dict(acquisition.get("staged_contract", {}) or {})
+            context.state_store.set_context("execution_decision", context.execution_decision)
         contract = load_dynamic_galaxy_contract(
             topic=context.raw_input,
             runtime_options=context.runtime_options,
@@ -1023,6 +1111,14 @@ class WorkflowExecutor:
                 runtime_options=context.runtime_options,
                 history_name=f"godsgate-{context.state_store.state.run_id}",
             )
+        except GalaxyWorkflowReviewRequired as exc:
+            context.execution_decision = dict(context.execution_decision or {})
+            context.execution_decision["execution_mode"] = "blocked"
+            context.execution_decision["executable"] = False
+            context.execution_decision["required_prerequisites"] = ["Galaxy workflow review is required before auto-run."]
+            context.execution_decision["blocking_issues"] = ["workflow_review_required"]
+            context.execution_decision["result_mode"] = "workflow_review_required"
+            return self._write_workflow_review_required_pipeline_state(context, branch, exc.review_payload)
         except GalaxyIntegrationError as exc:
             required_prerequisites = [str(exc)]
             context.execution_decision = dict(context.execution_decision or {})
@@ -1162,7 +1258,7 @@ class WorkflowExecutor:
         return {"section_count": len(context.section_drafts), "event_name": "section_drafted"}
 
     def _step_style_rewrite(self, context: WorkflowContext) -> dict[str, object]:
-        reference = context.runtime_options.get("style_reference", self.workflow.policy.get("style_reference", "pipeline_example/final_research_paper.txt"))
+        reference = context.runtime_options.get("style_reference", self.workflow.policy.get("style_reference", "configs/style_reference.md"))
         context.style_profile = extract_style_profile(reference)
         rewritten: list[SectionDraft] = []
         for section in context.section_drafts:

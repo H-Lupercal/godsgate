@@ -33,6 +33,7 @@ def normalize_dynamic_galaxy_outputs(
         "workflow_candidates_considered": list((provenance or {}).get("workflow_candidates_considered", []) or []),
         "fallback_reason": (provenance or {}).get("fallback_reason"),
         "downloaded_outputs": dict(downloaded_outputs or {}),
+        "data_acquisition": dict((provenance or {}).get("data_acquisition", {}) or {}),
         "output_role_mapping": dict((provenance or {}).get("output_role_mapping", {}) or {}),
         "analysis_origin": "downloaded_galaxy_outputs" if downloaded_outputs else "dynamic_workflow_manifest_only",
     }

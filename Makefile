@@ -11,4 +11,4 @@ serve:
 	python3 -m bioagent.cli serve --config configs/system.toml --workflow configs/hermes_research_paper_workflow.yaml
 
 run-example:
-	python3 -m bioagent.cli research-paper "Resurrection plant lncRNA evidence synthesis" --agent hermes --config configs/system.toml --workflow configs/hermes_research_paper_workflow.yaml
+	python3 -m bioagent.cli research-paper "Tomato root RNA-seq differential expression" --agent hermes --config configs/system.toml --workflow configs/hermes_research_paper_workflow.yaml

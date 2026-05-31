@@ -33,6 +33,7 @@ KNOWN_COMMANDS = {
     "show-agent-manifest",
     "show-tools",
     "datasets",
+    "galaxy-workflows",
 }
 
 
@@ -106,6 +107,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     tools_parser = subparsers.add_parser("show-tools", help="Print the registered tool manifest.")
     _add_runtime_arguments(tools_parser, include_agent=False, include_workflow=False)
+
+    galaxy_workflows_parser = subparsers.add_parser("galaxy-workflows", help="Inspect and curate trusted Galaxy workflow registry entries.")
+    _add_runtime_arguments(galaxy_workflows_parser, include_agent=False, include_workflow=False)
+    galaxy_workflows_sub = galaxy_workflows_parser.add_subparsers(dest="galaxy_workflows_command")
+    galaxy_workflows_list = galaxy_workflows_sub.add_parser("list", help="List trusted and legacy Galaxy workflow entries.")
+    galaxy_workflows_list.add_argument("--analysis-subtype", default=None)
+    galaxy_workflows_validate = galaxy_workflows_sub.add_parser("validate", help="Validate registry entries against Galaxy workflow metadata.")
+    galaxy_workflows_validate.add_argument("--analysis-subtype", default=None)
+    galaxy_workflows_discover = galaxy_workflows_sub.add_parser("discover", help="Discover candidate Galaxy workflows for an analysis subtype.")
+    galaxy_workflows_discover.add_argument("--analysis-subtype", required=True)
+    galaxy_workflows_discover.add_argument("--topic", default=None)
+    galaxy_workflows_promote = galaxy_workflows_sub.add_parser("promote", help="Promote a discovered workflow candidate into the trusted registry.")
+    galaxy_workflows_promote.add_argument("--candidate-id", required=True)
+    galaxy_workflows_promote.add_argument("--analysis-subtype", required=True)
+    galaxy_workflows_promote.add_argument("--registry-id", default=None)
 
     datasets_parser = subparsers.add_parser("datasets", help="Bootstrap and inspect local datasets (BLAST, Pfam).")
     datasets_sub = datasets_parser.add_subparsers(dest="dataset_command")
@@ -206,6 +222,32 @@ def main() -> None:
         assert pipeline is not None
         print(json.dumps(pipeline.agent_manifest(args.agent, workflow_path=args.workflow), indent=2))
         return
+
+    if args.command == "galaxy-workflows":
+        assert pipeline is not None
+        if args.galaxy_workflows_command == "list":
+            print(json.dumps(pipeline.list_galaxy_workflows(analysis_subtype=args.analysis_subtype, galaxy_server=args.galaxy_server), indent=2))
+            return
+        if args.galaxy_workflows_command == "validate":
+            print(json.dumps(pipeline.validate_galaxy_workflow_registry(analysis_subtype=args.analysis_subtype, galaxy_server=args.galaxy_server), indent=2))
+            return
+        if args.galaxy_workflows_command == "discover":
+            print(json.dumps(pipeline.discover_galaxy_workflows(args.analysis_subtype, topic=args.topic, galaxy_server=args.galaxy_server), indent=2))
+            return
+        if args.galaxy_workflows_command == "promote":
+            print(
+                json.dumps(
+                    pipeline.promote_galaxy_workflow_candidate(
+                        args.candidate_id,
+                        args.analysis_subtype,
+                        galaxy_server=args.galaxy_server,
+                        registry_id=args.registry_id,
+                    ),
+                    indent=2,
+                )
+            )
+            return
+        parser.error("galaxy-workflows requires a subcommand (list|validate|discover|promote)")
 
     if args.command == "package-run":
         result = package_repo_export(args.run_dir, include_repo_export=bool(args.include_repo_export), commands_used=["bioagent package-run"])
@@ -391,6 +433,9 @@ def _add_paper_arguments(parser: argparse.ArgumentParser) -> None:
         help="Optional primary output target used by the intent clarification layer.",
     )
     parser.add_argument("--context", default=None, help="Optional organism, dataset, or domain context for intent clarification.")
+    parser.add_argument("--no-auto-data", action="store_true", help="Do not search for and stage public datasets when pipeline inputs are missing.")
+    parser.add_argument("--data-accession", action="append", default=[], help="Optional public dataset accession hint such as GSE, SRR, PRJNA, or E-MTAB. Repeat for multiple hints.")
+    parser.add_argument("--data-url", action="append", default=[], help="Optional direct public data URL hint. Repeat for multiple hints.")
     parser.add_argument("--allow-code-generation", action="store_true", help="Allow policy-gated code generation/export.")
     parser.add_argument("--paper-format", default="md,html", help="Comma-separated paper formats (md,html,docx,pdf).")
     parser.add_argument("--citation-style", default="apa", choices=("apa", "nature", "cell", "mla"))
@@ -422,6 +467,8 @@ def _add_paper_arguments(parser: argparse.ArgumentParser) -> None:
 def _normalize_argv(argv: list[str]) -> list[str]:
     if not argv:
         return ["quickstart"]
+    if argv[0] == "galaxy-workflows":
+        return _normalize_galaxy_workflows_argv(argv)
     if argv[0] in KNOWN_COMMANDS:
         return argv
     if "--show-tools" in argv:
@@ -435,6 +482,37 @@ def _normalize_argv(argv: list[str]) -> list[str]:
     return ["run", *argv]
 
 
+def _normalize_galaxy_workflows_argv(argv: list[str]) -> list[str]:
+    subcommands = {"list", "validate", "discover", "promote"}
+    subcommand_index = next((index for index, item in enumerate(argv[1:], start=1) if item in subcommands), None)
+    if subcommand_index is None:
+        return argv
+    before_subcommand = list(argv[1:subcommand_index])
+    after_subcommand = list(argv[subcommand_index + 1 :])
+    moved_runtime_args: list[str] = []
+    remaining_subcommand_args: list[str] = []
+    index = 0
+    while index < len(after_subcommand):
+        item = after_subcommand[index]
+        if item in {"--config", "--galaxy-server"} and index + 1 < len(after_subcommand):
+            moved_runtime_args.extend([item, after_subcommand[index + 1]])
+            index += 2
+            continue
+        if item.startswith("--config=") or item.startswith("--galaxy-server="):
+            moved_runtime_args.append(item)
+            index += 1
+            continue
+        remaining_subcommand_args.append(item)
+        index += 1
+    return [
+        "galaxy-workflows",
+        *before_subcommand,
+        *moved_runtime_args,
+        argv[subcommand_index],
+        *remaining_subcommand_args,
+    ]
+
+
 def _ensure_config_exists(config_path: str, agent_name: str) -> None:
     if config_path and not os.path.exists(config_path):
         initialize_workspace(config_path, agent_name=agent_name, force=False)
@@ -444,7 +522,7 @@ def _paper_runtime_options(args: argparse.Namespace) -> dict[str, object]:
     return {
         **_runtime_options(args),
         "style_name": args.style,
-        "style_reference": "pipeline_example/final_research_paper.txt",
+        "style_reference": "configs/style_reference.md",
         "online_first": bool(args.online_first),
         "pipeline_mode": args.pipeline_mode,
         "research_mode": args.research_mode,
@@ -481,6 +559,12 @@ def _runtime_options(args: argparse.Namespace) -> dict[str, object]:
         options["image_input_path"] = args.image_input
     if getattr(args, "galaxy_input", None):
         options["galaxy_inputs"] = list(args.galaxy_input)
+    if getattr(args, "no_auto_data", False):
+        options["no_auto_data"] = True
+    if getattr(args, "data_accession", None):
+        options["data_accessions"] = list(args.data_accession)
+    if getattr(args, "data_url", None):
+        options["data_urls"] = list(args.data_url)
     return options
 
 

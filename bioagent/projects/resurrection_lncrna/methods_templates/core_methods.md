@@ -1,1 +1,0 @@
-The workflow prioritized primary literature and public database retrieval before invoking sequence-level analysis. Existing Godsgate pipeline components were used only when the request was sequence-oriented or accession-driven.

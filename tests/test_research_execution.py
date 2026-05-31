@@ -32,6 +32,7 @@ class ResearchExecutionTests(unittest.TestCase):
                 "output_roles": {"qc_summary": "qc_summary"},
             },
             "generic_galaxy_workflow": {"workflow_id": ""},
+            "singlecell_count_matrix": {"workflow_id": "singlecell_count_matrix"},
         }
 
         status = build_capability_status(settings)
@@ -41,6 +42,8 @@ class ResearchExecutionTests(unittest.TestCase):
         self.assertTrue(base["workflow_availability"]["bulk_rnaseq_count_matrix"]["configured"])
         self.assertEqual(base["workflow_availability"]["bulk_rnaseq_count_matrix"]["selection_mode"], "configured_workflow_id")
         self.assertFalse(base["workflow_availability"]["generic_galaxy_workflow"]["configured"])
+        self.assertFalse(base["workflow_availability"]["singlecell_count_matrix"]["configured"])
+        self.assertEqual(base["workflow_availability"]["singlecell_count_matrix"]["selection_mode"], "unconfigured")
 
     def test_build_capability_status_reports_remote_blast_fallback(self) -> None:
         settings = Settings()
@@ -70,6 +73,7 @@ class ResearchExecutionTests(unittest.TestCase):
         topic = "single-cell RNA-seq count matrix marker gene analysis"
         plan = build_research_plan(topic)
         settings = Settings()
+        settings.dataset_acquisition.enabled = False
         settings.galaxy_servers["base"].enabled = True
         settings.galaxy_servers["base"].api_key = "token"
 
@@ -312,6 +316,7 @@ class ResearchExecutionTests(unittest.TestCase):
 
     def test_forced_rnaseq_pipeline_without_inputs_blocks_instead_of_literature_fallback(self) -> None:
         settings = Settings()
+        settings.dataset_acquisition.enabled = False
         decision = decide_execution_mode(
             "Write a preprint-level computational paper from RNA-seq data comparing treated vs untreated samples. Require differential expression and pathway enrichment.",
             build_research_plan("RNA-seq treated untreated differential expression"),
@@ -324,6 +329,41 @@ class ResearchExecutionTests(unittest.TestCase):
         self.assertTrue(decision["needs_pipeline"])
         self.assertIn("count_matrix_path", " ".join(decision["required_prerequisites"]))
         self.assertIn("sample_sheet_path", " ".join(decision["required_prerequisites"]))
+
+    def test_forced_rnaseq_pipeline_without_inputs_enters_data_acquisition_pending_when_enabled(self) -> None:
+        settings = Settings()
+        settings.galaxy_servers["base"].enabled = True
+        settings.galaxy_servers["base"].api_key = "token"
+
+        decision = decide_execution_mode(
+            "Write a preprint-level computational paper from public RNA-seq data comparing treated vs untreated samples. Require differential expression and pathway enrichment.",
+            build_research_plan("RNA-seq treated untreated differential expression"),
+            settings,
+            runtime_options={"work_mode": "research_and_pipeline", "pipeline_mode": "always", "research_mode": "always"},
+        )
+
+        self.assertEqual(decision["execution_mode"], "data_acquisition_pending")
+        self.assertEqual(decision["branch"], "nonsequence_pipeline_bulk_rnaseq")
+        self.assertTrue(decision["needs_pipeline"])
+        self.assertTrue(decision["executable"])
+        self.assertEqual(decision["required_prerequisites"], [])
+        self.assertEqual(decision["data_acquisition"]["missing_input_roles"], ["count_matrix_path", "sample_sheet_path"])
+
+    def test_raw_reads_prompt_enters_generic_data_acquisition_pending(self) -> None:
+        settings = Settings()
+        settings.galaxy_servers["base"].enabled = True
+        settings.galaxy_servers["base"].api_key = "token"
+
+        decision = decide_execution_mode(
+            "Find public FASTQ reads for a drought RNA-seq experiment and run a Galaxy workflow.",
+            build_research_plan("public FASTQ RNA-seq workflow"),
+            settings,
+            runtime_options={"work_mode": "research_and_pipeline", "pipeline_mode": "always", "research_mode": "always"},
+        )
+
+        self.assertEqual(decision["execution_mode"], "data_acquisition_pending")
+        self.assertEqual(decision["branch"], "nonsequence_pipeline_dynamic_galaxy")
+        self.assertEqual(decision["analysis_subtype"], "generic_galaxy_workflow")
 
     def test_inline_amino_acid_sequence_routes_to_sequence_pipeline(self) -> None:
         settings = Settings()

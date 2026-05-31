@@ -1,0 +1,18 @@
+{
+  "candidate_id": "dataset-a9a5704c3711",
+  "source": "geo",
+  "title": "GEO search result 200089674",
+  "data_class": "processed_matrix",
+  "confidence": 0.76,
+  "analysis_subtypes": [
+    "bulk_rnaseq_count_matrix"
+  ],
+  "accession": "GDS200089674",
+  "organism": null,
+  "source_url": "https://www.ncbi.nlm.nih.gov/gds/?term=200089674",
+  "file_hints": [],
+  "license_or_access": "public",
+  "metadata": {
+    "discovery_method": "ncbi_gds_search"
+  }
+}

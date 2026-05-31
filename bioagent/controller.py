@@ -8,10 +8,12 @@ from bioagent.agent.hermes import HermesAdapter
 from bioagent.agent.hermes_inference import HermesInferenceClient
 from bioagent.agent.openclaw import OpenClawAdapter
 from bioagent.config import Settings
+from bioagent.data_acquisition import PublicDatasetAcquisitionService
 from bioagent.databases import build_database_service
+from bioagent.galaxy_workflows import GalaxyWorkflowRegistry
 from bioagent.integrations.alignment import AlignmentController
 from bioagent.integrations.blast import BlastPrerequisiteError
-from bioagent.integrations.galaxy import GalaxyJobHandle, GalaxyService
+from bioagent.integrations.galaxy import GalaxyIntegrationError, GalaxyJobHandle, GalaxyService, GalaxyWorkflowReviewRequired
 from bioagent.models import BlastHit, DomainAnnotation, FunctionHypothesis, SequenceRecord, SequenceType
 from bioagent.pipeline.galaxy_contracts import contract_summary
 from bioagent.pipeline.galaxy_outputs import normalize_dynamic_galaxy_outputs
@@ -47,6 +49,8 @@ class AutonomousBioPipeline:
         self.inference = FunctionInferenceEngine(HermesInferenceClient(self.settings.hermes))
         self.alignment = AlignmentController(self.settings.alignment)
         self.galaxy = GalaxyService(self.settings)
+        self.data_acquisition = PublicDatasetAcquisitionService(self.settings)
+        self.workflow_registry = GalaxyWorkflowRegistry.load(self.settings.galaxy_workflow_registry.workflow_registry_path)
 
     @classmethod
     def from_config(cls, config_path: str | None = None) -> "AutonomousBioPipeline":
@@ -156,6 +160,96 @@ class AutonomousBioPipeline:
 
     def search_databases(self, topic: str) -> list[dict[str, object]]:
         return [item.__dict__ for item in build_database_sources(topic, settings=self.settings)]
+
+    def discover_public_datasets(self, topic: str, analysis_subtype: str | None = None, runtime_options: dict[str, object] | None = None) -> list[dict[str, object]]:
+        return [item.to_dict() for item in self.data_acquisition.discover(topic, analysis_subtype=analysis_subtype, runtime_options=runtime_options)]
+
+    def stage_public_dataset(self, candidate_id: str, analysis_subtype: str, output_dir: str) -> dict[str, object]:
+        return self.data_acquisition.stage(candidate_id, analysis_subtype, output_dir).to_dict()
+
+    def resolve_pipeline_inputs(
+        self,
+        topic: str,
+        analysis_subtype: str,
+        runtime_options: dict[str, object] | None = None,
+        output_dir: str | Path = "analysis",
+    ) -> dict[str, object]:
+        return self.data_acquisition.resolve_pipeline_inputs(topic, analysis_subtype, runtime_options, output_dir)
+
+    def list_galaxy_workflows(self, analysis_subtype: str | None = None, galaxy_server: str | None = None) -> dict[str, object]:
+        server_name, client = self.galaxy.client_for(requested=galaxy_server)
+        file_entries = [
+            entry.to_dict()
+            for entry in self.workflow_registry.entries_for(
+                server_name=server_name,
+                analysis_subtype=analysis_subtype or "",
+                include_candidates=True,
+            )
+        ] if analysis_subtype else [entry.to_dict() for entry in self.workflow_registry.entries if entry.server_name == server_name]
+        legacy_entries = [
+            entry.to_dict()
+            for entry in GalaxyWorkflowRegistry.legacy_entries(server_name, client.settings.workflow_mappings)
+            if not analysis_subtype or entry.supports(analysis_subtype)
+        ]
+        return {
+            "server_name": server_name,
+            "registry_path": str(self.workflow_registry.path),
+            "entries": file_entries,
+            "legacy_entries": legacy_entries,
+        }
+
+    def discover_galaxy_workflows(self, analysis_subtype: str, topic: str | None = None, galaxy_server: str | None = None) -> dict[str, object]:
+        server_name, client = self.galaxy.client_for(requested=galaxy_server)
+        candidates = client.discover_workflow_candidates(analysis_subtype)
+        return {
+            "server_name": server_name,
+            "analysis_subtype": analysis_subtype,
+            "topic": topic,
+            "candidate_count": len(candidates),
+            "candidates": candidates,
+        }
+
+    def validate_galaxy_workflow_registry(self, analysis_subtype: str | None = None, galaxy_server: str | None = None) -> dict[str, object]:
+        server_name, client = self.galaxy.client_for(requested=galaxy_server)
+        return self.workflow_registry.validate(client=client, server_name=server_name, analysis_subtype=analysis_subtype)
+
+    def promote_galaxy_workflow_candidate(
+        self,
+        candidate_id: str,
+        analysis_subtype: str,
+        galaxy_server: str | None = None,
+        registry_id: str | None = None,
+    ) -> dict[str, object]:
+        server_name, client = self.galaxy.client_for(requested=galaxy_server)
+        candidates = client.discover_workflow_candidates(analysis_subtype)
+        candidate = next((item for item in candidates if str(item.get("id") or item.get("candidate_id")) == candidate_id), None)
+        if candidate is None:
+            raise LookupError(f"Galaxy workflow candidate '{candidate_id}' was not found for analysis subtype '{analysis_subtype}'.")
+        workflow_mapping = dict(client.settings.workflow_mappings.get(analysis_subtype, {}) or {})
+        resolution = select_galaxy_workflow(
+            topic=f"{analysis_subtype} workflow promotion",
+            server_name=server_name,
+            scientific_goal="general_genomics",
+            workflow_mapping=workflow_mapping,
+            contract=_workflow_registry_contract_stub(analysis_subtype, workflow_mapping),
+            discovered_candidates=[candidate],
+            registry_entries=[],
+            review_required_for_untrusted=True,
+            hermes=HermesInferenceClient(self.settings.hermes),
+            server_metadata_minimum=0.0,
+            server_confidence_minimum=0.0,
+        )
+        selected_candidate = dict(resolution.get("selected_candidate") or candidate)
+        selected_candidate.setdefault("id", candidate_id)
+        selected_candidate.setdefault("source", candidate.get("source", "account"))
+        entry = self.workflow_registry.promote_candidate(
+            selected_candidate,
+            analysis_subtype=analysis_subtype,
+            server_name=server_name,
+            registry_id=registry_id,
+        )
+        self.workflow_registry.save()
+        return {"ok": True, "registry_path": str(self.workflow_registry.path), "entry": entry.to_dict()}
 
     def read_source(self, url: str) -> dict[str, object]:
         text = safe_http_call(http_get_text, url, timeout=self.settings.retrieval.timeout_seconds)
@@ -298,8 +392,23 @@ class AutonomousBioPipeline:
         analysis_subtype = str(contract.get("analysis_subtype", "")).strip()
         scientific_goal = str(contract.get("scientific_goal", "general_genomics")).strip() or "general_genomics"
         workflow_mapping = dict(client.settings.workflow_mappings.get(analysis_subtype, {}) or {})
+        workflow_artifact_dir = Path(output_dir).parent / "galaxy_workflows"
         try:
             discovered_candidates = client.discover_workflow_candidates(analysis_subtype)
+            registry_entries = [
+                entry.to_selector_candidate()
+                for entry in self.workflow_registry.entries_for(
+                    server_name=server_name,
+                    analysis_subtype=analysis_subtype,
+                    include_candidates=False,
+                )
+            ]
+            registry_entries.extend(
+                entry.to_selector_candidate()
+                for entry in GalaxyWorkflowRegistry.legacy_entries(server_name, client.settings.workflow_mappings)
+                if entry.supports(analysis_subtype)
+            )
+            registry_validation = self.workflow_registry.validate(client=client, server_name=server_name, analysis_subtype=analysis_subtype)
             workflow_resolution = select_galaxy_workflow(
                 topic=topic or f"{analysis_subtype} analysis",
                 server_name=server_name,
@@ -307,11 +416,39 @@ class AutonomousBioPipeline:
                 workflow_mapping=workflow_mapping,
                 contract=contract,
                 discovered_candidates=discovered_candidates,
+                registry_entries=registry_entries,
+                review_required_for_untrusted=bool(self.settings.galaxy_workflow_registry.review_required_for_untrusted),
                 hermes=HermesInferenceClient(self.settings.hermes),
                 server_metadata_minimum=float(client.settings.minimum_workflow_metadata_score),
-                server_confidence_minimum=float(client.settings.minimum_workflow_confidence),
+                server_confidence_minimum=max(
+                    float(client.settings.minimum_workflow_confidence),
+                    float(self.settings.galaxy_workflow_registry.minimum_registry_confidence),
+                ),
             )
+            _write_galaxy_workflow_artifacts(
+                workflow_artifact_dir,
+                candidates=discovered_candidates,
+                selected_workflow=workflow_resolution,
+                registry_validation=registry_validation,
+            )
+            if workflow_resolution.get("selection_mode") == "workflow_review_required":
+                review_payload = _workflow_review_payload(
+                    workflow_resolution,
+                    server_name=server_name,
+                    analysis_subtype=analysis_subtype,
+                    config_path=self.settings.galaxy_workflow_registry.workflow_registry_path,
+                )
+                _write_galaxy_workflow_artifacts(
+                    workflow_artifact_dir,
+                    candidates=discovered_candidates,
+                    selected_workflow=workflow_resolution,
+                    registry_validation=registry_validation,
+                    review_required=review_payload,
+                )
+                raise GalaxyWorkflowReviewRequired(review_payload)
         except Exception as exc:
+            if isinstance(exc, GalaxyWorkflowReviewRequired):
+                raise
             workflow_resolution = {
                 "selection_mode": "fallback_configured_mapping",
                 "selected_workflow_id": str(workflow_mapping.get("workflow_id", "")).strip(),
@@ -323,6 +460,24 @@ class AutonomousBioPipeline:
                 "input_role_mapping": {},
                 "output_role_mapping": {},
             }
+            _write_galaxy_workflow_artifacts(
+                workflow_artifact_dir,
+                candidates=[],
+                selected_workflow=workflow_resolution,
+                registry_validation={
+                    "ok": False,
+                    "path": self.settings.galaxy_workflow_registry.workflow_registry_path,
+                    "entry_count": 0,
+                    "checks": [],
+                    "error": str(exc),
+                },
+            )
+        selected_candidate = dict(workflow_resolution.get("selected_candidate") or {})
+        if (
+            not bool(self.settings.galaxy_workflow_registry.allow_trusted_imports)
+            and bool(selected_candidate.get("requires_import") or selected_candidate.get("importable"))
+        ):
+            raise GalaxyIntegrationError("Trusted Galaxy workflow imports are disabled by galaxy_workflow_registry.allow_trusted_imports.")
         handle = client.submit_workflow_run(
             analysis_type=analysis_subtype,
             input_paths=dict(contract.get("input_files", {}) or {}),
@@ -336,7 +491,7 @@ class AutonomousBioPipeline:
             },
             workflow_resolution=workflow_resolution,
         )
-        handle = client.poll_job(handle)
+        handle = client.wait_for_completion(handle)
         downloaded_outputs = client.collect_workflow_outputs(
             handle,
             analysis_type=analysis_subtype,
@@ -360,6 +515,7 @@ class AutonomousBioPipeline:
                 "fallback_reason": workflow_resolution.get("fallback_reason"),
                 "input_role_mapping": workflow_resolution.get("input_role_mapping", {}),
                 "output_role_mapping": workflow_resolution.get("output_role_mapping", {}),
+                "data_acquisition": dict((runtime_options or {}).get("data_acquisition", {}) or {}),
             },
             downloaded_outputs=downloaded_outputs,
         )
@@ -465,3 +621,55 @@ def _clean_html_text(text: str) -> str:
     for entity, replacement in entities.items():
         cleaned = cleaned.replace(entity, replacement)
     return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _workflow_registry_contract_stub(analysis_subtype: str, workflow_mapping: dict[str, object]) -> dict[str, object]:
+    input_roles = dict(workflow_mapping.get("input_roles", {}) or {})
+    output_roles = dict(workflow_mapping.get("output_roles", {}) or {})
+    return {
+        "analysis_subtype": analysis_subtype,
+        "scientific_goal": "general_genomics",
+        "input_files": {str(role): "" for role in input_roles},
+        "expected_output_roles": list(output_roles),
+    }
+
+
+def _write_galaxy_workflow_artifacts(
+    artifact_dir: Path,
+    *,
+    candidates: list[dict[str, object]],
+    selected_workflow: dict[str, object],
+    registry_validation: dict[str, object],
+    review_required: dict[str, object] | None = None,
+) -> None:
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    (artifact_dir / "candidates.json").write_text(json.dumps(candidates, indent=2), encoding="utf-8")
+    (artifact_dir / "selected_workflow.json").write_text(json.dumps(selected_workflow, indent=2), encoding="utf-8")
+    (artifact_dir / "registry_validation.json").write_text(json.dumps(registry_validation, indent=2), encoding="utf-8")
+    if review_required is not None:
+        (artifact_dir / "workflow_review_required.json").write_text(json.dumps(review_required, indent=2), encoding="utf-8")
+
+
+def _workflow_review_payload(
+    workflow_resolution: dict[str, object],
+    *,
+    server_name: str,
+    analysis_subtype: str,
+    config_path: str,
+) -> dict[str, object]:
+    selected_candidate = dict(workflow_resolution.get("selected_candidate", {}) or {})
+    candidate_id = str(selected_candidate.get("candidate_id") or selected_candidate.get("id") or "").strip()
+    promotion_command = (
+        "python3 -m bioagent.cli galaxy-workflows promote "
+        f"--candidate-id {candidate_id} --analysis-subtype {analysis_subtype}"
+    )
+    return {
+        "message": "Galaxy workflow review is required before auto-run.",
+        "server_name": server_name,
+        "analysis_subtype": analysis_subtype,
+        "registry_path": config_path,
+        "selected_candidate": selected_candidate,
+        "workflow_candidates_considered": list(workflow_resolution.get("workflow_candidates_considered", []) or []),
+        "promotion_command": promotion_command,
+        "blocking_issue": "workflow_review_required",
+    }

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, fields as dataclass_fields
+import os
 from pathlib import Path
 import tomllib
 
@@ -126,6 +127,25 @@ class DatabaseSettings:
 
 
 @dataclass
+class DatasetAcquisitionSettings:
+    enabled: bool = True
+    cache_dir: str = "data/public_datasets"
+    max_candidates: int = 10
+    max_download_bytes: int = 2_000_000_000
+    allow_direct_url_downloads: bool = True
+    auto_submit_galaxy: bool = True
+    minimum_candidate_confidence: float = 0.75
+
+
+@dataclass
+class GalaxyWorkflowRegistrySettings:
+    workflow_registry_path: str = "configs/galaxy_workflows.toml"
+    allow_trusted_imports: bool = True
+    review_required_for_untrusted: bool = True
+    minimum_registry_confidence: float = 0.80
+
+
+@dataclass
 class NoveltySettings:
     mode: str = "synthesis"  # synthesis | sequence | off
 
@@ -187,7 +207,7 @@ def _default_galaxy_tool_map() -> dict[str, str]:
 def _default_galaxy_workflow_map() -> dict[str, dict[str, object]]:
     return {
         "bulk_rnaseq_count_matrix": {
-            "workflow_id": "bulk_rnaseq_count_matrix",
+            "workflow_id": "",
             "description": "Bulk RNA-seq analysis from a count matrix and sample sheet.",
             "selection_keywords": [
                 "bulk rna-seq",
@@ -293,6 +313,7 @@ class GalaxySettings:
     minimum_workflow_metadata_score: float = 0.6
     minimum_workflow_confidence: float = 0.7
     poll_interval_seconds: int = 10
+    workflow_timeout_seconds: int = 3600
     download_dir: str = "analysis/galaxy"
     browser_fallback: bool = True
 
@@ -310,6 +331,7 @@ class GalaxyServerSettings:
     minimum_workflow_metadata_score: float = 0.6
     minimum_workflow_confidence: float = 0.7
     poll_interval_seconds: int = 10
+    workflow_timeout_seconds: int = 3600
     download_dir: str = "analysis/galaxy"
     browser_fallback: bool = True
 
@@ -355,6 +377,8 @@ class Settings:
     pipeline: PipelineSettings = field(default_factory=PipelineSettings)
     retrieval: RetrievalSettings = field(default_factory=RetrievalSettings)
     databases: DatabaseSettings = field(default_factory=DatabaseSettings)
+    dataset_acquisition: DatasetAcquisitionSettings = field(default_factory=DatasetAcquisitionSettings)
+    galaxy_workflow_registry: GalaxyWorkflowRegistrySettings = field(default_factory=GalaxyWorkflowRegistrySettings)
     novelty: NoveltySettings = field(default_factory=NoveltySettings)
     blast: BlastSettings = field(default_factory=BlastSettings)
     domains: DomainSettings = field(default_factory=DomainSettings)
@@ -367,16 +391,18 @@ class Settings:
     @classmethod
     def load(cls, path: str | Path | None = None) -> "Settings":
         if path is None:
-            return cls()
+            return _apply_environment_overrides(cls())
         config_path = Path(path)
         with config_path.open("rb") as handle:
             raw = tomllib.load(handle)
         legacy_galaxy = GalaxySettings(**_filter_known_keys(GalaxySettings, raw.get("galaxy", {})))
         galaxy_servers = _load_galaxy_servers(raw.get("galaxy_servers", {}), legacy_galaxy)
-        return cls(
+        settings = cls(
             pipeline=PipelineSettings(**_filter_known_keys(PipelineSettings, raw.get("pipeline", {}))),
             retrieval=RetrievalSettings(**_filter_known_keys(RetrievalSettings, raw.get("retrieval", {}))),
             databases=DatabaseSettings(**_filter_known_keys(DatabaseSettings, raw.get("databases", {}))),
+            dataset_acquisition=DatasetAcquisitionSettings(**_filter_known_keys(DatasetAcquisitionSettings, raw.get("dataset_acquisition", {}))),
+            galaxy_workflow_registry=GalaxyWorkflowRegistrySettings(**_filter_known_keys(GalaxyWorkflowRegistrySettings, raw.get("galaxy_workflow_registry", {}))),
             novelty=NoveltySettings(**_filter_known_keys(NoveltySettings, raw.get("novelty", {}))),
             blast=BlastSettings(**_filter_known_keys(BlastSettings, raw.get("blast", {}))),
             domains=DomainSettings(**_filter_known_keys(DomainSettings, raw.get("domains", {}))),
@@ -386,6 +412,7 @@ class Settings:
             default_galaxy_server=str(raw.get("default_galaxy_server", "base") or "base"),
             galaxy_servers=galaxy_servers,
         )
+        return _apply_environment_overrides(settings)
 
 
 def settings_to_toml(settings: Settings) -> str:
@@ -394,6 +421,8 @@ def settings_to_toml(settings: Settings) -> str:
         "pipeline": settings.pipeline.__dict__,
         "retrieval": settings.retrieval.__dict__,
         "databases": settings.databases.__dict__,
+        "dataset_acquisition": settings.dataset_acquisition.__dict__,
+        "galaxy_workflow_registry": settings.galaxy_workflow_registry.__dict__,
         "novelty": settings.novelty.__dict__,
         "blast": settings.blast.__dict__,
         "domains": settings.domains.__dict__,
@@ -435,6 +464,15 @@ def _filter_known_keys(model_type, raw: dict) -> dict:
     return {key: value for key, value in dict(raw or {}).items() if key in allowed}
 
 
+def _apply_environment_overrides(settings: Settings) -> Settings:
+    base_key = os.environ.get("GODSGATE_GALAXY_BASE_API_KEY", "").strip()
+    if base_key:
+        if "base" in settings.galaxy_servers:
+            settings.galaxy_servers["base"].api_key = base_key
+        settings.galaxy.api_key = base_key
+    return settings
+
+
 def _load_galaxy_servers(raw: dict | None, legacy: GalaxySettings) -> dict[str, GalaxyServerSettings]:
     seeded = _default_galaxy_servers()
     base_payload = dict(seeded["base"].__dict__)
@@ -454,6 +492,7 @@ def _load_galaxy_servers(raw: dict | None, legacy: GalaxySettings) -> dict[str, 
         minimum_workflow_metadata_score=legacy.minimum_workflow_metadata_score,
         minimum_workflow_confidence=legacy.minimum_workflow_confidence,
         poll_interval_seconds=legacy.poll_interval_seconds,
+        workflow_timeout_seconds=legacy.workflow_timeout_seconds,
         download_dir=legacy.download_dir,
         browser_fallback=legacy.browser_fallback,
     )

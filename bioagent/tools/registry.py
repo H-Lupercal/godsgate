@@ -97,6 +97,131 @@ def build_tool_registry(pipeline: "AutonomousBioPipeline") -> ToolRegistry:
     )
     registry.register(
         ToolSpec(
+            name="discover_public_datasets",
+            description="Discover public datasets that may be stageable as Galaxy pipeline inputs.",
+            parameters={"topic": "str", "analysis_subtype": "str|None"},
+            input_schema={
+                "type": "object",
+                "required": ["topic"],
+                "properties": {
+                    "topic": {"type": "string"},
+                    "analysis_subtype": {"type": ["string", "null"]},
+                },
+                "additionalProperties": False,
+            },
+            output_schema={"type": "array", "items": {"type": "object"}},
+            handler=lambda topic, analysis_subtype=None: pipeline.discover_public_datasets(topic, analysis_subtype=analysis_subtype),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="stage_public_dataset",
+            description="Download or copy a selected public dataset candidate into a validated Galaxy input contract.",
+            parameters={"candidate_id": "str", "analysis_subtype": "str", "output_dir": "str"},
+            input_schema={
+                "type": "object",
+                "required": ["candidate_id", "analysis_subtype", "output_dir"],
+                "properties": {
+                    "candidate_id": {"type": "string"},
+                    "analysis_subtype": {"type": "string"},
+                    "output_dir": {"type": "string"},
+                },
+                "additionalProperties": False,
+            },
+            output_schema={"type": "object"},
+            handler=lambda candidate_id, analysis_subtype, output_dir: pipeline.stage_public_dataset(candidate_id, analysis_subtype, output_dir),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="resolve_pipeline_inputs",
+            description="Discover and stage missing public data inputs for a Galaxy analysis subtype.",
+            parameters={"topic": "str", "analysis_subtype": "str", "runtime_options": "dict|None", "output_dir": "str"},
+            input_schema={
+                "type": "object",
+                "required": ["topic", "analysis_subtype", "output_dir"],
+                "properties": {
+                    "topic": {"type": "string"},
+                    "analysis_subtype": {"type": "string"},
+                    "runtime_options": {"type": ["object", "null"]},
+                    "output_dir": {"type": "string"},
+                },
+                "additionalProperties": False,
+            },
+            output_schema={"type": "object"},
+            handler=lambda topic, analysis_subtype, output_dir, runtime_options=None: pipeline.resolve_pipeline_inputs(
+                topic,
+                analysis_subtype,
+                runtime_options=runtime_options,
+                output_dir=output_dir,
+            ),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="list_galaxy_workflows",
+            description="List trusted and legacy Galaxy workflow registry entries for a server or analysis subtype.",
+            parameters={"analysis_subtype": "str|None", "galaxy_server": "str|None"},
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "analysis_subtype": {"type": ["string", "null"]},
+                    "galaxy_server": {"type": ["string", "null"]},
+                },
+                "additionalProperties": False,
+            },
+            output_schema={"type": "object"},
+            handler=lambda analysis_subtype=None, galaxy_server=None: pipeline.list_galaxy_workflows(
+                analysis_subtype=analysis_subtype,
+                galaxy_server=galaxy_server,
+            ),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="discover_galaxy_workflows",
+            description="Discover account-visible and published/importable Galaxy workflows for an analysis subtype.",
+            parameters={"analysis_subtype": "str", "topic": "str|None", "galaxy_server": "str|None"},
+            input_schema={
+                "type": "object",
+                "required": ["analysis_subtype"],
+                "properties": {
+                    "analysis_subtype": {"type": "string"},
+                    "topic": {"type": ["string", "null"]},
+                    "galaxy_server": {"type": ["string", "null"]},
+                },
+                "additionalProperties": False,
+            },
+            output_schema={"type": "object"},
+            handler=lambda analysis_subtype, topic=None, galaxy_server=None: pipeline.discover_galaxy_workflows(
+                analysis_subtype,
+                topic=topic,
+                galaxy_server=galaxy_server,
+            ),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="validate_galaxy_workflow_registry",
+            description="Validate trusted Galaxy workflow registry entries against the configured Galaxy server.",
+            parameters={"analysis_subtype": "str|None", "galaxy_server": "str|None"},
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "analysis_subtype": {"type": ["string", "null"]},
+                    "galaxy_server": {"type": ["string", "null"]},
+                },
+                "additionalProperties": False,
+            },
+            output_schema={"type": "object"},
+            handler=lambda analysis_subtype=None, galaxy_server=None: pipeline.validate_galaxy_workflow_registry(
+                analysis_subtype=analysis_subtype,
+                galaxy_server=galaxy_server,
+            ),
+        )
+    )
+    registry.register(
+        ToolSpec(
             name="read_source",
             description="Read and summarize a captured research URL.",
             parameters={"url": "str"},
@@ -430,3 +555,15 @@ def download_galaxy_artifact(history_id: str, job_id: str, dataset_id: str, dest
 
 def inspect_galaxy_histories():
     return get_default_pipeline().inspect_galaxy_histories()
+
+
+def list_galaxy_workflows(analysis_subtype: str | None = None, galaxy_server: str | None = None):
+    return get_default_pipeline().list_galaxy_workflows(analysis_subtype=analysis_subtype, galaxy_server=galaxy_server)
+
+
+def discover_galaxy_workflows(analysis_subtype: str, topic: str | None = None, galaxy_server: str | None = None):
+    return get_default_pipeline().discover_galaxy_workflows(analysis_subtype, topic=topic, galaxy_server=galaxy_server)
+
+
+def validate_galaxy_workflow_registry(analysis_subtype: str | None = None, galaxy_server: str | None = None):
+    return get_default_pipeline().validate_galaxy_workflow_registry(analysis_subtype=analysis_subtype, galaxy_server=galaxy_server)

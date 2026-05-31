@@ -173,8 +173,8 @@ class HermesInferenceTests(unittest.TestCase):
         self.assertEqual(result.source, "hermes")
         self.assertEqual(result.summary, "ATPase-like protein")
 
-    def test_hermes_client_falls_back_to_otto_native_generate_on_legacy_404(self) -> None:
-        client = HermesInferenceClient(HermesSettings(base_url="http://otto.local", timeout_seconds=1))
+    def test_hermes_client_returns_none_on_endpoint_404_without_secondary_fallback(self) -> None:
+        client = HermesInferenceClient(HermesSettings(base_url="http://hermes.local", timeout_seconds=1))
         record = SequenceRecord(identifier="q", sequence="MKT", sequence_type=SequenceType.PROTEIN)
         requested_urls: list[str] = []
         original = urllib.request.urlopen
@@ -183,9 +183,7 @@ class HermesInferenceTests(unittest.TestCase):
             requested_urls.append(request.full_url)
             if request.full_url.endswith("/v1/inference/function"):
                 raise urllib.error.HTTPError(request.full_url, 404, "Not Found", hdrs=None, fp=None)
-            return _FakeResponse(
-                '{"status":"ok","data":{"hypothesis":"Otto ATPase hypothesis","confidence":0.72,"rationale":["native"],"supporting_terms":["ATPase"],"recommended_next_steps":["inspect motifs"]}}'
-            )
+            raise AssertionError(f"Unexpected request to {request.full_url}")
 
         try:
             urllib.request.urlopen = _fake_urlopen
@@ -193,9 +191,8 @@ class HermesInferenceTests(unittest.TestCase):
         finally:
             urllib.request.urlopen = original
 
-        assert result is not None
-        self.assertEqual(result.summary, "Otto ATPase hypothesis")
-        self.assertTrue(any(url.endswith("/otto/v1/generate") for url in requested_urls))
+        self.assertIsNone(result)
+        self.assertEqual(requested_urls, ["http://hermes.local/v1/inference/function"])
 
 
 if __name__ == "__main__":

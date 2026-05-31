@@ -20,7 +20,7 @@ Result: `215 passed`.
 python3 -m bioagent.cli doctor --config configs/system.toml --workflow configs/hermes_research_paper_workflow.yaml
 ```
 
-Result: exit code 0. The workflow loads. BLAST seed databases are covered by NCBI remote BLAST fallback. Expected warnings remain only for unavailable Hermes/Otto service on `127.0.0.1:8000` and Galaxy DNS/API reachability.
+Result: exit code 0. The workflow loads. BLAST seed databases are covered by NCBI remote BLAST fallback. Expected warnings remain only for unavailable optional Hermes inference service on `127.0.0.1:8000` and Galaxy DNS/API reachability.
 
 Latest full workbench bundle:
 
@@ -52,7 +52,7 @@ Key behaviors now covered:
 - BLAST doctor/capability metadata now reports `publication_ready`, install hints, configured paths, and sequence/letter counts when available.
 - BLAST capability metadata now reports `remote_blast`; remote hits carry `execution_backend: ncbi_remote_blast` provenance.
 - Galaxy capability metadata now reports static workflow availability for configured workflow mappings.
-- Otto compatibility now falls back from legacy `/v1/inference/function` 404s to Otto native `/otto/v1/generate`.
+- Hermes inference 404s now return to Godsgate's heuristic inference path without calling any non-Hermes fallback service.
 - `submission_readiness.json` includes concrete `blocking_reasons`.
 - `analysis/execution_summary.json` is updated after validation with `preprint_ready`, `validation_result_mode`, `validation_blocking_reasons`, and `result_mode: validation_blocked` when readiness fails.
 
@@ -87,7 +87,7 @@ No known code blocker remains for the honest preprint gate or the Codex routing/
 
 Operational or validation work still remains before claiming production-grade preprint output:
 
-1. Start a real Otto service and verify Godsgate can use the fallback path against `/otto/v1/generate`. The current doctor run still reports Hermes inference unavailable at `127.0.0.1:8000`.
+1. Start a Hermes-compatible inference service if model-assisted function inference or Galaxy workflow selection is required. The current doctor run still reports optional Hermes inference unavailable at `127.0.0.1:8000`; Godsgate still orchestrates Hermes workflows in-process and falls back to heuristic inference when that service is unavailable.
 2. Keep NCBI remote BLAST fallback enabled for sequence-paper runs, but do not treat availability alone as a substitute for sequence evidence. The current local databases are intentionally detected as smoke-test seed databases; sequence-novelty claims require completed remote hits, an institutional backend, or a user-provided curated database.
 3. Configure working Galaxy network/API access and a real/importable `bulk_rnaseq_count_matrix` workflow if real RNA-seq execution is required. The latest run reached the bulk RNA-seq branch but blocked because the base Galaxy server did not expose workflow `bulk_rnaseq_count_matrix`.
 4. Manually audit retrieved citations before representing any generated output as scientifically correct. Current tests validate gating behavior, source diagnostics, and artifact honesty, not the full truth of every cited paper.

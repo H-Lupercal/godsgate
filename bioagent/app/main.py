@@ -24,7 +24,7 @@ DEFAULT_OUTPUTS = Path(__file__).resolve().parents[2] / "outputs"
 def _runtime_options_from_payload(payload: dict[str, Any]) -> dict[str, object]:
     options: dict[str, object] = {
         "style_name": str(payload.get("style", "final_research_paper")),
-        "style_reference": "pipeline_example/final_research_paper.txt",
+        "style_reference": "configs/style_reference.md",
         "online_first": bool(payload.get("online_first", True)),
         "allow_code_generation": bool(payload.get("allow_code_generation", False)),
         "citation_style": str(payload.get("citation_style", "apa")),

@@ -159,6 +159,7 @@ def analyze_bulk_rnaseq_contract(
         "workflow_candidates_considered": list((provenance or {}).get("workflow_candidates_considered", []) or []),
         "fallback_reason": (provenance or {}).get("fallback_reason"),
         "downloaded_outputs": dict(downloaded_outputs or {}),
+        "data_acquisition": dict((provenance or {}).get("data_acquisition", {}) or {}),
         "analysis_origin": "downloaded_galaxy_outputs" if downloaded_outputs else "local_normalization_from_uploaded_inputs",
         "major_parameters": {
             "contrast_count": len(contrast_summary.get("contrasts", [])),

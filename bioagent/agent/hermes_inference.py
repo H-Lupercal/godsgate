@@ -20,11 +20,9 @@ class HermesInferenceClient:
         if not self.settings.enabled:
             return None
         inference_path = "/" + self.settings.inference_path.lstrip("/")
-        returned, status_code = self._post_json(inference_path, payload)
+        returned, _ = self._post_json(inference_path, payload)
         if isinstance(returned, dict):
             return returned
-        if status_code == 404:
-            return self._request_otto_native(payload)
         return None
 
     def _post_json(self, path: str, payload: dict[str, Any]) -> tuple[dict[str, Any] | None, int | None]:
@@ -45,33 +43,6 @@ class HermesInferenceClient:
         except Exception:
             return None, None
         return (returned, None) if isinstance(returned, dict) else (None, None)
-
-    def _request_otto_native(self, payload: dict[str, Any]) -> dict[str, Any] | None:
-        task_name = str(payload.get("task", "function_inference"))
-        prompt = (
-            "You are the Hermes structured inference adapter for Godsgate. "
-            "Return only a JSON object with the fields required by the requested task. "
-            "Do not include markdown fences or prose outside JSON.\n\n"
-            f"Task: {task_name}\n"
-            f"Payload JSON:\n{json.dumps(payload, indent=2)}"
-        )
-        otto_payload = {
-            "task_type": "structured_json",
-            "routing_mode": "auto",
-            "output_format": "json",
-            "input": prompt,
-            "metadata": {"source": "godsgate", "hermes_task": task_name},
-        }
-        returned, _ = self._post_json("/otto/v1/generate", otto_payload)
-        if not isinstance(returned, dict) or str(returned.get("status", "ok")).lower() == "error":
-            return None
-        data = returned.get("data")
-        if isinstance(data, dict):
-            return data
-        content = returned.get("content")
-        if isinstance(content, str):
-            return _parse_json_content(content)
-        return None
 
     def infer(
         self,
@@ -252,19 +223,3 @@ class HermesInferenceClient:
             "provider": "hermes",
             "detail": last_error,
         }
-
-
-def _parse_json_content(content: str) -> dict[str, Any] | None:
-    text = content.strip()
-    if text.startswith("```"):
-        lines = text.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].startswith("```"):
-            lines = lines[:-1]
-        text = "\n".join(lines).strip()
-    try:
-        parsed = json.loads(text)
-    except Exception:
-        return None
-    return parsed if isinstance(parsed, dict) else None

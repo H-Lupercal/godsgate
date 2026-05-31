@@ -25,7 +25,7 @@ class DatabaseRouterTests(unittest.TestCase):
         self.assertEqual(task.task_intent, "gene_metadata")
 
     def test_classifies_dataset_queries(self) -> None:
-        task = classify_task("GSE157098 drought expression dataset")
+        task = classify_task("GSE123456 tomato expression dataset")
         self.assertEqual(task.biological_object, "dataset")
         self.assertEqual(task.task_intent, "expression_dataset_lookup")
 
@@ -117,7 +117,7 @@ class DatabaseRouterTests(unittest.TestCase):
         self.assertEqual(route[1].connector_name, "string")
 
     def test_router_prefers_geo_then_arrayexpress_for_expression(self) -> None:
-        route = self.service.route_task("GSE157098 RNA-seq expression dataset")
+        route = self.service.route_task("GSE123456 RNA-seq expression dataset")
         self.assertEqual([item.connector_name for item in route[:2]], ["geo", "arrayexpress"])
 
     def test_router_prefers_mirbase_for_mirna(self) -> None:

@@ -76,8 +76,9 @@ def validate_methods(
         readiness_blockers.append("pipeline_requested_but_not_executed")
     if str(decision.get("execution_mode", "")).lower() == "blocked":
         readiness_blockers.append("pipeline_blocked_missing_prerequisites")
+    pipeline_blocked = "pipeline_blocked_missing_prerequisites" in readiness_blockers
     bulk_rnaseq_pipeline = isinstance(analysis_summary, dict) and analysis_summary.get("analysis_subtype") == "bulk_rnaseq_count_matrix"
-    if bulk_rnaseq_pipeline:
+    if bulk_rnaseq_pipeline and not pipeline_blocked:
         provenance = dict((analysis_summary.get("methods_provenance") or {}) or {})
         input_files = dict(provenance.get("input_files", {}) or {})
         if not input_files.get("count_matrix_path"):
@@ -92,6 +93,8 @@ def validate_methods(
             pipeline_methods_missing.append("contrasts")
         if not provenance.get("downloaded_outputs") and not provenance.get("analysis_origin"):
             pipeline_methods_missing.append("analysis_origin")
+    elif _manifest_only_dynamic_analysis(analysis_summary):
+        pipeline_methods_missing.append("downloaded_outputs")
     return {
         "passed": (resolved_source_count > 0 or bulk_rnaseq_pipeline) and not pipeline_methods_missing and not readiness_blockers,
         "missing_versions": missing_versions,
@@ -186,11 +189,15 @@ def validate_results(
     sequence_analysis = _sequence_analysis_summary(analysis_summary)
     sequence_similarity_missing = sequence_analysis and not sequence_similarity_evidence_available(analysis_summary)
     readiness_blockers: list[str] = []
+    manifest_only_dynamic_outputs = _manifest_only_dynamic_analysis(analysis_summary)
+    pipeline_blocked = str((execution_decision or {}).get("execution_mode", "")).lower() == "blocked"
+    if manifest_only_dynamic_outputs:
+        readiness_blockers.append("manifest_only_dynamic_outputs")
     if unsupported_novelty_language:
         readiness_blockers.append("unsupported_sequence_novelty_language")
     if sequence_similarity_missing:
         readiness_blockers.append("sequence_similarity_evidence_missing")
-    if isinstance(analysis_summary, dict) and analysis_summary.get("analysis_subtype") == "bulk_rnaseq_count_matrix":
+    if isinstance(analysis_summary, dict) and analysis_summary.get("analysis_subtype") == "bulk_rnaseq_count_matrix" and not pipeline_blocked:
         artifacts = dict(analysis_summary.get("artifacts", {}) or {})
         for name in ("qc_summary", "differential_expression", "enrichment", "contrasts", "methods_provenance"):
             path = Path(str(artifacts.get(name, "")))
@@ -199,9 +206,15 @@ def validate_results(
         contrast_count = len(list(((analysis_summary.get("differential_expression") or {}).get("contrasts", []) or [])))
     analysis_results_ok = (
         not analysis_summary
+        or pipeline_blocked
         or (isinstance(analysis_summary, dict) and analysis_summary.get("analysis_subtype") == "bulk_rnaseq_count_matrix" and contrast_count > 0)
         or (sequence_analysis and not sequence_similarity_missing)
-        or (isinstance(analysis_summary, dict) and not sequence_analysis and analysis_summary.get("analysis_subtype") != "bulk_rnaseq_count_matrix")
+        or (
+            isinstance(analysis_summary, dict)
+            and not sequence_analysis
+            and analysis_summary.get("analysis_subtype") != "bulk_rnaseq_count_matrix"
+            and not manifest_only_dynamic_outputs
+        )
     )
     return {
         "passed": (
@@ -530,3 +543,15 @@ def _sequence_analysis_summary(analysis_summary: dict[str, object] | None) -> bo
     if str(analysis_summary.get("mode", "")).lower() in {"local_pipeline", "sequence_pipeline_local", "sequence_pipeline_galaxy"}:
         return bool(analysis_summary.get("record") or "top_hits" in analysis_summary)
     return False
+
+
+def _manifest_only_dynamic_analysis(analysis_summary: dict[str, object] | None) -> bool:
+    if not isinstance(analysis_summary, dict):
+        return False
+    subtype = str(analysis_summary.get("analysis_subtype", "")).strip()
+    if not subtype or subtype in {"bulk_rnaseq_count_matrix", "sequence"}:
+        return False
+    provenance = dict(analysis_summary.get("methods_provenance", {}) or {})
+    origin = str(provenance.get("analysis_origin", "")).strip()
+    downloaded = dict(provenance.get("downloaded_outputs", {}) or analysis_summary.get("downloaded_outputs", {}) or {})
+    return origin == "dynamic_workflow_manifest_only" and not downloaded

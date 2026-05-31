@@ -10,7 +10,7 @@ from bioagent.writing.manuscript_plan import build_manuscript_plan
 
 class ManuscriptPlannerTests(unittest.TestCase):
     def test_manuscript_plan_contains_core_sections(self) -> None:
-        plan = build_research_plan("desiccation-induced lncRNA regulation")
+        plan = build_research_plan("tomato root RNA-seq differential expression")
         claims = [
             ClaimRecord(
                 claim_id="C-001",

@@ -1,0 +1,99 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from bioagent.config import Settings
+from bioagent.controller import AutonomousBioPipeline
+from bioagent.data_acquisition import PublicDatasetAcquisitionService, candidate_from_source_record
+from bioagent.models import SourceRecord
+from bioagent.tools.registry import build_tool_registry
+
+
+class DataAcquisitionTests(unittest.TestCase):
+    def test_direct_url_candidate_stages_bulk_matrix_and_infers_sample_sheet(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            root = Path(tempdir)
+            matrix = root / "tomato_counts.tsv"
+            matrix.write_text(
+                "gene_id\tcontrol_1\tcontrol_2\tstress_1\tstress_2\n"
+                "GeneA\t10\t12\t30\t28\n"
+                "GeneB\t40\t42\t8\t10\n",
+                encoding="utf-8",
+            )
+            settings = Settings()
+            settings.dataset_acquisition.cache_dir = str(root / "cache")
+            service = PublicDatasetAcquisitionService(settings)
+
+            candidates = service.discover(
+                "tomato root RNA-seq drought differential expression",
+                analysis_subtype="bulk_rnaseq_count_matrix",
+                runtime_options={"data_url": matrix.as_uri()},
+            )
+            staged = service.stage(candidates[0].candidate_id, "bulk_rnaseq_count_matrix", root / "run")
+
+            self.assertEqual(staged.analysis_subtype, "bulk_rnaseq_count_matrix")
+            self.assertTrue(Path(staged.input_files["count_matrix"]).is_file())
+            self.assertTrue(Path(staged.input_files["sample_sheet"]).is_file())
+            sample_sheet = Path(staged.input_files["sample_sheet"]).read_text(encoding="utf-8")
+            self.assertIn("sample_id\tcondition", sample_sheet)
+            self.assertIn("stress_1\tstress", sample_sheet)
+            self.assertEqual(staged.source_candidate.source, "direct_url")
+            self.assertTrue(staged.downloads)
+
+    def test_placeholder_source_record_is_not_a_valid_dataset_candidate(self) -> None:
+        placeholder = SourceRecord(
+            source_id="S-geo-placeholder",
+            url="https://www.ncbi.nlm.nih.gov/gds/?term=GSE000",
+            title="GEO search for GSE000",
+            authors=["NCBI"],
+            year=2026,
+            source_type="database",
+            citation="NCBI GEO search.",
+            notes="Search seed.",
+            source_tier="Tier 1",
+            provider="NCBI",
+            database_name="GEO",
+            metadata={"seed_only": True, "resolution_status": "placeholder", "evidence_quality": "seed_placeholder"},
+        )
+
+        self.assertIsNone(candidate_from_source_record(placeholder))
+
+    def test_resolve_pipeline_inputs_writes_acquisition_artifacts(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            root = Path(tempdir)
+            matrix = root / "counts.tsv"
+            matrix.write_text("gene_id\tcontrol_1\tstress_1\nGeneA\t10\t20\n", encoding="utf-8")
+            settings = Settings()
+            settings.dataset_acquisition.cache_dir = str(root / "cache")
+            service = PublicDatasetAcquisitionService(settings)
+
+            resolved = service.resolve_pipeline_inputs(
+                "bulk RNA-seq count matrix drought analysis",
+                "bulk_rnaseq_count_matrix",
+                {"data_url": matrix.as_uri()},
+                root / "run",
+            )
+
+            self.assertTrue(resolved["ok"])
+            self.assertIn("count_matrix_path", resolved["runtime_options"])
+            self.assertIn("sample_sheet_path", resolved["runtime_options"])
+            artifact_dir = root / "run" / "data_acquisition"
+            self.assertTrue((artifact_dir / "candidates.json").is_file())
+            self.assertTrue((artifact_dir / "selected_candidate.json").is_file())
+            self.assertTrue((artifact_dir / "staged_contract.json").is_file())
+            self.assertTrue((artifact_dir / "downloads.json").is_file())
+
+    def test_tool_manifest_exposes_public_dataset_acquisition_tools(self) -> None:
+        pipeline = AutonomousBioPipeline(Settings())
+        tool_names = {item["name"] for item in build_tool_registry(pipeline).manifest()}
+
+        self.assertIn("discover_public_datasets", tool_names)
+        self.assertIn("stage_public_dataset", tool_names)
+        self.assertIn("resolve_pipeline_inputs", tool_names)
+
+
+if __name__ == "__main__":
+    unittest.main()

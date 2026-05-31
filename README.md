@@ -7,7 +7,8 @@ It is designed around your target stack:
 - `Hermes` as the primary default agent runtime
 - `OpenClaw` as an alternate supported agent runtime
 - an external Hermes inference service for structured model-assisted tasks
-- optional Galaxy execution through `https://usegalaxy.org`, with dynamic workflow discovery plus guarded auto-run for supported analysis subtypes
+- optional Galaxy execution through `https://usegalaxy.org`, with a trusted workflow registry plus guarded discovery for supported analysis subtypes
+- guarded public dataset discovery/staging for Galaxy-backed pipelines when local input files are not supplied
 - local bioinformatics tools such as `BLAST+`, `MAFFT`, `Clustal Omega`, and optionally `HMMER`
 
 The repository gives you:
@@ -27,6 +28,7 @@ The repository gives you:
 ```text
 bioagent/
   agent/          Agent prompt + backend adapters for OpenClaw and Hermes
+  galaxy_workflows/ Trusted Galaxy workflow registry loading, validation, and promotion
   integrations/   External and local-tool wrappers
   pipeline/       Domain logic for parsing, preprocessing, search, alignment, analysis, inference, reporting
   tools/          Agent-callable tool registry
@@ -62,12 +64,14 @@ You can also pass a FASTA string or a raw nucleotide/protein sequence.
 For the research-paper workflow, user intent now drives routing more explicitly:
 
 ```bash
-python3 -m bioagent.cli research-paper "Desiccation stress signaling in resurrection plants" \
+python3 -m bioagent.cli research-paper "Tomato root RNA-seq differential expression" \
   --pipeline-mode always \
   --research-mode always
 ```
 
 Use `--pipeline-mode always|auto|never` to control computational routing and `--research-mode always|auto|never` to control literature/evidence gathering.
+
+When a Galaxy-backed pipeline needs files and none are supplied, Hermes now asks Godsgate to search and stage public data first. Existing local files still take precedence; use `--no-auto-data` when you want missing files to block immediately.
 
 Useful support commands:
 
@@ -75,6 +79,7 @@ Useful support commands:
 python3 -m bioagent.cli quickstart --config configs/system.toml
 python3 -m bioagent.cli show-agent-manifest --agent hermes --config configs/system.toml
 python3 -m bioagent.cli show-tools --config configs/system.toml
+python3 -m bioagent.cli galaxy-workflows list --config configs/system.toml
 python3 -m bioagent.cli inspect-run outputs/<run-id>
 python3 -m bioagent.cli validate-run outputs/<run-id>
 ```
@@ -84,6 +89,7 @@ python3 -m bioagent.cli validate-run outputs/<run-id>
 - input parsing for gene symbols, accession IDs, FASTA, and raw sequences
 - sequence typing and validation
 - routed connector selection for database evidence across gene, sequence, protein, pathway, orthology, interaction, ncRNA, and browser tasks
+- public dataset acquisition for Galaxy input contracts from direct URLs and supported archive/accession hints, with placeholder records rejected as pipeline data
 - local mirror retrieval with optional remote caching
 - retrieval fallback order: `local mirror -> NCBI -> Ensembl -> UniProt`
 - BLAST program selection with local execution first and NCBI remote BLAST fallback when local `nt`/`nr` are missing or seed-only
@@ -93,7 +99,8 @@ python3 -m bioagent.cli validate-run outputs/<run-id>
 - optional domain detection through `hmmscan` or keyword heuristics
 - alignment follow-up on low-confidence runs
 - heuristic function inference with optional Hermes service refinement
-- BioBlend-first Galaxy execution, dynamic published-workflow discovery, and domain-routed server selection for supported external analysis routes when configured
+- BioBlend-first Galaxy execution, trusted workflow-registry selection, dynamic published-workflow discovery, and domain-routed server selection for supported external analysis routes when configured
+- Galaxy workflow submission waits for terminal success before output download and blocks failed or timed-out invocations honestly
 - multi-result literature source collection with DOI/accession/title deduplication, source diagnostics, source summaries, claims matrix, citation map, contradictions, and evidence graph artifacts
 - Markdown + HTML manuscript compilation with optional DOCX/PDF conversion through `pandoc`
 - validation artifacts including unsupported claims, citation errors, and reproducibility checks
@@ -126,14 +133,19 @@ Each research-paper run now centers on these local artifacts:
 - `mafft` or `clustalo` for alignment follow-up
 - a reachable Hermes inference service configured in `[hermes]` for model-assisted function inference
 - `pandoc` for DOCX/PDF export
-- one or more Galaxy API keys in `galaxy_servers.<name>` for Galaxy-backed execution
+- one or more Galaxy API keys in `galaxy_servers.<name>` for Galaxy-backed execution, or `GODSGATE_GALAXY_BASE_API_KEY` for the base `usegalaxy.org` profile
 - subtype-specific runtime inputs for dynamic Galaxy runs:
   - `--count-matrix` and `--sample-sheet` for bulk RNA-seq and single-cell matrix workflows
   - `--taxonomy-table` for microbiology taxonomy-table workflows
   - `--assembly-fasta` for biodiversity assembly/annotation workflows
   - `--image-input` for imaging workflows
   - repeated `--galaxy-input role=/absolute/path` for generic dynamic Galaxy workflow execution
-- optional fallback workflow mappings in `workflow_mappings.<analysis_type>`; Godsgate reports static workflow availability in capability metadata, discovers published/importable workflows on the target Galaxy server first, then falls back to configured mappings on uncertainty
+- optional public-data hints for auto-acquisition when those files are missing:
+  - `--data-accession GSE...`, `--data-accession SRR...`, `--data-accession E-MTAB-...`
+  - `--data-url https://...` or another direct supported public data URL
+  - `--no-auto-data` to disable public-data acquisition for a run
+- a trusted Galaxy workflow registry in `configs/galaxy_workflows.toml`; use `galaxy-workflows discover`, review candidates, then `galaxy-workflows promote` to approve legitimate workflows for future auto-runs
+- optional legacy fallback workflow mappings in `workflow_mappings.<analysis_type>`; real workflow IDs are treated as trusted compatibility entries, while empty or placeholder IDs remain unconfigured
 - your exact Hermes or OpenClaw workflow schema if it differs from the example manifests in `configs/`
 
 ## Notes On "Fully Local"
