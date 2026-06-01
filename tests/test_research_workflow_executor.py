@@ -9,12 +9,69 @@ from unittest.mock import patch
 
 from bioagent.config import AlignmentSettings, BlastSettings, DomainSettings, PipelineSettings, RetrievalSettings, Settings
 from bioagent.controller import AutonomousBioPipeline
+from bioagent.databases.schemas import EvidenceBundle
 from bioagent.integrations.galaxy import GalaxyIntegrationError, GalaxyWorkflowReviewRequired
-from bioagent.models import BlastHit, PaperValidationReport, SequenceRecord, SequenceType
+from bioagent.models import BlastHit, PaperValidationReport, SequenceRecord, SequenceType, SourceRecord
+from bioagent.research.intent_contract import ManuscriptIntentContract
 from bioagent.workflow.executor import WorkflowContext, WorkflowExecutor, _update_execution_summary_with_validation
 
 
 class ResearchWorkflowExecutorTests(unittest.TestCase):
+    def _install_online_intent_contract(
+        self,
+        pipeline: AutonomousBioPipeline,
+        *,
+        should_execute_pipeline: bool = False,
+        novelty_required: bool = False,
+    ) -> ManuscriptIntentContract:
+        required_gates = [
+            "resolved_evidence_present",
+            "claims_supported",
+            "citations_valid",
+            "methods_complete",
+            "limitations_present",
+            "reproducibility_complete",
+            "style_within_range",
+        ]
+        if should_execute_pipeline:
+            required_gates.insert(4, "results_consistent")
+        if novelty_required:
+            required_gates.append("novelty_supported")
+        contract = ManuscriptIntentContract.from_payload(
+            {
+                "paper_type": "novel_synthesis_preprint" if novelty_required else ("analysis_report" if should_execute_pipeline else "literature_review"),
+                "novelty_status": "unknown" if novelty_required else "established_known_topic",
+                "novelty_required": novelty_required,
+                "should_execute_pipeline": should_execute_pipeline,
+                "required_gates": required_gates,
+                "classification_queries": [],
+                "rationale": "Test fixture representing an online Hermes intent classification.",
+            }
+        )
+        pipeline.inference.hermes.classify_manuscript_intent = lambda **kwargs: contract
+        return contract
+
+    def _resolved_source(self, source_id: str, *, source_type: str, provider: str) -> SourceRecord:
+        return SourceRecord(
+            source_id=source_id,
+            url=f"https://example.org/{source_id}",
+            title=f"{provider} evidence for APOE epsilon 4 Alzheimer disease risk",
+            authors=[provider],
+            year=2026,
+            source_type=source_type,
+            trust_score=0.95,
+            citation=f"{provider} evidence record.",
+            notes="Resolved evidence record for workflow testing.",
+            source_tier="Tier 1",
+            provider=provider,
+            database_name=provider,
+            evidence_level="curated" if source_type == "database" else "metadata",
+            normalized_query="APOE epsilon 4 Alzheimer disease risk",
+            retrieved_at="2026-01-01T00:00:00Z",
+            version="current",
+            metadata={"evidence_quality": "resolved", "resolution_status": "resolved", "abstract": "APOE epsilon 4 is associated with Alzheimer disease risk."},
+        )
+
     def test_remote_blast_hits_do_not_inherit_local_seed_database_warning(self) -> None:
         executor = WorkflowExecutor(pipeline=SimpleNamespace(), workflow=SimpleNamespace(), agent_name="hermes")
         remote_hit = BlastHit(
@@ -57,6 +114,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
                 alignment=AlignmentSettings(enabled=False),
             )
             pipeline = AutonomousBioPipeline(settings)
+            self._install_online_intent_contract(pipeline, should_execute_pipeline=True)
 
             result = pipeline.run(
                 "Tomato root RNA-seq evidence synthesis",
@@ -68,6 +126,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             output_dir = Path(result["state"].output_dir)
             self.assertTrue((output_dir / "final_research_paper.md").is_file())
             self.assertTrue((output_dir / "evidence" / "sources.json").is_file())
+            self.assertTrue((output_dir / "evidence" / "query_plan.json").is_file())
             self.assertTrue((output_dir / "evidence" / "database_raw_results.json").is_file())
             self.assertTrue((output_dir / "evidence" / "claims_matrix.json").is_file())
             self.assertTrue((output_dir / "evidence" / "citation_map.json").is_file())
@@ -82,6 +141,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertTrue((output_dir / "quality_checks" / "reproducibility_check.json").is_file())
             self.assertTrue((output_dir / "quality_checks" / "submission_readiness.json").is_file())
             self.assertTrue((output_dir / "analysis" / "workflow_decisions.json").is_file())
+            self.assertTrue((output_dir / "analysis" / "evidence_contract.json").is_file())
             self.assertTrue((output_dir / "analysis" / "execution_summary.json").is_file())
             self.assertTrue((output_dir / "environment" / "capability_status.json").is_file())
             execution_summary = json.loads((output_dir / "analysis" / "execution_summary.json").read_text(encoding="utf-8"))
@@ -106,6 +166,163 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertNotIn("Citations routed to this section:", manuscript)
             self.assertNotIn("supports a structured manuscript output", manuscript)
 
+    def test_research_paper_workflow_uses_hermes_literature_review_contract_without_novelty_block(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            settings = Settings(
+                pipeline=PipelineSettings(output_root=tempdir, workflow_root="configs", default_agent="hermes"),
+                retrieval=RetrievalSettings(enabled=False, remote_fallback=False),
+                blast=BlastSettings(enabled=False),
+                domains=DomainSettings(enabled=False),
+                alignment=AlignmentSettings(enabled=False),
+            )
+            pipeline = AutonomousBioPipeline(settings)
+            contract = ManuscriptIntentContract.from_payload(
+                {
+                    "paper_type": "literature_review",
+                    "novelty_status": "established_known_topic",
+                    "novelty_required": False,
+                    "should_execute_pipeline": False,
+                    "required_gates": [
+                        "resolved_evidence_present",
+                        "claims_supported",
+                        "citations_valid",
+                        "methods_complete",
+                        "limitations_present",
+                        "reproducibility_complete",
+                        "style_within_range",
+                    ],
+                    "rationale": "APOE epsilon 4 Alzheimer disease risk is an established literature/database review topic.",
+                }
+            )
+            pipeline.inference.hermes.classify_manuscript_intent = lambda **kwargs: contract
+            literature_sources = [
+                self._resolved_source("L-pubmed-1", source_type="paper", provider="PubMed"),
+                self._resolved_source("L-europepmc-1", source_type="paper", provider="Europe PMC"),
+            ]
+            database_sources = [
+                self._resolved_source("D-clinvar-1", source_type="database", provider="ClinVar"),
+                self._resolved_source("D-clingen-1", source_type="database", provider="ClinGen"),
+            ]
+
+            with patch("bioagent.workflow.executor.build_literature_sources", return_value=literature_sources), patch(
+                "bioagent.workflow.executor.build_database_evidence_bundle",
+                return_value=EvidenceBundle(task_context={}, source_records=database_sources, raw_results=[{"provider": "ClinVar"}]),
+            ):
+                result = pipeline.run(
+                    "Find resolved literature and database evidence for whether APOE epsilon 4 genotype modifies Alzheimer disease risk, and generate a cited computational research paper.",
+                    agent_name="hermes",
+                    workflow_path="configs/hermes_research_paper_workflow.yaml",
+                    runtime_options={"include_repo_export": False, "target_length": "short", "pipeline_mode": "never", "research_mode": "always", "paper_format": "md"},
+                )
+
+            output_dir = Path(result["state"].output_dir)
+            intent_contract = json.loads((output_dir / "analysis" / "intent_contract.json").read_text(encoding="utf-8"))
+            evidence_contract = json.loads((output_dir / "analysis" / "evidence_contract.json").read_text(encoding="utf-8"))
+            submission_readiness = json.loads((output_dir / "quality_checks" / "submission_readiness.json").read_text(encoding="utf-8"))
+            manuscript = (output_dir / "final_research_paper.md").read_text(encoding="utf-8")
+
+            self.assertEqual(intent_contract["paper_type"], "literature_review")
+            self.assertFalse(intent_contract["novelty_required"])
+            self.assertIn("apoe", evidence_contract["required_terms"])
+            self.assertIn("alzheimer", evidence_contract["required_terms"])
+            self.assertTrue((output_dir / "analysis" / "intent_classification_evidence.json").is_file())
+            self.assertTrue(submission_readiness["submission_ready"])
+            self.assertNotIn("novelty_supported", submission_readiness.get("blocking_checks", []))
+            self.assertFalse(manuscript.startswith("# Preprint Readiness Blocked"))
+
+    def test_paper_workflow_blocks_with_hermes_required_reason_when_intent_classification_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            settings = Settings(
+                pipeline=PipelineSettings(output_root=tempdir, workflow_root="configs", default_agent="hermes"),
+                retrieval=RetrievalSettings(enabled=False, remote_fallback=False),
+                blast=BlastSettings(enabled=False),
+                domains=DomainSettings(enabled=False),
+                alignment=AlignmentSettings(enabled=False),
+            )
+            pipeline = AutonomousBioPipeline(settings)
+            pipeline.inference.hermes.classify_manuscript_intent = lambda **kwargs: None
+
+            result = pipeline.run(
+                "Find resolved literature and database evidence for whether APOE epsilon 4 genotype modifies Alzheimer disease risk, and generate a cited computational research paper.",
+                agent_name="hermes",
+                workflow_path="configs/hermes_research_paper_workflow.yaml",
+                runtime_options={"include_repo_export": False, "target_length": "short", "pipeline_mode": "never", "research_mode": "always", "paper_format": "md"},
+            )
+
+            output_dir = Path(result["state"].output_dir)
+            intent_contract = json.loads((output_dir / "analysis" / "intent_contract.json").read_text(encoding="utf-8"))
+            submission_readiness = json.loads((output_dir / "quality_checks" / "submission_readiness.json").read_text(encoding="utf-8"))
+            execution_summary = json.loads((output_dir / "analysis" / "execution_summary.json").read_text(encoding="utf-8"))
+
+            self.assertEqual(intent_contract["classification_status"], "unavailable")
+            self.assertEqual(intent_contract["required_gates"], ["intent_classification_complete"])
+            self.assertIn("hermes_required_unavailable", intent_contract["blocking_issues"])
+            self.assertFalse(submission_readiness["submission_ready"])
+            self.assertEqual(submission_readiness.get("blocking_checks"), ["intent_classification_complete"])
+            self.assertIn("hermes_required_unavailable", execution_summary.get("blocking_issues", []))
+            self.assertNotIn("methods_complete", submission_readiness.get("blocking_checks", []))
+            self.assertNotIn("pipeline_blocked_missing_prerequisites", execution_summary.get("blocking_issues", []))
+
+    def test_paper_workflow_blocks_with_invalid_hermes_intent_contract_reason(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            settings = Settings(
+                pipeline=PipelineSettings(output_root=tempdir, workflow_root="configs", default_agent="hermes"),
+                retrieval=RetrievalSettings(enabled=False, remote_fallback=False),
+                blast=BlastSettings(enabled=False),
+                domains=DomainSettings(enabled=False),
+                alignment=AlignmentSettings(enabled=False),
+            )
+            pipeline = AutonomousBioPipeline(settings)
+            pipeline.inference.hermes.classify_manuscript_intent = lambda **kwargs: ManuscriptIntentContract.invalid(
+                ["paper_type is required"],
+                raw_payload={"novelty_required": False},
+            )
+
+            result = pipeline.run(
+                "Find resolved literature and database evidence for whether APOE epsilon 4 genotype modifies Alzheimer disease risk, and generate a cited computational research paper.",
+                agent_name="hermes",
+                workflow_path="configs/hermes_research_paper_workflow.yaml",
+                runtime_options={"include_repo_export": False, "target_length": "short", "pipeline_mode": "never", "research_mode": "always", "paper_format": "md"},
+            )
+
+            output_dir = Path(result["state"].output_dir)
+            intent_contract = json.loads((output_dir / "analysis" / "intent_contract.json").read_text(encoding="utf-8"))
+            submission_readiness = json.loads((output_dir / "quality_checks" / "submission_readiness.json").read_text(encoding="utf-8"))
+
+            self.assertEqual(intent_contract["classification_status"], "invalid")
+            self.assertEqual(intent_contract["required_gates"], ["intent_classification_complete"])
+            self.assertIn("hermes_intent_classification_invalid", intent_contract["blocking_issues"])
+            self.assertFalse(submission_readiness["submission_ready"])
+            self.assertEqual(submission_readiness.get("blocking_checks"), ["intent_classification_complete"])
+            self.assertIn("hermes_intent_classification_invalid", submission_readiness.get("blocking_reasons", []))
+
+    def test_sequence_paper_workflow_does_not_use_deterministic_intent_when_hermes_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            settings = Settings(
+                pipeline=PipelineSettings(output_root=tempdir, workflow_root="configs", default_agent="hermes"),
+                retrieval=RetrievalSettings(enabled=False, remote_fallback=False),
+                blast=BlastSettings(enabled=False),
+                domains=DomainSettings(enabled=False),
+                alignment=AlignmentSettings(enabled=False),
+            )
+            pipeline = AutonomousBioPipeline(settings)
+            pipeline.inference.hermes.classify_manuscript_intent = lambda **kwargs: None
+
+            result = pipeline.run(
+                "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ generate a cited research paper.",
+                agent_name="hermes",
+                workflow_path="configs/hermes_research_paper_workflow.yaml",
+                runtime_options={"include_repo_export": False, "target_length": "short", "pipeline_mode": "always", "research_mode": "always", "paper_format": "md"},
+            )
+
+            output_dir = Path(result["state"].output_dir)
+            intent_contract = json.loads((output_dir / "analysis" / "intent_contract.json").read_text(encoding="utf-8"))
+            submission_readiness = json.loads((output_dir / "quality_checks" / "submission_readiness.json").read_text(encoding="utf-8"))
+
+            self.assertEqual(intent_contract["classification_status"], "unavailable")
+            self.assertNotEqual(intent_contract["classifier"], "godsgate_deterministic")
+            self.assertEqual(submission_readiness.get("blocking_checks"), ["intent_classification_complete"])
+
     def test_research_paper_workflow_invokes_pipeline_for_sequence_like_input(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
             settings = Settings(
@@ -116,6 +333,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
                 alignment=AlignmentSettings(enabled=False),
             )
             pipeline = AutonomousBioPipeline(settings)
+            self._install_online_intent_contract(pipeline, should_execute_pipeline=True)
             pipeline.retrieval.resolve = lambda parsed, strategy=None, sources=None: SequenceRecord(
                 identifier="TESTSEQ",
                 sequence="MKTAYIAKQ",
@@ -152,6 +370,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
                 alignment=AlignmentSettings(enabled=False),
             )
             pipeline = AutonomousBioPipeline(settings)
+            self._install_online_intent_contract(pipeline, should_execute_pipeline=True, novelty_required=True)
 
             result = pipeline.run(
                 "Build a preprint-level synthesis around TP53, metabolic stress, ferroptosis, and p53-dependent tumor suppression.",
@@ -180,6 +399,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
                 alignment=AlignmentSettings(enabled=False),
             )
             pipeline = AutonomousBioPipeline(settings)
+            self._install_online_intent_contract(pipeline, should_execute_pipeline=True)
             parsed_queries: list[str] = []
 
             def resolve(parsed, strategy=None, sources=None):
@@ -266,6 +486,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
                 alignment=AlignmentSettings(enabled=True),
             )
             pipeline = AutonomousBioPipeline(settings)
+            self._install_online_intent_contract(pipeline, should_execute_pipeline=True)
 
             with self.assertRaises(RuntimeError):
                 pipeline.run(
@@ -287,6 +508,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             settings.galaxy_servers["base"].enabled = True
             settings.galaxy_servers["base"].api_key = "token"
             pipeline = AutonomousBioPipeline(settings)
+            self._install_online_intent_contract(pipeline, should_execute_pipeline=True)
 
             result = pipeline.run(
                 "single-cell RNA-seq count matrix marker gene analysis",
@@ -313,6 +535,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
                 alignment=AlignmentSettings(enabled=False),
             )
             pipeline = AutonomousBioPipeline(settings)
+            self._install_online_intent_contract(pipeline, should_execute_pipeline=True)
 
             result = pipeline.run(
                 "Can conserved coronavirus accessory proteins be distinguished from lineage-specific ones by combining NCBI sequence retrieval, BLAST similarity, multiple alignment, domain annotation, and functional summarization?",
@@ -350,6 +573,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             settings.galaxy_servers["base"].enabled = True
             settings.galaxy_servers["base"].api_key = "token"
             pipeline = AutonomousBioPipeline(settings)
+            self._install_online_intent_contract(pipeline, should_execute_pipeline=True)
 
             def _fake_bulk_runner(*, contract, output_dir, galaxy_server=None, runtime_options=None, history_name=None, topic=""):
                 analysis_dir = Path(output_dir).parent
@@ -501,6 +725,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             settings.galaxy_servers["base"].enabled = True
             settings.galaxy_servers["base"].api_key = "token"
             pipeline = AutonomousBioPipeline(settings)
+            self._install_online_intent_contract(pipeline, should_execute_pipeline=True)
             captured: dict[str, object] = {}
 
             def _fake_bulk_runner(*, contract, output_dir, galaxy_server=None, runtime_options=None, history_name=None, topic=""):
@@ -604,6 +829,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             settings.galaxy_servers["base"].enabled = True
             settings.galaxy_servers["base"].api_key = "token"
             pipeline = AutonomousBioPipeline(settings)
+            self._install_online_intent_contract(pipeline, should_execute_pipeline=True)
 
             with patch.object(pipeline, "run_dynamic_galaxy_analysis", side_effect=GalaxyIntegrationError("Galaxy API unavailable")):
                 result = pipeline.run(
@@ -619,6 +845,9 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
 
             self.assertEqual(pipeline_state.get("mode"), "blocked_missing_prerequisites")
             self.assertEqual(pipeline_state.get("branch"), "nonsequence_pipeline_bulk_rnaseq")
+            self.assertEqual(pipeline_state.get("execution_contract_status"), "not_executable")
+            self.assertIn("bulk_rnaseq_count_matrix", pipeline_state.get("violated_execution_contracts", []))
+            self.assertIn("galaxy_api_available", pipeline_state.get("violated_execution_contracts", []))
             self.assertIn("Galaxy API unavailable", " ".join(pipeline_state.get("required_prerequisites", [])))
             self.assertIn("methods_complete", submission_readiness.get("blocking_checks", []))
 
@@ -638,6 +867,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             settings.galaxy_servers["base"].enabled = True
             settings.galaxy_servers["base"].api_key = "token"
             pipeline = AutonomousBioPipeline(settings)
+            self._install_online_intent_contract(pipeline, should_execute_pipeline=True)
             review_payload = {
                 "analysis_subtype": "bulk_rnaseq_count_matrix",
                 "server_name": "base",
@@ -660,6 +890,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             execution_summary = json.loads((output_dir / "analysis" / "execution_summary.json").read_text(encoding="utf-8"))
 
             self.assertEqual(pipeline_state.get("mode"), "workflow_review_required")
+            self.assertEqual(pipeline_state.get("execution_contract_status"), "review_required")
             self.assertTrue(review_artifact.is_file())
             self.assertEqual(json.loads(review_artifact.read_text(encoding="utf-8"))["selected_candidate"]["candidate_id"], "review-wf")
             self.assertIn("workflow_review_required", execution_summary.get("blocking_issues", []))

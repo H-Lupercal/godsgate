@@ -43,12 +43,17 @@ SEQUENCE_CLASSIFICATION_PHRASES = (
     "sequence classification",
 )
 ACCESSION_PATTERN = re.compile(r"\b(?:[A-Z]{1,3}_\d+(?:\.\d+)?|[A-Z]{2,4}\d{5,}(?:\.\d+)?|[A-NR-Z][0-9][A-Z0-9]{3}[0-9])\b")
+DATASET_ACCESSION_PATTERN = re.compile(
+    r"\b(?:GSE\d+|GSM\d+|SRP\d+|SRR\d+|ERR\d+|DRR\d+|PRJNA\d+|ERP\d+|E-MTAB-\d+|E-GEOD-\d+)\b",
+    re.IGNORECASE,
+)
 GENE_SYMBOL_PATTERN = re.compile(r"\b[A-Z][A-Z0-9-]{1,15}\b")
 GENE_TARGET_EXCLUSIONS = {
     "BLAST",
     "CDD",
     "DNA",
     "FASTA",
+    "GEO",
     "HMMER",
     "INTERPRO",
     "MAFFT",
@@ -173,7 +178,10 @@ def decide_execution_mode(
 
     evidence_review_terms = ("review", "survey", "literature", "evidence synthesis", "meta-analysis")
     is_review_request = any(term in lowered for term in evidence_review_terms)
-    is_sequence_like = parsed is not None and (parsed.sequence is not None or parsed.kind.value == "accession")
+    dataset_accession = _dataset_accession_candidate(normalized)
+    is_sequence_like = parsed is not None and (
+        parsed.sequence is not None or (parsed.kind.value == "accession" and not _is_dataset_accession(str(parsed.query or dataset_accession or "")))
+    )
     looks_like_single_symbol = parsed is not None and parsed.kind.value == "gene_symbol" and " " not in normalized
     missing_sequence_payload = _requires_sequence_payload(normalized, lowered, parsed, classification)
     branch = "literature_only"
@@ -431,6 +439,8 @@ def write_execution_artifacts(
                 "executable": execution_decision.get("executable"),
                 "needs_pipeline": execution_decision.get("needs_pipeline"),
                 "required_prerequisites": execution_decision.get("required_prerequisites", []),
+                "execution_contract_status": execution_decision.get("execution_contract_status"),
+                "violated_execution_contracts": execution_decision.get("violated_execution_contracts", []),
                 "pipeline_mode": execution_decision.get("pipeline_mode"),
                 "research_mode": execution_decision.get("research_mode"),
                 "user_controlled": execution_decision.get("user_controlled"),
@@ -541,7 +551,15 @@ def _looks_like_placeholder_workflow_id(workflow_id: str, analysis_type: str) ->
 def _classify_project(normalized: str, lowered: str, parsed) -> dict[str, str]:
     input_type = "generic_text"
     analysis_subtype = "generic_text"
-    if parsed is not None and parsed.sequence is not None:
+    dataset_accession = _dataset_accession_candidate(normalized)
+    if dataset_accession:
+        if dataset_accession.upper().startswith(("GSE", "GSM", "E-MTAB", "E-GEOD")):
+            input_type = "count_matrix"
+            analysis_subtype = "bulk_rnaseq_count_matrix"
+        else:
+            input_type = "reads_or_alignments"
+            analysis_subtype = "reads_or_alignments"
+    elif parsed is not None and parsed.sequence is not None:
         input_type = "sequence"
         analysis_subtype = "sequence"
     elif parsed is not None and parsed.kind.value == "accession":
@@ -598,7 +616,7 @@ def _requires_sequence_payload(normalized: str, lowered: str, parsed, classifica
 def _context_sequence_candidate(runtime_options: dict[str, object]) -> str | None:
     context = str(runtime_options.get("context") or runtime_options.get("organism_or_context") or "")
     match = ACCESSION_PATTERN.search(context)
-    if match:
+    if match and not _is_dataset_accession(match.group(0)):
         return match.group(0)
     return None
 
@@ -616,8 +634,10 @@ def _pipeline_target_candidate(value: str, *, include_organism: bool) -> str | N
     normalized = " ".join(str(value or "").split())
     if not normalized:
         return None
+    if _dataset_accession_candidate(normalized):
+        return None
     accession = ACCESSION_PATTERN.search(normalized)
-    if accession:
+    if accession and not _is_dataset_accession(accession.group(0)):
         return accession.group(0)
     gene_symbol = _gene_symbol_candidate(normalized)
     if not gene_symbol:
@@ -629,6 +649,8 @@ def _pipeline_target_candidate(value: str, *, include_organism: bool) -> str | N
 def _pipeline_gene_target_candidate(value: str, *, include_organism: bool) -> str | None:
     normalized = " ".join(str(value or "").split())
     if not normalized:
+        return None
+    if _dataset_accession_candidate(normalized):
         return None
     gene_symbol = _gene_symbol_candidate(normalized)
     if not gene_symbol:
@@ -659,17 +681,79 @@ def _gene_symbol_candidate(value: str) -> str | None:
 def _organism_hint(value: str) -> str | None:
     lowered = value.lower()
     hits: list[str] = []
-    if "homo sapiens" in lowered or "human" in lowered:
-        hits.append("Homo sapiens")
-    if "mus musculus" in lowered or "mouse" in lowered or "murine" in lowered:
-        hits.append("Mus musculus")
-    if "danio rerio" in lowered or "zebrafish" in lowered or "zebra fish" in lowered:
-        hits.append("Danio rerio")
+    bracketed = _bracketed_organism_hint(value)
+    if bracketed:
+        return bracketed
+    organism_aliases = {
+        "homo sapiens": ("homo sapiens", "human"),
+        "mus musculus": ("mus musculus", "mouse", "murine"),
+        "danio rerio": ("danio rerio", "zebrafish", "zebra fish"),
+        "arabidopsis thaliana": ("arabidopsis thaliana",),
+        "oryza sativa": ("oryza sativa", "rice"),
+        "candida auris": ("candida auris",),
+        "zea mays": ("zea mays", "maize"),
+        "triticum aestivum": ("triticum aestivum", "bread wheat"),
+        "bacillus subtilis": ("bacillus subtilis",),
+        "mycobacterium tuberculosis": ("mycobacterium tuberculosis",),
+        "klebsiella pneumoniae": ("klebsiella pneumoniae",),
+        "plasmodium falciparum": ("plasmodium falciparum",),
+    }
+    canonical_names = {
+        "homo sapiens": "Homo sapiens",
+        "mus musculus": "Mus musculus",
+        "danio rerio": "Danio rerio",
+        "arabidopsis thaliana": "Arabidopsis thaliana",
+        "oryza sativa": "Oryza sativa",
+        "candida auris": "Candida auris",
+        "zea mays": "Zea mays",
+        "triticum aestivum": "Triticum aestivum",
+        "bacillus subtilis": "Bacillus subtilis",
+        "mycobacterium tuberculosis": "Mycobacterium tuberculosis",
+        "klebsiella pneumoniae": "Klebsiella pneumoniae",
+        "plasmodium falciparum": "Plasmodium falciparum",
+    }
+    for canonical, aliases in organism_aliases.items():
+        if any(alias in lowered for alias in aliases):
+            hits.append(canonical_names[canonical])
     if "Homo sapiens" in hits:
         return "Homo sapiens"
     if len(set(hits)) == 1:
         return hits[0]
     return None
+
+
+def _dataset_accession_candidate(value: str) -> str | None:
+    match = DATASET_ACCESSION_PATTERN.search(str(value or ""))
+    return match.group(0).upper() if match else None
+
+
+def _is_dataset_accession(value: str) -> bool:
+    return DATASET_ACCESSION_PATTERN.fullmatch(str(value or "").strip()) is not None
+
+
+def _bracketed_organism_hint(value: str) -> str | None:
+    match = re.search(r"(?:\[([A-Za-z][A-Za-z ._-]+?)\]|\(([A-Za-z][A-Za-z ._-]+?)\))", str(value or ""))
+    if not match:
+        return None
+    raw = " ".join((match.group(1) or match.group(2) or "").replace("_", " ").split())
+    if not raw or len(raw.split()) < 2:
+        return None
+    canonical = {
+        "homo sapiens": "Homo sapiens",
+        "mus musculus": "Mus musculus",
+        "danio rerio": "Danio rerio",
+        "arabidopsis thaliana": "Arabidopsis thaliana",
+        "oryza sativa": "Oryza sativa",
+        "candida auris": "Candida auris",
+        "zea mays": "Zea mays",
+        "triticum aestivum": "Triticum aestivum",
+        "bacillus subtilis": "Bacillus subtilis",
+        "mycobacterium tuberculosis": "Mycobacterium tuberculosis",
+        "klebsiella pneumoniae": "Klebsiella pneumoniae",
+        "plasmodium falciparum": "Plasmodium falciparum",
+    }
+    lowered = raw.lower()
+    return canonical.get(lowered) or " ".join(part.capitalize() for part in raw.split())
 
 
 def _looks_computational_pipeline_request(lowered: str) -> bool:

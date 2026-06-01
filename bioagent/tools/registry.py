@@ -202,6 +202,69 @@ def build_tool_registry(pipeline: "AutonomousBioPipeline") -> ToolRegistry:
     )
     registry.register(
         ToolSpec(
+            name="discover_galaxy_capabilities",
+            description="Discover normalized Galaxy workflow and tool candidates for a supported analysis subtype.",
+            parameters={"analysis_subtype": "str", "topic": "str|None", "galaxy_server": "str|None"},
+            input_schema={
+                "type": "object",
+                "required": ["analysis_subtype"],
+                "properties": {
+                    "analysis_subtype": {"type": "string"},
+                    "topic": {"type": ["string", "null"]},
+                    "galaxy_server": {"type": ["string", "null"]},
+                },
+                "additionalProperties": False,
+            },
+            output_schema={"type": "object"},
+            handler=lambda analysis_subtype, topic=None, galaxy_server=None: pipeline.discover_galaxy_capabilities(
+                analysis_subtype,
+                topic=topic,
+                galaxy_server=galaxy_server,
+            ),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="plan_galaxy_execution",
+            description="Plan a safe Galaxy workflow or supported single-tool execution route.",
+            parameters={"topic": "str", "analysis_subtype": "str", "runtime_options": "dict|None", "galaxy_server": "str|None"},
+            input_schema={
+                "type": "object",
+                "required": ["topic", "analysis_subtype"],
+                "properties": {
+                    "topic": {"type": "string"},
+                    "analysis_subtype": {"type": "string"},
+                    "runtime_options": {"type": ["object", "null"]},
+                    "galaxy_server": {"type": ["string", "null"]},
+                },
+                "additionalProperties": False,
+            },
+            output_schema={"type": "object"},
+            handler=lambda topic, analysis_subtype, runtime_options=None, galaxy_server=None: pipeline.plan_galaxy_execution(
+                topic,
+                analysis_subtype,
+                runtime_options=runtime_options,
+                galaxy_server=galaxy_server,
+            ),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="validate_galaxy_capability_plan",
+            description="Validate whether a Galaxy capability plan is auto-runnable, review-required, or blocked.",
+            parameters={"plan": "dict"},
+            input_schema={
+                "type": "object",
+                "required": ["plan"],
+                "properties": {"plan": {"type": "object"}},
+                "additionalProperties": False,
+            },
+            output_schema={"type": "object"},
+            handler=lambda plan: pipeline.validate_galaxy_capability_plan(plan),
+        )
+    )
+    registry.register(
+        ToolSpec(
             name="validate_galaxy_workflow_registry",
             description="Validate trusted Galaxy workflow registry entries against the configured Galaxy server.",
             parameters={"analysis_subtype": "str|None", "galaxy_server": "str|None"},

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import unittest
 import urllib.error
 import urllib.request
@@ -193,6 +194,65 @@ class HermesInferenceTests(unittest.TestCase):
 
         self.assertIsNone(result)
         self.assertEqual(requested_urls, ["http://hermes.local/v1/inference/function"])
+
+    def test_hermes_client_classifies_manuscript_intent_contract(self) -> None:
+        client = HermesInferenceClient(HermesSettings(base_url="http://hermes.local", timeout_seconds=1))
+        captured: dict[str, object] = {}
+        original = urllib.request.urlopen
+
+        def _fake_urlopen(request, timeout=0):
+            captured["url"] = request.full_url
+            captured["payload"] = json.loads(request.data.decode("utf-8"))
+            return _FakeResponse(
+                json.dumps(
+                    {
+                        "paper_type": "database_review",
+                        "novelty_status": "established_known_topic",
+                        "novelty_required": False,
+                        "should_execute_pipeline": False,
+                        "required_gates": ["resolved_evidence_present", "claims_supported", "citations_valid"],
+                        "classification_queries": ["APOE epsilon 4 Alzheimer disease risk"],
+                        "rationale": "This is an established evidence synthesis request.",
+                    }
+                )
+            )
+
+        try:
+            urllib.request.urlopen = _fake_urlopen
+            contract = client.classify_manuscript_intent(
+                topic="Find APOE evidence and write a paper.",
+                runtime_options={"work_mode": "research_only"},
+                classification_evidence={"source_count": 3},
+                phase="final",
+            )
+        finally:
+            urllib.request.urlopen = original
+
+        assert contract is not None
+        self.assertEqual(captured["url"], "http://hermes.local/v1/inference/function")
+        payload = captured["payload"]
+        assert isinstance(payload, dict)
+        self.assertEqual(payload["task"], "manuscript_intent_classification")
+        self.assertEqual(payload["topic"], "Find APOE evidence and write a paper.")
+        self.assertEqual(payload["runtime_options"], {"work_mode": "research_only"})
+        self.assertEqual(payload["classification_evidence"], {"source_count": 3})
+        self.assertEqual(payload["phase"], "final")
+        self.assertEqual(contract.paper_type, "database_review")
+        self.assertFalse(contract.novelty_required)
+        self.assertEqual(contract.classification_queries, ["APOE epsilon 4 Alzheimer disease risk"])
+
+    def test_hermes_client_returns_invalid_contract_for_malformed_intent_payload(self) -> None:
+        client = HermesInferenceClient(HermesSettings(base_url="http://hermes.local", timeout_seconds=1))
+        original = urllib.request.urlopen
+        try:
+            urllib.request.urlopen = lambda request, timeout=0: _FakeResponse('{"paper_type":"review","novelty_required":"maybe"}')
+            contract = client.classify_manuscript_intent(topic="Write a paper.")
+        finally:
+            urllib.request.urlopen = original
+
+        assert contract is not None
+        self.assertEqual(contract.classification_status, "invalid")
+        self.assertIn("hermes_intent_classification_invalid", contract.blocking_issues)
 
 
 if __name__ == "__main__":

@@ -53,6 +53,7 @@ from bioagent.research import (
     build_intent_profile,
     build_research_plan,
     decide_pipeline_need,
+    ManuscriptIntentContract,
     novelty_claim_records,
     rank_sources,
     summarize_sources,
@@ -62,7 +63,15 @@ from bioagent.research import (
     write_source_outputs,
 )
 from bioagent.research.evidence_graph import write_evidence_artifacts
+from bioagent.research.evidence_contract import EvidenceContract, build_evidence_contract
 from bioagent.research.execution import build_capability_status, decide_execution_mode, write_execution_artifacts
+from bioagent.research.intent_contract import (
+    DEFAULT_NOVELTY_GATES,
+    DEFAULT_REVIEW_GATES,
+    IntentContractError,
+    novelty_mode_for_contract,
+    required_gates_for_contract,
+)
 from bioagent.research.source_relevance import apply_source_relevance
 from bioagent.research.validators import (
     build_finish_validation_report,
@@ -144,6 +153,9 @@ class WorkflowContext:
     novelty_check: dict[str, object] | None = None
     runtime_options: dict[str, object] = field(default_factory=dict)
     intent_profile: dict[str, object] | None = None
+    intent_contract: ManuscriptIntentContract | None = None
+    evidence_contract: EvidenceContract | None = None
+    intent_classification_evidence: dict[str, object] = field(default_factory=dict)
     clarification_transcript: list[dict[str, str]] = field(default_factory=list)
 
 
@@ -263,6 +275,13 @@ class WorkflowExecutor:
         context.inference = FunctionHypothesis.from_dict(restored["inference"]) if isinstance(restored.get("inference"), dict) else None
         context.alignment = AlignmentSummary.from_dict(restored["alignment"]) if isinstance(restored.get("alignment"), dict) else None
         context.intent_profile = dict(restored.get("intent_profile", {}) or {}) or None
+        raw_intent_contract = restored.get("intent_contract")
+        if isinstance(raw_intent_contract, dict):
+            try:
+                context.intent_contract = ManuscriptIntentContract.from_dict(raw_intent_contract)
+            except IntentContractError:
+                context.intent_contract = ManuscriptIntentContract.invalid(["restored_intent_contract_invalid"], raw_payload=raw_intent_contract)
+        context.intent_classification_evidence = dict(restored.get("intent_classification_evidence", {}) or {})
         context.clarification_transcript = list(restored.get("clarification_transcript", []) or [])
         context.evidence_quality = dict(restored.get("evidence_quality", {}) or {})
         context.environment_warnings = list(restored.get("environment_warnings", []) or [])
@@ -644,13 +663,168 @@ class WorkflowExecutor:
         for question in list(context.intent_profile.get("questions", []) or []):
             transcript.append({"question": str(question), "answer": "inferred_default"})
         context.clarification_transcript = transcript
+        context.intent_contract = self._resolve_manuscript_intent_contract(context)
+        self._write_intent_contract_artifacts(context)
         context.state_store.set_context("intent_profile", context.intent_profile)
+        context.state_store.set_context("intent_contract", context.intent_contract.to_dict())
+        context.state_store.set_context("intent_classification_evidence", context.intent_classification_evidence)
         context.state_store.set_context("clarification_transcript", context.clarification_transcript)
         return {
             "intent_profile": context.intent_profile,
+            "intent_contract": context.intent_contract.to_dict(),
+            "intent_contract_status": context.intent_contract.classification_status,
             "needs_followup": bool(context.intent_profile.get("needs_followup")),
             "event_name": "intent_clarified",
         }
+
+    def _resolve_manuscript_intent_contract(self, context: WorkflowContext) -> ManuscriptIntentContract:
+        explicit_payload = context.runtime_options.get("intent_contract") if isinstance(context.runtime_options, dict) else None
+        if isinstance(explicit_payload, dict):
+            try:
+                contract = ManuscriptIntentContract.from_payload(explicit_payload, classifier="user", classification_status="explicit")
+            except IntentContractError as exc:
+                contract = ManuscriptIntentContract.invalid([str(exc)], raw_payload=explicit_payload)
+            context.intent_classification_evidence = {
+                "mode": "explicit_runtime_contract",
+                "classification_queries": list(contract.classification_queries),
+                "probes": [],
+            }
+            return contract
+
+        hermes = getattr(getattr(self.pipeline, "inference", None), "hermes", None)
+        contract: ManuscriptIntentContract | None = None
+        if hermes is not None and hasattr(hermes, "classify_manuscript_intent"):
+            contract = hermes.classify_manuscript_intent(
+                topic=context.raw_input,
+                runtime_options=context.runtime_options,
+                classification_evidence=None,
+                phase="initial",
+            )
+
+        if contract is not None and self._intent_contract_needs_probe(contract):
+            evidence = self._build_intent_classification_evidence(context, contract)
+            context.intent_classification_evidence = evidence
+            final_contract = hermes.classify_manuscript_intent(
+                topic=context.raw_input,
+                runtime_options=context.runtime_options,
+                classification_evidence=evidence,
+                phase="final",
+            )
+            if final_contract is not None:
+                contract = final_contract
+
+        if contract is None:
+            if self._requires_hermes_intent_contract(context):
+                contract = ManuscriptIntentContract.unavailable()
+            else:
+                contract = self._deterministic_intent_contract(context)
+
+        if not context.intent_classification_evidence:
+            context.intent_classification_evidence = {
+                "mode": "hermes_contract" if contract.classifier == "hermes" and contract.classification_status == "classified" else contract.classification_status,
+                "classification_queries": list(contract.classification_queries),
+                "probes": [],
+            }
+        return contract
+
+    def _intent_contract_needs_probe(self, contract: ManuscriptIntentContract) -> bool:
+        if contract.blocks_manuscript:
+            return False
+        if not contract.classification_queries:
+            return False
+        return contract.novelty_status in {"unknown", "novel"} or contract.novelty_required
+
+    def _build_intent_classification_evidence(
+        self,
+        context: WorkflowContext,
+        contract: ManuscriptIntentContract,
+    ) -> dict[str, object]:
+        probes: list[dict[str, object]] = []
+        for query in contract.classification_queries[:2]:
+            probe: dict[str, object] = {"query": query, "literature_sources": [], "database_sources": [], "errors": []}
+            try:
+                literature = build_literature_sources(query, context=str(context.runtime_options.get("context") or ""))[:3]
+                probe["literature_sources"] = [self._intent_probe_source_summary(source) for source in literature]
+            except Exception as exc:
+                probe["errors"].append(f"literature_probe_failed: {exc}")
+            try:
+                bundle = build_database_evidence_bundle(query, settings=self.pipeline.settings)
+                probe["database_sources"] = [self._intent_probe_source_summary(source) for source in list(bundle.source_records or [])[:3]]
+            except Exception as exc:
+                probe["errors"].append(f"database_probe_failed: {exc}")
+            probes.append(probe)
+        source_count = sum(len(list(probe.get("literature_sources", []) or [])) + len(list(probe.get("database_sources", []) or [])) for probe in probes)
+        return {
+            "mode": "bounded_online_classification_probe",
+            "classification_queries": list(contract.classification_queries[:2]),
+            "source_count": source_count,
+            "probes": probes,
+        }
+
+    def _intent_probe_source_summary(self, source: SourceRecord) -> dict[str, object]:
+        return {
+            "source_id": source.source_id,
+            "title": source.title,
+            "url": source.url,
+            "source_type": source.source_type,
+            "provider": source.provider or source.database_name,
+            "database_name": source.database_name,
+            "evidence_quality": source.metadata.get("evidence_quality"),
+            "year": source.year,
+        }
+
+    def _requires_hermes_intent_contract(self, context: WorkflowContext) -> bool:
+        profile = dict(context.intent_profile or {})
+        runtime_options = dict(context.runtime_options or {})
+        if runtime_options.get("intent_contract"):
+            return False
+        if str(profile.get("primary_output", "")).lower() != "paper":
+            return False
+        return True
+
+    def _has_explicit_pipeline_input(self, runtime_options: dict[str, object]) -> bool:
+        keys = {
+            "count_matrix_path",
+            "sample_sheet_path",
+            "data_url",
+            "sequence",
+            "accession",
+            "pipeline_input",
+        }
+        return any(str(runtime_options.get(key, "")).strip() for key in keys)
+
+    def _deterministic_intent_contract(self, context: WorkflowContext) -> ManuscriptIntentContract:
+        profile = dict(context.intent_profile or {})
+        lowered = context.raw_input.lower()
+        pipeline_like = str(profile.get("work_mode", "")).lower() in {"pipeline_only", "research_and_pipeline"} and str(profile.get("pipeline_mode", "")).lower() != "never"
+        novelty_requested = ("novel" in lowered or "preprint" in lowered or "original research" in lowered) and not any(
+            term in lowered for term in ("review", "literature", "evidence report", "database review")
+        )
+        paper_type = "analysis_report" if pipeline_like else "evidence_report"
+        if novelty_requested:
+            paper_type = "novel_synthesis_preprint"
+        gates = list(DEFAULT_NOVELTY_GATES if novelty_requested else DEFAULT_REVIEW_GATES)
+        if pipeline_like and "results_consistent" not in gates:
+            gates.insert(4, "results_consistent")
+        payload = {
+            "paper_type": paper_type,
+            "novelty_status": "unknown" if novelty_requested else "not_applicable",
+            "novelty_required": novelty_requested,
+            "should_execute_pipeline": pipeline_like,
+            "required_gates": gates,
+            "classification_queries": [],
+            "rationale": "Deterministic contract for a low-level or explicitly routed workflow that does not require Hermes semantic classification.",
+        }
+        return ManuscriptIntentContract.from_payload(payload, classifier="godsgate_deterministic", classification_status="deterministic")
+
+    def _write_intent_contract_artifacts(self, context: WorkflowContext) -> None:
+        analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
+        contract = context.intent_contract or ManuscriptIntentContract.unavailable()
+        (analysis_dir / "intent_contract.json").write_text(json.dumps(to_jsonable(contract.to_dict()), indent=2), encoding="utf-8")
+        (analysis_dir / "intent_classification_evidence.json").write_text(
+            json.dumps(to_jsonable(context.intent_classification_evidence or {"probes": []}), indent=2),
+            encoding="utf-8",
+        )
 
     def _step_build_research_plan(self, context: WorkflowContext) -> dict[str, object]:
         policy = context.workflow.policy
@@ -661,6 +835,7 @@ class WorkflowExecutor:
             style_name=str(runtime_options.get("style_name", policy.get("style_name", "final_research_paper"))),
             online_first=bool(runtime_options.get("online_first", policy.get("online_first", True))),
             allow_code_generation=bool(runtime_options.get("allow_code_generation", policy.get("generate_new_code_by_default", False))),
+            intent_contract=context.intent_contract,
         )
         context.execution_decision = decide_execution_mode(
             context.raw_input,
@@ -668,8 +843,21 @@ class WorkflowExecutor:
             self.pipeline.settings,
             runtime_options=context.runtime_options,
         )
+        if context.intent_contract is not None:
+            context.execution_decision["intent_contract"] = context.intent_contract.to_dict()
+            if context.intent_contract.blocks_manuscript:
+                context.execution_decision = self._intent_contract_blocked_decision(context, context.execution_decision)
+        context.evidence_contract = build_evidence_contract(
+            context.raw_input,
+            context=str(context.runtime_options.get("context") or ""),
+            intent_contract=context.intent_contract.to_dict() if context.intent_contract is not None else None,
+        )
+        self._write_evidence_contract_artifact(context)
         context.intent_profile = dict((context.execution_decision or {}).get("intent_profile", {}) or {}) or context.intent_profile
         context.state_store.set_context("intent_profile", context.intent_profile)
+        if context.intent_contract is not None:
+            context.state_store.set_context("intent_contract", context.intent_contract.to_dict())
+        context.state_store.set_context("evidence_contract", context.evidence_contract.to_dict())
         context.state_store.set_context("research_plan", context.research_plan)
         context.state_store.set_context("execution_decision", context.execution_decision)
         return {
@@ -679,8 +867,40 @@ class WorkflowExecutor:
             "event_name": "research_plan_created",
         }
 
+    def _write_evidence_contract_artifact(self, context: WorkflowContext) -> None:
+        analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
+        contract = context.evidence_contract or build_evidence_contract(context.raw_input)
+        (analysis_dir / "evidence_contract.json").write_text(json.dumps(to_jsonable(contract.to_dict()), indent=2), encoding="utf-8")
+
+    def _intent_contract_blocked_decision(self, context: WorkflowContext, decision: dict[str, object]) -> dict[str, object]:
+        contract = context.intent_contract or ManuscriptIntentContract.unavailable()
+        blocked = dict(decision or {})
+        issues = list(contract.blocking_issues or ["hermes_required_unavailable"])
+        blocked.update(
+            {
+                "execution_mode": "blocked",
+                "needs_pipeline": False,
+                "route": "literature_only",
+                "branch": "blocked_missing_intent_contract",
+                "executable": False,
+                "required_prerequisites": ["Hermes manuscript intent classification is required for paper-producing workflows."],
+                "blocking_issues": issues,
+                "result_mode": "blocked",
+                "execution_contract_status": contract.classification_status,
+                "violated_execution_contracts": issues,
+                "intent_contract": contract.to_dict(),
+            }
+        )
+        return blocked
+
     def _step_online_literature_search(self, context: WorkflowContext) -> dict[str, object]:
-        context.sources.extend(build_literature_sources(context.raw_input, context=str(context.runtime_options.get("context") or "")))
+        context.sources.extend(
+            build_literature_sources(
+                context.raw_input,
+                context=str(context.runtime_options.get("context") or ""),
+                evidence_contract=context.evidence_contract,
+            )
+        )
         context.state_store.set_context("sources", context.sources)
         return {"source_count": len(context.sources), "event_name": "source_found"}
 
@@ -707,7 +927,7 @@ class WorkflowExecutor:
         return {"source_count": len(context.sources), "event_name": "source_found"}
 
     def _step_source_quality_ranking(self, context: WorkflowContext) -> dict[str, object]:
-        context.sources = apply_source_relevance(context.raw_input, context.sources)
+        context.sources = apply_source_relevance(context.raw_input, context.sources, evidence_contract=context.evidence_contract)
         context.sources = rank_sources(context.sources)
         context.state_store.set_context("sources", context.sources)
         return {"ranked_sources": len(context.sources), "event_name": "source_ranked"}
@@ -769,7 +989,8 @@ class WorkflowExecutor:
             return str(configured)
         settings = getattr(self.pipeline, "settings", None)
         novelty_settings = getattr(settings, "novelty", None)
-        return str(getattr(novelty_settings, "mode", "synthesis") or "synthesis")
+        fallback = str(getattr(novelty_settings, "mode", "synthesis") or "synthesis")
+        return novelty_mode_for_contract(context.intent_contract, fallback)
 
     def _step_decide_if_pipeline_needed(self, context: WorkflowContext) -> dict[str, object]:
         if context.execution_decision is None:
@@ -830,6 +1051,8 @@ class WorkflowExecutor:
         decision = dict(context.execution_decision or {})
         required = [str(item) for item in (required_prerequisites or decision.get("required_prerequisites", []) or []) if str(item)]
         issues = [str(item) for item in (blocking_issues or decision.get("blocking_issues", []) or required) if str(item)]
+        contract_status = _execution_contract_status(decision, issues, required)
+        violated_contracts = _violated_execution_contracts(decision, issues, required)
         decision.update(
             {
                 "execution_mode": "blocked",
@@ -840,6 +1063,8 @@ class WorkflowExecutor:
                 "required_prerequisites": required,
                 "blocking_issues": issues,
                 "result_mode": "blocked",
+                "execution_contract_status": contract_status,
+                "violated_execution_contracts": violated_contracts,
             }
         )
         if scientific_goal is not None:
@@ -857,12 +1082,16 @@ class WorkflowExecutor:
             "analysis_subtype": decision.get("analysis_subtype"),
             "required_prerequisites": required,
             "blocking_issues": issues,
+            "execution_contract_status": contract_status,
+            "violated_execution_contracts": violated_contracts,
         }
         (analysis_dir / "pipeline_state.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
         (analysis_dir / "report.md").write_text(
             "# Pipeline Blocked\n\n"
             f"- Branch: {branch}\n"
             "- Mode: blocked_missing_prerequisites\n"
+            f"- Execution contract status: {contract_status}\n"
+            f"- Violated contracts: {', '.join(violated_contracts) if violated_contracts else 'not recorded'}\n"
             f"- Required prerequisites: {', '.join(required) if required else 'not recorded'}\n",
             encoding="utf-8",
         )
@@ -901,6 +1130,8 @@ class WorkflowExecutor:
                 "required_prerequisites": ["Galaxy workflow review is required before auto-run."],
                 "blocking_issues": ["workflow_review_required"],
                 "result_mode": "workflow_review_required",
+                "execution_contract_status": "review_required",
+                "violated_execution_contracts": ["trusted_workflow_or_promoted_review"],
             }
         )
         context.execution_decision = decision
@@ -914,6 +1145,8 @@ class WorkflowExecutor:
             "analysis_subtype": decision.get("analysis_subtype"),
             "required_prerequisites": decision["required_prerequisites"],
             "blocking_issues": decision["blocking_issues"],
+            "execution_contract_status": "review_required",
+            "violated_execution_contracts": ["trusted_workflow_or_promoted_review"],
             "workflow_review": review_payload,
         }
         (analysis_dir / "pipeline_state.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
@@ -1287,7 +1520,7 @@ class WorkflowExecutor:
         return {"citations_present": bool(context.citation_check.get("passed")), "event_name": "citation_validation_completed"}
 
     def _step_claim_validation(self, context: WorkflowContext) -> dict[str, object]:
-        context.claim_check = validate_claims(context.claims, context.sources)
+        context.claim_check = validate_claims(context.claims, context.sources, evidence_contract=context.evidence_contract)
         methods_check = validate_methods(
             context.sources,
             context.database_raw_results,
@@ -1299,14 +1532,16 @@ class WorkflowExecutor:
         limitations_check = validate_limitations(context.section_drafts)
         reproducibility_check = validate_reproducibility(context.state_store.state.output_dir)
         style_check = validate_style(context.style_report or {})
-        evidence_check = validate_evidence_quality(context.sources, analysis_summary=context.analysis)
+        evidence_check = validate_evidence_quality(context.sources, analysis_summary=context.analysis, evidence_contract=context.evidence_contract)
         context.novelty_check = validate_novelty(
             context.novelty_claims,
             context.sources,
             novelty_mode=self._novelty_mode(context),
             execution_decision=context.execution_decision,
             analysis_summary=context.analysis,
+            intent_contract=context.intent_contract,
         )
+        intent_check = self._intent_classification_check(context)
         context.validation_report = build_finish_validation_report(
             claim_check=context.claim_check,
             citation_check=context.citation_check or {},
@@ -1317,8 +1552,10 @@ class WorkflowExecutor:
             reproducibility_check=reproducibility_check,
             style_check=style_check,
             novelty_check=context.novelty_check,
+            intent_check=intent_check,
             converter_error=None,
             converter_required=self._converter_required(context),
+            required_gates=required_gates_for_contract(context.intent_contract),
         )
         validation_paths = write_validation_outputs(context.state_store.state.output_dir, context.validation_report)
         extended_paths = write_extended_validation_outputs(
@@ -1331,14 +1568,19 @@ class WorkflowExecutor:
             methods_check=methods_check,
             results_check=results_check,
             novelty_check=context.novelty_check,
+            intent_check=intent_check,
+            required_gates=required_gates_for_contract(context.intent_contract),
         )
         _update_execution_summary_with_validation(
             context.state_store.state.output_dir,
             report=context.validation_report,
+            claim_check=context.claim_check,
             evidence_check=evidence_check,
             methods_check=methods_check,
             results_check=results_check,
             novelty_check=context.novelty_check,
+            intent_check=intent_check,
+            required_gates=required_gates_for_contract(context.intent_contract),
         )
         context.state_store.set_context("claim_check", context.claim_check)
         context.state_store.set_context("evidence_check", evidence_check)
@@ -1379,14 +1621,16 @@ class WorkflowExecutor:
             limitations_check = validate_limitations(context.section_drafts)
             reproducibility_check = validate_reproducibility(context.state_store.state.output_dir)
             style_check = validate_style(context.style_report or {})
-            evidence_check = validate_evidence_quality(context.sources, analysis_summary=context.analysis)
+            evidence_check = validate_evidence_quality(context.sources, analysis_summary=context.analysis, evidence_contract=context.evidence_contract)
             context.novelty_check = validate_novelty(
                 context.novelty_claims,
                 context.sources,
                 novelty_mode=self._novelty_mode(context),
                 execution_decision=context.execution_decision,
                 analysis_summary=context.analysis,
+                intent_contract=context.intent_contract,
             )
+            intent_check = self._intent_classification_check(context)
             context.validation_report = build_finish_validation_report(
                 claim_check=context.claim_check or {},
                 citation_check=context.citation_check or {},
@@ -1397,8 +1641,10 @@ class WorkflowExecutor:
                 reproducibility_check=reproducibility_check,
                 style_check=style_check,
                 novelty_check=context.novelty_check,
+                intent_check=intent_check,
                 converter_error=outputs.get("converter_error"),
                 converter_required=self._converter_required(context),
+                required_gates=required_gates_for_contract(context.intent_contract),
             )
             write_validation_outputs(context.state_store.state.output_dir, context.validation_report)
             write_extended_validation_outputs(
@@ -1411,14 +1657,19 @@ class WorkflowExecutor:
                 methods_check=methods_check,
                 results_check=results_check,
                 novelty_check=context.novelty_check,
+                intent_check=intent_check,
+                required_gates=required_gates_for_contract(context.intent_contract),
             )
             _update_execution_summary_with_validation(
                 context.state_store.state.output_dir,
                 report=context.validation_report,
+                claim_check=context.claim_check or {},
                 evidence_check=evidence_check,
                 methods_check=methods_check,
                 results_check=results_check,
                 novelty_check=context.novelty_check,
+                intent_check=intent_check,
+                required_gates=required_gates_for_contract(context.intent_contract),
             )
             context.state_store.set_context("evidence_check", evidence_check)
             context.state_store.set_context("novelty_check", context.novelty_check)
@@ -1500,6 +1751,25 @@ class WorkflowExecutor:
         if not requested_formats:
             requested_formats = [item.strip().lower() for item in str(context.runtime_options.get("paper_format", "md,html")).split(",") if item.strip()]
         return any(item in {"docx", "pdf"} for item in requested_formats)
+
+    def _intent_classification_check(self, context: WorkflowContext) -> dict[str, object]:
+        contract = context.intent_contract
+        if contract is None:
+            return {
+                "passed": False,
+                "blocking_issues": ["hermes_required_unavailable"],
+                "required_prerequisites": ["Hermes manuscript intent classification is required for paper-producing workflows."],
+            }
+        return {
+            "passed": not contract.blocks_manuscript,
+            "classification_status": contract.classification_status,
+            "blocking_issues": list(contract.blocking_issues),
+            "required_prerequisites": (
+                ["Hermes manuscript intent classification is required for paper-producing workflows."]
+                if contract.classification_status == "unavailable"
+                else []
+            ),
+        }
 
     def _build_homology_plan(self, context: WorkflowContext) -> list[dict[str, str]]:
         plan_by_type = context.workflow.homology.plan_by_sequence_type
@@ -1965,6 +2235,17 @@ def _blocked_readiness_sections(context: WorkflowContext) -> list[SectionDraft]:
     if required_prerequisites or blocking_issues:
         lines.extend(["", "Execution blockers:"])
         lines.extend(f"- {item}" for item in (blocking_issues or required_prerequisites))
+    contract_status = str(decision.get("execution_contract_status") or "")
+    violated_contracts = [str(item) for item in decision.get("violated_execution_contracts", []) or [] if str(item)]
+    if contract_status or violated_contracts:
+        lines.extend(
+            [
+                "",
+                "Execution contract:",
+                f"- Status: {contract_status or 'not recorded'}",
+                f"- Violated contracts: {', '.join(violated_contracts) if violated_contracts else 'not recorded'}",
+            ]
+        )
 
     lines.extend(
         [
@@ -1978,14 +2259,44 @@ def _blocked_readiness_sections(context: WorkflowContext) -> list[SectionDraft]:
     return [SectionDraft(section_name="Readiness", content="\n".join(lines).strip() + "\n")]
 
 
+def _execution_contract_status(decision: dict[str, object], issues: list[str], required: list[str]) -> str:
+    text = " ".join([*(issues or []), *(required or [])]).lower()
+    result_mode = str(decision.get("result_mode") or "").lower()
+    if "review_required" in result_mode or "review_required" in text:
+        return "review_required"
+    return "not_executable"
+
+
+def _violated_execution_contracts(decision: dict[str, object], issues: list[str], required: list[str]) -> list[str]:
+    text = " ".join([*(issues or []), *(required or [])]).lower()
+    contracts: list[str] = []
+    analysis_subtype = str(decision.get("analysis_subtype") or "")
+    if analysis_subtype:
+        contracts.append(analysis_subtype)
+    if "missing required runtime option" in text or "runtime inputs are incomplete" in text or "missing input" in text:
+        contracts.append("complete_input_role_binding")
+    if "blocked_missing_public_data" in text or "public dataset" in text or "downloadable file hints" in text:
+        contracts.append("public_data_staging")
+    if "raw integer count matrix" in text or "tpm" in text or "negative" in text:
+        contracts.append("raw_integer_count_matrix")
+    if "workflow_review_required" in text:
+        contracts.append("trusted_workflow_or_promoted_review")
+    if "galaxy api unavailable" in text or "galaxy server" in text:
+        contracts.append("galaxy_api_available")
+    return list(dict.fromkeys(item for item in contracts if item))
+
+
 def _update_execution_summary_with_validation(
     output_dir: str | Path,
     *,
     report: PaperValidationReport,
+    claim_check: dict[str, object] | None = None,
     evidence_check: dict[str, object],
     methods_check: dict[str, object],
     results_check: dict[str, object],
     novelty_check: dict[str, object] | None = None,
+    intent_check: dict[str, object] | None = None,
+    required_gates: list[str] | None = None,
 ) -> None:
     summary_path = Path(output_dir) / "analysis" / "execution_summary.json"
     if not summary_path.is_file():
@@ -2000,12 +2311,16 @@ def _update_execution_summary_with_validation(
         summary["execution_result_mode"] = summary.get("result_mode")
     blocking_reasons = collect_blocking_reasons(
         report.checks,
+        claim_check=claim_check or {},
         evidence_check=evidence_check,
         methods_check=methods_check,
         results_check=results_check,
         novelty_check=novelty_check or {},
+        intent_check=intent_check or {},
+        required_gates=required_gates,
     )
     summary["preprint_ready"] = bool(report.passed)
+    summary["required_gates"] = list(required_gates or [])
     summary["validation_result_mode"] = "passed" if report.passed else "blocked"
     summary["validation_blocking_reasons"] = blocking_reasons
     if report.passed:

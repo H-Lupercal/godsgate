@@ -254,13 +254,13 @@ def _check_hermes_inference(settings: Settings) -> EnvironmentCheck:
         return EnvironmentCheck(
             name="hermes_inference",
             status="ok",
-            required=False,
+            required=True,
             detail=str(probe["detail"]),
         )
     return EnvironmentCheck(
         name="hermes_inference",
-        status="warning",
-        required=False,
+        status="failed",
+        required=True,
         detail=str(probe["detail"]),
     )
 

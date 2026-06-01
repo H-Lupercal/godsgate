@@ -4,11 +4,19 @@ from pathlib import Path
 import json
 
 from bioagent.models import ClaimRecord, PaperValidationReport, SectionDraft, SourceRecord, to_jsonable
+from bioagent.research.claims import claim_source_alignment_missing
+from bioagent.research.evidence_contract import EvidenceContract
+from bioagent.research.intent_contract import ManuscriptIntentContract
 from bioagent.research.novelty import normalize_novelty_mode, sequence_similarity_evidence_available
 from bioagent.research.source_quality import partition_sources_by_quality, source_evidence_quality
 
 
-def validate_claims(claims: list[ClaimRecord], sources: list[SourceRecord]) -> dict[str, object]:
+def validate_claims(
+    claims: list[ClaimRecord],
+    sources: list[SourceRecord],
+    *,
+    evidence_contract: EvidenceContract | None = None,
+) -> dict[str, object]:
     source_ids = {source.source_id for source in sources}
     source_by_id = {source.source_id: source for source in sources}
     unsupported: list[dict[str, object]] = []
@@ -20,15 +28,32 @@ def validate_claims(claims: list[ClaimRecord], sources: list[SourceRecord]) -> d
             for item in claim.supporting_sources
             if item in source_by_id and source_evidence_quality(source_by_id[item]) != "resolved"
         ]
-        if missing or unresolved or (claim.evidence_type != "pipeline_result" and not claim.supporting_sources):
-            unsupported.append({"claim_id": claim.claim_id, "missing_sources": missing, "unresolved_sources": unresolved, "claim": claim.claim})
+        misaligned = [
+            item
+            for item in claim.supporting_sources
+            if evidence_contract is not None
+            and item in source_by_id
+            and claim_source_alignment_missing(claim, source_by_id[item], evidence_contract)
+        ]
+        if missing or unresolved or misaligned or (claim.evidence_type != "pipeline_result" and not claim.supporting_sources):
+            unsupported.append(
+                {
+                    "claim_id": claim.claim_id,
+                    "missing_sources": missing,
+                    "unresolved_sources": unresolved,
+                    "misaligned_sources": misaligned,
+                    "claim": claim.claim,
+                }
+            )
         if claim.contradicting_sources:
             contradictions.append(claim.claim_id)
+    readiness_blockers = ["claim_source_alignment_missing"] if any(item.get("misaligned_sources") for item in unsupported) else []
     return {
         "passed": not unsupported,
         "unsupported_claims": unsupported,
         "contradicted_claim_ids": contradictions,
         "supported_claim_count": len(claims) - len(unsupported),
+        "readiness_blockers": readiness_blockers,
     }
 
 
@@ -115,6 +140,7 @@ def validate_evidence_quality(
     sources: list[SourceRecord],
     *,
     analysis_summary: dict[str, object] | None = None,
+    evidence_contract: EvidenceContract | None = None,
 ) -> dict[str, object]:
     groups = partition_sources_by_quality(sources)
     bulk_rnaseq_pipeline = isinstance(analysis_summary, dict) and analysis_summary.get("analysis_subtype") == "bulk_rnaseq_count_matrix"
@@ -122,10 +148,52 @@ def validate_evidence_quality(
     off_topic_ids = [source.source_id for source in groups["resolved_off_topic"]]
     preview_ids = [source.source_id for source in groups["preview_only"]]
     placeholder_ids = [source.source_id for source in groups["seed_placeholder"]]
-    minimum_relevant_resolved_sources = 3
+    minimum_relevant_resolved_sources = evidence_contract.minimum_resolved_sources if evidence_contract is not None else 3
+    covered_roles = sorted(
+        {
+            str(role)
+            for source in sources
+            for role in list((source.metadata or {}).get("covered_evidence_roles", []) or [])
+            if str(role)
+        }
+    )
+    relevance_blockers = {
+        str(blocker)
+        for source in sources
+        for blocker in list((source.metadata or {}).get("readiness_blockers", []) or [])
+        if str(blocker)
+    }
+    missing_facet_sources = [
+        source.source_id
+        for source in sources
+        if "source_topic_facets_missing" in list((source.metadata or {}).get("readiness_blockers", []) or [])
+    ]
+    ambiguous_sources = [
+        source.source_id
+        for source in sources
+        if "ambiguous_acronym_sources" in list((source.metadata or {}).get("readiness_blockers", []) or [])
+    ]
+    broad_query_sources = [
+        source.source_id
+        for source in sources
+        if "query_too_broad_for_readiness" in list((source.metadata or {}).get("readiness_blockers", []) or [])
+    ]
     readiness_blockers: list[str] = []
     if not bulk_rnaseq_pipeline and len(resolved_ids) < minimum_relevant_resolved_sources:
         readiness_blockers.append("minimum_relevant_resolved_sources")
+    if evidence_contract is not None and not bulk_rnaseq_pipeline:
+        if len(covered_roles) < evidence_contract.minimum_covered_roles:
+            readiness_blockers.append("evidence_role_coverage_missing")
+        if missing_facet_sources or (sources and not covered_roles):
+            readiness_blockers.append("source_topic_facets_missing")
+        if ambiguous_sources:
+            readiness_blockers.append("ambiguous_acronym_sources")
+        if broad_query_sources and not covered_roles:
+            readiness_blockers.append("query_too_broad_for_readiness")
+        for blocker in sorted(relevance_blockers - set(readiness_blockers)):
+            if blocker in {"query_too_broad_for_readiness", "source_topic_facets_missing", "ambiguous_acronym_sources"}:
+                continue
+            readiness_blockers.append(blocker)
     placeholder_dominated = bool(placeholder_ids) and len(placeholder_ids) > len(resolved_ids) and len(placeholder_ids) >= 3
     if placeholder_dominated and not bulk_rnaseq_pipeline:
         readiness_blockers.append("placeholder_dominated_evidence")
@@ -146,6 +214,12 @@ def validate_evidence_quality(
         "relevant_resolved_sources": resolved_ids,
         "relevant_resolved_source_count": len(resolved_ids),
         "minimum_relevant_resolved_sources": minimum_relevant_resolved_sources,
+        "covered_evidence_roles": covered_roles,
+        "covered_evidence_role_count": len(covered_roles),
+        "minimum_covered_evidence_roles": evidence_contract.minimum_covered_roles if evidence_contract is not None else 0,
+        "source_topic_facets_missing": missing_facet_sources,
+        "ambiguous_acronym_sources": ambiguous_sources,
+        "broad_query_sources": broad_query_sources,
         "off_topic_resolved_sources": off_topic_ids,
         "preview_sources": preview_ids,
         "placeholder_sources": placeholder_ids,
@@ -242,7 +316,18 @@ def validate_novelty(
     novelty_mode: object | None = "synthesis",
     execution_decision: dict[str, object] | None = None,
     analysis_summary: dict[str, object] | None = None,
+    intent_contract: ManuscriptIntentContract | None = None,
 ) -> dict[str, object]:
+    if intent_contract is not None and not intent_contract.novelty_required:
+        return {
+            "passed": True,
+            "novelty_mode": "off",
+            "supported_novelty_type": "not_required",
+            "supported_claim_count": 0,
+            "readiness_blockers": [],
+            "novelty_status": intent_contract.novelty_status,
+            "paper_type": intent_contract.paper_type,
+        }
     mode = normalize_novelty_mode(novelty_mode)
     if mode == "off":
         return {
@@ -320,9 +405,12 @@ def build_finish_validation_report(
     reproducibility_check: dict[str, object],
     style_check: dict[str, object],
     novelty_check: dict[str, object] | None = None,
+    intent_check: dict[str, object] | None = None,
     converter_error: str | None = None,
     converter_required: bool = False,
+    required_gates: list[str] | None = None,
 ) -> PaperValidationReport:
+    required_gate_set = _required_gate_set(required_gates)
     checks = [
         {"name": "resolved_evidence_present", "passed": bool(evidence_check.get("passed"))},
         {"name": "claims_supported", "passed": bool(claim_check.get("passed"))},
@@ -335,6 +423,8 @@ def build_finish_validation_report(
     ]
     if novelty_check is not None:
         checks.append({"name": "novelty_supported", "passed": bool(novelty_check.get("passed"))})
+    if intent_check is not None or (required_gate_set is not None and "intent_classification_complete" in required_gate_set):
+        checks.insert(0, {"name": "intent_classification_complete", "passed": bool((intent_check or {}).get("passed", False))})
     checks.append({"name": "docx_pdf_converter_available", "passed": (converter_error is None) if converter_required else True})
     score = {
         "evidence_resolution": 0.95 if evidence_check.get("passed") else 0.15,
@@ -346,23 +436,27 @@ def build_finish_validation_report(
         "reproducibility": 0.95 if reproducibility_check.get("passed") else 0.35,
         "style_match": max(0.0, 1.0 - min(float(style_check.get("drift_score", 0.0)) / 10.0, 1.0)),
     }
-    passed = all(item["passed"] for item in checks[:-1])
-    failed_checks = [str(item["name"]) for item in checks[:-1] if not item["passed"]]
+    blocking_checks = [item for item in checks if _gate_is_required(str(item["name"]), required_gate_set, converter_required=converter_required)]
+    passed = all(item["passed"] for item in blocking_checks)
+    failed_checks = [str(item["name"]) for item in blocking_checks if not item["passed"]]
     readiness_blockers = collect_blocking_reasons(
         checks,
+        claim_check=claim_check,
         evidence_check=evidence_check,
         methods_check=methods_check,
         results_check=results_check,
         novelty_check=novelty_check or {},
+        intent_check=intent_check or {},
+        required_gates=required_gates,
     )
     if failed_checks:
         summary = "Godsgate did not mark this run preprint-ready. Blocking checks: " + ", ".join(failed_checks) + "."
         if readiness_blockers:
             summary += " Blocking reasons: " + ", ".join(readiness_blockers) + "."
-    elif not evidence_check.get("passed"):
+    elif not evidence_check.get("passed") and _gate_is_required("resolved_evidence_present", required_gate_set, converter_required=converter_required):
         summary = "Godsgate preserved provenance and diagnostics, but the run did not gather enough resolved evidence to justify a grounded manuscript."
     else:
-        summary = "Godsgate produced a grounded manuscript package with explicit evidence, citation, methods, results, limitation, and reproducibility checks."
+        summary = "Godsgate produced a grounded manuscript package with the required evidence, citation, methods, limitation, and reproducibility checks."
     if converter_error:
         summary += f" Converter note: {converter_error}"
     return PaperValidationReport(passed=passed, checks=checks, score=score, summary=summary)
@@ -379,6 +473,8 @@ def write_extended_validation_outputs(
     methods_check: dict[str, object] | None = None,
     results_check: dict[str, object] | None = None,
     novelty_check: dict[str, object] | None = None,
+    intent_check: dict[str, object] | None = None,
+    required_gates: list[str] | None = None,
 ) -> dict[str, str]:
     quality_dir = Path(output_dir) / "quality_checks"
     quality_dir.mkdir(parents=True, exist_ok=True)
@@ -405,18 +501,27 @@ def write_extended_validation_outputs(
     if novelty_check is not None:
         novelty_readiness_path.write_text(json.dumps(to_jsonable(novelty_check), indent=2), encoding="utf-8")
     reproducibility_path.write_text(json.dumps(to_jsonable(reproducibility_check), indent=2), encoding="utf-8")
+    required_gate_set = _required_gate_set(required_gates)
     submission_path.write_text(
         json.dumps(
             to_jsonable(
                 {
                     "submission_ready": bool(report.passed),
-                    "blocking_checks": [item["name"] for item in report.checks if not item["passed"] and item["name"] != "docx_pdf_converter_available"],
+                    "blocking_checks": [
+                        item["name"]
+                        for item in report.checks
+                        if not item["passed"] and _gate_is_required(str(item["name"]), required_gate_set, converter_required=False)
+                    ],
+                    "required_gates": list(required_gates or []),
                     "blocking_reasons": collect_blocking_reasons(
                         report.checks,
+                        claim_check=claim_check,
                         evidence_check=evidence_check,
                         methods_check=methods_check or {},
                         results_check=results_check or {},
                         novelty_check=novelty_check or {},
+                        intent_check=intent_check or {},
+                        required_gates=required_gates,
                     ),
                     "summary": report.summary,
                 }
@@ -477,22 +582,40 @@ def _manuscript_scaffold_markers(text: str) -> list[str]:
 def collect_blocking_reasons(
     checks: list[dict[str, object]],
     *,
+    claim_check: dict[str, object] | None = None,
     evidence_check: dict[str, object],
     methods_check: dict[str, object],
     results_check: dict[str, object],
     novelty_check: dict[str, object] | None = None,
+    intent_check: dict[str, object] | None = None,
+    required_gates: list[str] | None = None,
 ) -> list[str]:
-    failed_checks = [str(item["name"]) for item in checks if not item["passed"] and item["name"] != "docx_pdf_converter_available"]
+    required_gate_set = _required_gate_set(required_gates)
+    failed_checks = [
+        str(item["name"])
+        for item in checks
+        if not item["passed"] and _gate_is_required(str(item["name"]), required_gate_set, converter_required=False)
+    ]
     reasons: list[str] = []
-    reasons.extend(str(item) for item in evidence_check.get("readiness_blockers", []) or [])
-    reasons.extend(str(item) for item in methods_check.get("readiness_blockers", []) or [])
-    reasons.extend(str(item) for item in methods_check.get("pipeline_methods_missing", []) or [])
-    reasons.extend(str(item) for item in methods_check.get("blocking_issues", []) or [])
-    reasons.extend(str(item) for item in methods_check.get("required_prerequisites", []) or [])
-    reasons.extend(str(item) for item in methods_check.get("non_publication_blast_databases", []) or [])
-    reasons.extend(str(item) for item in results_check.get("scaffold_markers", []) or [])
-    reasons.extend(str(item) for item in results_check.get("readiness_blockers", []) or [])
-    reasons.extend(str(item) for item in (novelty_check or {}).get("readiness_blockers", []) or [])
+    if _gate_is_required("intent_classification_complete", required_gate_set, converter_required=False):
+        reasons.extend(str(item) for item in (intent_check or {}).get("readiness_blockers", []) or [])
+        reasons.extend(str(item) for item in (intent_check or {}).get("blocking_issues", []) or [])
+        reasons.extend(str(item) for item in (intent_check or {}).get("required_prerequisites", []) or [])
+    if _gate_is_required("claims_supported", required_gate_set, converter_required=False):
+        reasons.extend(str(item) for item in (claim_check or {}).get("readiness_blockers", []) or [])
+    if _gate_is_required("resolved_evidence_present", required_gate_set, converter_required=False):
+        reasons.extend(str(item) for item in evidence_check.get("readiness_blockers", []) or [])
+    if _gate_is_required("methods_complete", required_gate_set, converter_required=False):
+        reasons.extend(str(item) for item in methods_check.get("readiness_blockers", []) or [])
+        reasons.extend(str(item) for item in methods_check.get("pipeline_methods_missing", []) or [])
+        reasons.extend(str(item) for item in methods_check.get("blocking_issues", []) or [])
+        reasons.extend(str(item) for item in methods_check.get("required_prerequisites", []) or [])
+        reasons.extend(str(item) for item in methods_check.get("non_publication_blast_databases", []) or [])
+    if _gate_is_required("results_consistent", required_gate_set, converter_required=False):
+        reasons.extend(str(item) for item in results_check.get("scaffold_markers", []) or [])
+        reasons.extend(str(item) for item in results_check.get("readiness_blockers", []) or [])
+    if _gate_is_required("novelty_supported", required_gate_set, converter_required=False):
+        reasons.extend(str(item) for item in (novelty_check or {}).get("readiness_blockers", []) or [])
     if not reasons:
         reasons.extend(failed_checks)
     seen: set[str] = set()
@@ -502,6 +625,18 @@ def collect_blocking_reasons(
             unique.append(reason)
             seen.add(reason)
     return unique
+
+
+def _required_gate_set(required_gates: list[str] | None) -> set[str] | None:
+    if required_gates is None:
+        return None
+    return {str(item) for item in required_gates if str(item)}
+
+
+def _gate_is_required(name: str, required_gates: set[str] | None, *, converter_required: bool) -> bool:
+    if name == "docx_pdf_converter_available":
+        return converter_required if required_gates is None else name in required_gates and converter_required
+    return required_gates is None or name in required_gates
 
 
 def _independent_source_providers(sources: list[SourceRecord]) -> list[str]:

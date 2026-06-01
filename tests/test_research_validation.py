@@ -4,10 +4,12 @@ import unittest
 
 from bioagent.models import ClaimRecord, SectionDraft, SourceRecord
 from bioagent.research.claims import build_claims_matrix
+from bioagent.research.evidence_contract import build_evidence_contract
 from bioagent.research.planning import build_research_plan
 from bioagent.research.source_quality import source_evidence_quality
 from bioagent.research.source_relevance import apply_source_relevance, score_source_relevance
 from bioagent.research.novelty import build_novelty_claims
+from bioagent.research.intent_contract import ManuscriptIntentContract
 from bioagent.research.validators import (
     build_finish_validation_report,
     validate_claims,
@@ -92,6 +94,80 @@ class ResearchValidationTests(unittest.TestCase):
         self.assertLess(score, 0.2)
         self.assertEqual(source_evidence_quality(source), "resolved_off_topic")
 
+    def test_relevance_scoring_demotes_generic_homo_sapiens_metadata_when_target_gene_is_absent(self) -> None:
+        source = _source("L-crossref-homo-sapiens", source_type="website", quality="resolved", database_name="Crossref")
+        source.title = "Fossil evidence of the oldest Homo sapiens in Europe"
+        source.metadata["abstract"] = ""
+        source.metadata["evidence_snippet"] = "Crossref citation metadata for Homo sapiens."
+
+        score = score_source_relevance("CFH Homo sapiens domain sequence evidence", source)
+        apply_source_relevance("CFH Homo sapiens domain sequence evidence", [source], threshold=0.2)
+
+        self.assertLess(score, 0.2)
+        self.assertEqual(source_evidence_quality(source), "resolved_off_topic")
+        self.assertEqual(source.metadata["topic_relevance_status"], "off_topic")
+
+    def test_relevance_uses_full_evidence_contract_instead_of_reduced_query(self) -> None:
+        prompt = (
+            "Using online literature on plant desiccation-induced long non-coding RNAs, "
+            "write a comparative review asking whether analogous lncRNAs in Dudleya setchellii "
+            "could participate in chloroplast protection, abscisic-acid signaling, and stress memory."
+        )
+        contract = build_evidence_contract(prompt)
+        source = _source("L-crossref-aba-autism", source_type="website", quality="resolved", database_name="Crossref")
+        source.title = "Evidence Based ABA Interventions for Autism Across School and Home"
+        source.metadata["abstract"] = "Applied behavior analysis interventions can improve learning outcomes for people with autism."
+        source.metadata["relevance_query"] = "ABA evidence"
+
+        score = score_source_relevance("ABA evidence", source, evidence_contract=contract)
+        apply_source_relevance(prompt, [source], evidence_contract=contract, threshold=0.2)
+
+        self.assertLess(score, 0.2)
+        self.assertEqual(source_evidence_quality(source), "resolved_off_topic")
+        self.assertEqual(source.metadata["topic_relevance_status"], "ambiguous_unresolved")
+        self.assertIn("ambiguous_acronym_sources", source.metadata["readiness_blockers"])
+
+    def test_evidence_quality_requires_topic_role_coverage_not_only_resolved_count(self) -> None:
+        prompt = (
+            "Do plant desiccation-induced long non-coding RNAs plausibly participate in "
+            "abscisic-acid signaling and stress memory?"
+        )
+        contract = build_evidence_contract(prompt)
+        sources = []
+        for index in range(3):
+            source = _source(f"L-aba-{index}", source_type="paper", quality="resolved", database_name="Europe PMC")
+            source.title = "Endogenous ABA maintains shoot growth in tomato independently of water balance"
+            source.metadata["abstract"] = "Abscisic acid and ethylene influence tomato shoot growth under controlled humidity."
+            apply_source_relevance(prompt, [source], evidence_contract=contract)
+            sources.append(source)
+
+        check = validate_evidence_quality(sources, evidence_contract=contract)
+
+        self.assertFalse(check["passed"])
+        self.assertIn("evidence_role_coverage_missing", check["readiness_blockers"])
+        self.assertIn("source_topic_facets_missing", check["readiness_blockers"])
+
+    def test_evidence_quality_passes_when_sources_cover_required_topic_facets(self) -> None:
+        prompt = "Does APOE epsilon 4 genotype increase late-onset Alzheimer disease risk?"
+        contract = build_evidence_contract(prompt)
+        titles = [
+            "APOE epsilon4 genotype and late-onset Alzheimer disease risk",
+            "Apolipoprotein E e4 allele modifies Alzheimer disease susceptibility",
+            "Genetic association evidence links APOE epsilon 4 to Alzheimer dementia risk",
+        ]
+        sources = []
+        for index, title in enumerate(titles):
+            source = _source(f"L-apoe-{index}", source_type="paper", quality="resolved", database_name="PubMed")
+            source.title = title
+            source.metadata["abstract"] = "APOE epsilon 4 genotype is associated with increased late-onset Alzheimer disease risk."
+            apply_source_relevance(prompt, [source], evidence_contract=contract)
+            sources.append(source)
+
+        check = validate_evidence_quality(sources, evidence_contract=contract)
+
+        self.assertTrue(check["passed"])
+        self.assertGreaterEqual(check["covered_evidence_role_count"], 1)
+
     def test_evidence_quality_requires_relevant_resolved_sources(self) -> None:
         off_topic = _source("L-openalex-offtopic", source_type="paper", quality="resolved_off_topic", database_name="OpenAlex")
         off_topic.metadata["topic_relevance_score"] = 0.03
@@ -130,6 +206,27 @@ class ResearchValidationTests(unittest.TestCase):
 
         self.assertFalse(check["passed"])
         self.assertEqual(check["unsupported_claims"][0]["unresolved_sources"], ["L-openalex-offtopic"])
+
+    def test_claim_validation_requires_claim_source_topic_alignment(self) -> None:
+        contract = build_evidence_contract("Summarize CFTR domain evidence in cystic fibrosis.")
+        source = _source("L-apoe", source_type="paper", quality="resolved", database_name="PubMed")
+        source.title = "APOE epsilon4 genotype and late-onset Alzheimer disease risk"
+        source.metadata["abstract"] = "APOE epsilon 4 genotype modifies Alzheimer disease risk."
+        apply_source_relevance("Summarize CFTR domain evidence in cystic fibrosis.", [source], evidence_contract=contract)
+        claim = ClaimRecord(
+            claim_id="C-001",
+            claim="CFTR domain evidence supports cystic fibrosis mechanism framing.",
+            supporting_sources=["L-apoe"],
+            contradicting_sources=[],
+            evidence_type="literature",
+            confidence="high",
+            paper_section="Results",
+        )
+
+        check = validate_claims([claim], [source], evidence_contract=contract)
+
+        self.assertFalse(check["passed"])
+        self.assertIn("claim_source_alignment_missing", check["readiness_blockers"])
 
     def test_methods_validation_blocks_requested_pipeline_that_was_not_executed(self) -> None:
         sources = [_source("L-crossref-1", source_type="paper", quality="resolved", database_name="Crossref")]
@@ -224,6 +321,105 @@ class ResearchValidationTests(unittest.TestCase):
 
         self.assertFalse(check["passed"])
         self.assertIn("sequence_similarity_evidence_missing", check["readiness_blockers"])
+
+    def test_literature_review_intent_contract_disables_novelty_blocker(self) -> None:
+        sources = [
+            _source("L-pubmed-1", source_type="paper", quality="resolved", database_name="PubMed"),
+            _source("L-europepmc-1", source_type="paper", quality="resolved", database_name="Europe PMC"),
+            _source("D-clinvar-1", source_type="database", quality="resolved", database_name="ClinVar"),
+        ]
+        contract = ManuscriptIntentContract.from_payload(
+            {
+                "paper_type": "literature_review",
+                "novelty_status": "established_known_topic",
+                "novelty_required": False,
+                "should_execute_pipeline": False,
+                "required_gates": ["resolved_evidence_present", "claims_supported", "citations_valid"],
+                "rationale": "Known-topic literature review.",
+            }
+        )
+
+        check = validate_novelty([], sources, novelty_mode="synthesis", intent_contract=contract)
+
+        self.assertTrue(check["passed"])
+        self.assertEqual(check["supported_novelty_type"], "not_required")
+        self.assertEqual(check["novelty_status"], "established_known_topic")
+        self.assertEqual(check["readiness_blockers"], [])
+
+    def test_finish_report_only_blocks_required_gates_from_contract(self) -> None:
+        report = build_finish_validation_report(
+            claim_check={"passed": True},
+            citation_check={"passed": True},
+            evidence_check={"passed": True},
+            methods_check={"passed": True},
+            results_check={"passed": False, "readiness_blockers": ["not_applicable_result"]},
+            limitations_check={"passed": True},
+            reproducibility_check={"passed": True},
+            style_check={"passed": True, "drift_score": 0.0},
+            novelty_check={"passed": False, "readiness_blockers": ["synthesis_novelty_claim_missing"]},
+            required_gates=[
+                "resolved_evidence_present",
+                "claims_supported",
+                "citations_valid",
+                "methods_complete",
+                "limitations_present",
+                "reproducibility_complete",
+                "style_within_range",
+            ],
+        )
+
+        self.assertTrue(report.passed)
+        checks_by_name = {str(item["name"]): bool(item["passed"]) for item in report.checks}
+        self.assertFalse(checks_by_name["results_consistent"])
+        self.assertFalse(checks_by_name["novelty_supported"])
+
+    def test_finish_report_blocks_intent_gate_with_specific_reason(self) -> None:
+        report = build_finish_validation_report(
+            claim_check={"passed": True},
+            citation_check={"passed": True},
+            evidence_check={"passed": True},
+            methods_check={"passed": False, "readiness_blockers": ["pipeline_blocked_missing_prerequisites"]},
+            results_check={"passed": True},
+            limitations_check={"passed": True},
+            reproducibility_check={"passed": True},
+            style_check={"passed": True, "drift_score": 0.0},
+            novelty_check={"passed": True},
+            intent_check={
+                "passed": False,
+                "blocking_issues": ["hermes_required_unavailable"],
+                "required_prerequisites": ["Hermes manuscript intent classification is required."],
+            },
+            required_gates=["intent_classification_complete"],
+        )
+
+        self.assertFalse(report.passed)
+        checks_by_name = {str(item["name"]): bool(item["passed"]) for item in report.checks}
+        self.assertFalse(checks_by_name["intent_classification_complete"])
+        self.assertFalse(checks_by_name["methods_complete"])
+        self.assertIn("hermes_required_unavailable", report.summary)
+        self.assertNotIn("pipeline_blocked_missing_prerequisites", report.summary)
+
+    def test_novel_preprint_intent_contract_keeps_novelty_blocker(self) -> None:
+        sources = [
+            _source("L-pubmed-1", source_type="paper", quality="resolved", database_name="PubMed"),
+            _source("L-europepmc-1", source_type="paper", quality="resolved", database_name="Europe PMC"),
+            _source("D-clinvar-1", source_type="database", quality="resolved", database_name="ClinVar"),
+        ]
+        contract = ManuscriptIntentContract.from_payload(
+            {
+                "paper_type": "novel_synthesis_preprint",
+                "novelty_status": "unknown",
+                "novelty_required": True,
+                "should_execute_pipeline": False,
+                "required_gates": ["resolved_evidence_present", "novelty_supported"],
+                "rationale": "Novel synthesis requested.",
+            }
+        )
+
+        check = validate_novelty([], sources, novelty_mode="synthesis", intent_contract=contract)
+
+        self.assertFalse(check["passed"])
+        self.assertIn("synthesis_novelty_claim_missing", check["readiness_blockers"])
 
     def test_results_validation_blocks_scaffold_markers_in_final_manuscript(self) -> None:
         sections = [

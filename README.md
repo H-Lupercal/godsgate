@@ -6,7 +6,7 @@ It is designed around your target stack:
 
 - `Hermes` as the primary default agent runtime
 - `OpenClaw` as an alternate supported agent runtime
-- an external Hermes inference service for structured model-assisted tasks
+- an external Hermes inference service for manuscript intent classification and structured model-assisted tasks
 - optional Galaxy execution through `https://usegalaxy.org`, with a trusted workflow registry plus guarded discovery for supported analysis subtypes
 - guarded public dataset discovery/staging for Galaxy-backed pipelines when local input files are not supplied
 - local bioinformatics tools such as `BLAST+`, `MAFFT`, `Clustal Omega`, and optionally `HMMER`
@@ -98,7 +98,7 @@ python3 -m bioagent.cli validate-run outputs/<run-id>
 - hit filtering, ranking, and heuristic classification
 - optional domain detection through `hmmscan` or keyword heuristics
 - alignment follow-up on low-confidence runs
-- heuristic function inference with optional Hermes service refinement
+- heuristic function inference for low-level sequence runs, with Hermes service refinement when available
 - BioBlend-first Galaxy execution, trusted workflow-registry selection, dynamic published-workflow discovery, and domain-routed server selection for supported external analysis routes when configured
 - Galaxy workflow submission waits for terminal success before output download and blocks failed or timed-out invocations honestly
 - multi-result literature source collection with DOI/accession/title deduplication, source diagnostics, source summaries, claims matrix, citation map, contradictions, and evidence graph artifacts
@@ -131,7 +131,7 @@ Each research-paper run now centers on these local artifacts:
 - BLAST+ binaries for sequence-search capabilities. Publication-grade local `nt` and `nr` databases are preferred when disk is available, but the default `[blast] remote_mode = "fallback"` uses NCBI remote BLAST for now when local databases are missing, seed-only, or tiny.
 - `hmmscan` + `Pfam-A.hmm` for domain annotation features
 - `mafft` or `clustalo` for alignment follow-up
-- a reachable Hermes inference service configured in `[hermes]` for model-assisted function inference
+- a reachable Hermes inference service configured in `[hermes]`; paper-producing workflows require Hermes manuscript intent classification, while low-level sequence function inference can still degrade to explicitly labeled heuristics
 - `pandoc` for DOCX/PDF export
 - one or more Galaxy API keys in `galaxy_servers.<name>` for Galaxy-backed execution, or `GODSGATE_GALAXY_BASE_API_KEY` for the base `usegalaxy.org` profile
 - subtype-specific runtime inputs for dynamic Galaxy runs:

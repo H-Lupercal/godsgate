@@ -9,6 +9,7 @@ import urllib.request
 from bioagent.config import HermesSettings
 from bioagent.models import to_jsonable
 from bioagent.models import AlignmentSummary, BlastHit, DomainAnnotation, EntityEvidence, FunctionHypothesis, SequenceRecord
+from bioagent.research.intent_contract import ManuscriptIntentContract, parse_hermes_intent_contract
 from bioagent.agent.prompt import render_system_prompt
 
 
@@ -196,16 +197,48 @@ class HermesInferenceClient:
             "rationale": list(payload.get("rationale", []) or []),
         }
 
+    def classify_manuscript_intent(
+        self,
+        *,
+        topic: str,
+        runtime_options: dict[str, Any] | None = None,
+        classification_evidence: dict[str, Any] | None = None,
+        phase: str = "initial",
+    ) -> ManuscriptIntentContract | None:
+        payload = self._request_task(
+            {
+                "task": "manuscript_intent_classification",
+                "runtime": "hermes",
+                "topic": topic,
+                "runtime_options": to_jsonable(runtime_options or {}),
+                "classification_evidence": to_jsonable(classification_evidence or {}),
+                "phase": phase,
+                "system_prompt": render_system_prompt("hermes"),
+                "temperature": self.settings.temperature,
+            }
+        )
+        if payload is None:
+            return None
+        return parse_hermes_intent_contract(payload)
+
     def readiness_probe(self) -> dict[str, Any]:
         if not self.settings.enabled:
             return {
                 "ok": False,
                 "provider": "hermes",
-                "detail": "Hermes inference is disabled; heuristic inference will still work.",
+                "detail": (
+                    "Hermes inference is disabled. Paper-producing workflows require Hermes manuscript intent "
+                    "classification and will block; low-level sequence function inference may still use explicitly "
+                    "labeled heuristics."
+                ),
             }
         base_url = self.settings.base_url.rstrip("/")
         health_urls = [f"{base_url}/health", base_url]
-        last_error = f"Hermes inference service did not respond at {base_url}; heuristic inference will still work."
+        last_error = (
+            f"Hermes inference service did not respond at {base_url}. Paper-producing workflows require Hermes "
+            "manuscript intent classification and will block; low-level sequence function inference may still use "
+            "explicitly labeled heuristics."
+        )
         for url in health_urls:
             request = urllib.request.Request(url)
             try:

@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from bioagent.models import SourceRecord
 from bioagent.research.literature_connectors import build_literature_connectors
+from bioagent.research.evidence_contract import build_evidence_contract
 from bioagent.research.sources import build_literature_sources, derive_literature_queries, write_source_outputs
 
 
@@ -90,6 +91,33 @@ class LiteratureConnectorTests(unittest.TestCase):
         self.assertNotIn("retrieve canonical", queries[0].lower())
         self.assertNotIn("produce a reproducible", queries[0].lower())
 
+    def test_derive_literature_queries_does_not_collapse_rich_prompt_to_acronym_only(self) -> None:
+        prompt = (
+            "Using online literature on Craterostigma plantagineum desiccation-induced long non-coding RNAs, "
+            "Eutrema salsugineum water-deficit lncRNAs, switchgrass dehydration-stress-memory lncRNAs, "
+            "and resurrection-plant systems biology, write a cautious comparative literature review asking "
+            "whether analogous desiccation-induced lncRNAs in Dudleya setchellii could participate in "
+            "chloroplast protection, abscisic-acid or osmotic signaling, and stress memory."
+        )
+
+        queries = derive_literature_queries(prompt)
+
+        self.assertGreaterEqual(len(queries), 2)
+        self.assertNotEqual(queries, ["ABA evidence"])
+        self.assertTrue(all(query.lower() != "aba evidence" for query in queries))
+        self.assertIn("desiccation", " ".join(queries).lower())
+        self.assertIn("lncrna", " ".join(queries).lower())
+
+    def test_evidence_contract_excludes_generic_manuscript_terms(self) -> None:
+        contract = build_evidence_contract(
+            "Write an online evidence review paper about APOE epsilon 4 Alzheimer disease genotype risk."
+        )
+
+        self.assertIn("apoe", contract.required_terms)
+        self.assertIn("alzheimer", contract.required_terms)
+        for generic in ("evidence", "paper", "review", "online"):
+            self.assertNotIn(generic, contract.required_terms)
+
     def test_build_literature_sources_records_original_prompt_and_derived_queries(self) -> None:
         returned = [
             SourceRecord(
@@ -111,6 +139,7 @@ class LiteratureConnectorTests(unittest.TestCase):
         self.assertEqual(sources[0].metadata["original_prompt"], "For human TP53, retrieve canonical protein and gene evidence.")
         self.assertEqual(sources[0].metadata["relevance_query"], "TP53 Homo sapiens canonical protein gene evidence")
         self.assertEqual(sources[0].metadata["derived_literature_queries"], ["TP53 Homo sapiens canonical protein gene evidence"])
+        self.assertEqual(sources[0].metadata["query_plan"][0]["query"], "TP53 Homo sapiens canonical protein gene evidence")
 
     def test_build_literature_sources_deduplicates_by_doi_accession_and_title(self) -> None:
         duplicate_low_trust = SourceRecord(
@@ -173,12 +202,15 @@ class LiteratureConnectorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tempdir:
             paths = write_source_outputs(Path(tempdir), sources)
             diagnostics = json.loads(Path(paths["source_diagnostics"]).read_text(encoding="utf-8"))
+            query_plan = json.loads(Path(paths["query_plan"]).read_text(encoding="utf-8"))
 
         self.assertEqual(diagnostics["quality_counts"]["resolved"], 1)
         self.assertEqual(diagnostics["quality_counts"]["resolved_off_topic"], 1)
         self.assertEqual(diagnostics["quality_counts"]["seed_placeholder"], 1)
         self.assertEqual(diagnostics["counted_sources"], ["L-pubmed-tp53"])
         self.assertEqual(diagnostics["rejected_sources"][0]["reason"], "resolved_off_topic")
+        self.assertIn("query_plan", paths)
+        self.assertEqual(query_plan["queries"], [])
 
 
 if __name__ == "__main__":

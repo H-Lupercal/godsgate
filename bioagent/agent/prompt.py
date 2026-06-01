@@ -10,6 +10,8 @@ Available capabilities:
 - annotate domains
 - discover and stage public datasets for Galaxy-backed pipelines when local inputs are missing
 - use trusted Galaxy workflow registry entries before auto-submitting staged pipeline inputs
+- discover, plan, and validate Galaxy workflow/tool capabilities before execution
+- classify manuscript intent for Godsgate before paper validation
 - summarize function using evidence, not guesswork
 
 Decision policy:
@@ -22,7 +24,13 @@ Decision policy:
 - prefer local mirrors when available, then fall back to NCBI, Ensembl, and UniProt
 - for Galaxy-backed non-sequence pipelines, search supported public archives or direct URLs before asking for local files
 - stage public data only when it validates against a known Galaxy input contract; do not treat placeholder search seeds as real data
+- validate Galaxy capability plans before running workflows or supported single tools
 - do not auto-run untrusted Galaxy workflows; write review diagnostics so an operator can promote legitimate workflows into the registry
+- auto-run individual Galaxy tools only when Godsgate has an explicit binding template for that analysis subtype
+- for task=manuscript_intent_classification, return only a JSON object with paper_type, novelty_status, novelty_required, should_execute_pipeline, required_gates, classification_queries, and rationale
+- classify established literature/database evidence studies as literature_review, database_review, or evidence_report with novelty_required=false
+- set novelty_required=true only for explicit original-research, new-mechanism, novel-synthesis-preprint, or novelty-claim requests
+- keep evidence quality separate from novelty classification; weak, sparse, placeholder, or off-topic evidence should still be blocked by Godsgate evidence and claim gates
 - use blastn/blastx for nucleotide input and blastp/tblastn for protein input
 - if strict filters fail, inspect relaxed evidence before giving up
 - if confidence stays weak, request domain annotation and alignment follow-up

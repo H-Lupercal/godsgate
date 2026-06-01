@@ -8,6 +8,7 @@ from bioagent.config import Settings
 from bioagent.databases import build_database_service
 from bioagent.databases.schemas import EvidenceBundle
 from bioagent.models import SourceRecord, to_jsonable
+from bioagent.research.evidence_contract import EvidenceContract, build_evidence_contract, build_query_plan, query_is_broad
 from bioagent.research.literature_connectors import fetch_literature_sources
 from bioagent.research.source_quality import partition_sources_by_quality, source_evidence_quality
 
@@ -77,19 +78,43 @@ QUERY_STOPWORDS = {
 }
 
 
-def build_literature_sources(topic: str, *, context: str | None = None) -> list[SourceRecord]:
+def build_literature_sources(
+    topic: str,
+    *,
+    context: str | None = None,
+    evidence_contract: EvidenceContract | None = None,
+) -> list[SourceRecord]:
     normalized = " ".join(topic.split())
-    queries = derive_literature_queries(normalized, context=context)
-    primary_query = queries[0] if queries else normalized
-    sources = _deduplicate_sources(fetch_literature_sources(primary_query, max_results_per_connector=3))
+    contract = evidence_contract or build_evidence_contract(normalized, context=context)
+    query_plan = build_literature_query_plan(normalized, context=context, evidence_contract=contract)
+    runnable_queries = [str(item["query"]) for item in query_plan if item.get("query") and not item.get("broad")]
+    primary_query = runnable_queries[0] if runnable_queries else normalized
+    collected: list[SourceRecord] = []
+    for query in runnable_queries or [primary_query]:
+        for source in fetch_literature_sources(query, max_results_per_connector=3):
+            source.metadata["connector_query"] = query
+            collected.append(source)
+    sources = _deduplicate_sources(collected)
     for source in sources:
         source.metadata["original_prompt"] = normalized
-        source.metadata["derived_literature_queries"] = queries
-        source.metadata["relevance_query"] = primary_query
+        source.metadata["derived_literature_queries"] = [str(item["query"]) for item in query_plan if item.get("query")]
+        source.metadata["query_plan"] = query_plan
+        source.metadata["relevance_query"] = str(source.metadata.get("connector_query") or primary_query)
+        source.metadata["evidence_contract"] = contract.to_dict()
     return sources
 
 
 def derive_literature_queries(topic: str, *, context: str | None = None) -> list[str]:
+    plan = build_literature_query_plan(topic, context=context)
+    return [str(item["query"]) for item in plan if item.get("query") and not item.get("broad")]
+
+
+def build_literature_query_plan(
+    topic: str,
+    *,
+    context: str | None = None,
+    evidence_contract: EvidenceContract | None = None,
+) -> list[dict[str, object]]:
     normalized = " ".join(topic.split())
     context_text = " ".join(str(context or "").split())
     combined = " ".join(part for part in (context_text, normalized) if part).strip()
@@ -101,17 +126,31 @@ def derive_literature_queries(topic: str, *, context: str | None = None) -> list
     organism = _organism_hint(context_text) or _organism_hint(normalized)
     descriptors = _descriptor_terms(context_text or normalized)
 
-    parts: list[str] = []
-    if accession:
-        parts.append(accession)
-    elif gene:
-        parts.append(gene)
-    if organism:
-        parts.append(organism)
-    parts.extend(descriptors)
-
-    compact = _dedupe_words(" ".join(parts)) if parts else _compact_free_text_query(normalized)
-    return [compact] if compact else [normalized]
+    contract = evidence_contract or build_evidence_contract(normalized, context=context_text)
+    direct_target = accession or gene
+    if direct_target and (context_text or len(contract.required_terms) <= 10):
+        parts: list[str] = [direct_target]
+        if organism:
+            parts.append(organism)
+        parts.extend(descriptors)
+        compact = _dedupe_words(" ".join(parts))
+        if compact:
+            broad, reason = query_is_broad(compact, contract)
+            return [
+                {
+                    "query": compact,
+                    "role_id": "direct-target",
+                    "broad": broad,
+                    "broad_reason": reason,
+                    "required_terms": [term for term in compact.split() if term],
+                }
+            ]
+    plan = build_query_plan(contract)
+    if plan:
+        return plan
+    compact = _compact_free_text_query(normalized)
+    broad, reason = query_is_broad(compact, contract) if compact else (True, "empty_query")
+    return [{"query": compact or normalized, "role_id": "free-text", "broad": broad, "broad_reason": reason, "required_terms": contract.required_terms[:8]}]
 
 
 def build_database_evidence_bundle(topic: str, settings: Settings | None = None) -> EvidenceBundle:
@@ -227,9 +266,11 @@ def write_source_outputs(
     evidence_dir.mkdir(parents=True, exist_ok=True)
     sources_path = evidence_dir / "sources.json"
     diagnostics_path = evidence_dir / "source_diagnostics.json"
+    query_plan_path = evidence_dir / "query_plan.json"
     sources_path.write_text(json.dumps(to_jsonable(sources), indent=2), encoding="utf-8")
     diagnostics_path.write_text(json.dumps(to_jsonable(build_source_diagnostics(sources)), indent=2), encoding="utf-8")
-    paths = {"sources": str(sources_path), "source_diagnostics": str(diagnostics_path)}
+    query_plan_path.write_text(json.dumps(to_jsonable(build_query_plan_diagnostics(sources)), indent=2), encoding="utf-8")
+    paths = {"sources": str(sources_path), "source_diagnostics": str(diagnostics_path), "query_plan": str(query_plan_path)}
     if summaries is not None:
         summaries_path = evidence_dir / "source_summaries.json"
         summaries_path.write_text(json.dumps(to_jsonable(summaries), indent=2), encoding="utf-8")
@@ -262,6 +303,11 @@ def build_source_diagnostics(sources: list[SourceRecord]) -> dict[str, object]:
                 "reason": quality,
                 "topic_relevance_status": metadata.get("topic_relevance_status"),
                 "resolution_status": metadata.get("resolution_status"),
+                "topic_relevance_score": metadata.get("topic_relevance_score"),
+                "matched_topic_facets": metadata.get("matched_topic_facets", []),
+                "covered_evidence_roles": metadata.get("covered_evidence_roles", []),
+                "readiness_blockers": metadata.get("readiness_blockers", []),
+                "connector_query": metadata.get("connector_query"),
             }
         )
     duplicates = [
@@ -276,6 +322,14 @@ def build_source_diagnostics(sources: list[SourceRecord]) -> dict[str, object]:
         "rejected_sources": rejected_sources,
         "deduplicated_sources": duplicates,
     }
+
+
+def build_query_plan_diagnostics(sources: list[SourceRecord]) -> dict[str, object]:
+    for source in sources:
+        raw_plan = source.metadata.get("query_plan") if isinstance(source.metadata, dict) else None
+        if isinstance(raw_plan, list):
+            return {"queries": raw_plan}
+    return {"queries": []}
 
 
 def _deduplicate_sources(sources: list[SourceRecord]) -> list[SourceRecord]:

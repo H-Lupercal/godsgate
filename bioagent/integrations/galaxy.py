@@ -95,6 +95,37 @@ class GalaxyClient:
         payload = self._backend.list_histories()
         return list(payload if isinstance(payload, list) else [])
 
+    def list_tools(self) -> list[dict[str, Any]]:
+        if not self.is_configured():
+            return []
+        return list(self._backend.list_tools() or [])
+
+    def show_tool(self, tool_id: str) -> dict[str, Any]:
+        if not self.is_configured():
+            return {}
+        return dict(self._backend.show_tool(tool_id) or {})
+
+    def discover_tool_candidates(self, analysis_type: str) -> list[dict[str, Any]]:
+        if not self.is_configured():
+            return []
+        candidates: list[dict[str, Any]] = []
+        for summary in self.list_tools():
+            tool_id = str(summary.get("id") or summary.get("tool_id") or "").strip()
+            if not tool_id or not _tool_summary_matches_analysis(summary, analysis_type):
+                continue
+            try:
+                details = self.show_tool(tool_id)
+            except Exception:
+                details = {}
+            merged = {**dict(summary), **dict(details or {})}
+            if not _tool_summary_matches_analysis(merged, analysis_type):
+                continue
+            merged["id"] = tool_id
+            merged["analysis_type"] = analysis_type
+            candidates.append(merged)
+        candidates.sort(key=lambda item: _tool_candidate_score(item, analysis_type), reverse=True)
+        return candidates
+
     def workflow_catalog_probe(self) -> dict[str, Any]:
         if not self.is_configured():
             return {"ok": False, "detail": "Galaxy is not configured.", "workflow_count": 0, "server_name": self.server_name}
@@ -257,6 +288,60 @@ class GalaxyClient:
             metadata={"outputs": outputs, "request": {"history_id": history_id, "tool_id": tool_id, "inputs": inputs}, "response": response},
         )
 
+    def submit_tool_run(
+        self,
+        *,
+        tool_id: str,
+        input_paths: dict[str, str | Path],
+        input_bindings: dict[str, str],
+        parameter_bindings: dict[str, Any] | None = None,
+        output_dir: str | Path,
+        history_name: str | None = None,
+    ) -> GalaxyJobHandle:
+        if not self.is_configured():
+            raise GalaxyIntegrationError("Galaxy is not configured.")
+        if not self._backend.tool_exists(tool_id):
+            raise GalaxyIntegrationError(f"Galaxy server '{self.server_name}' does not expose tool '{tool_id}'.")
+        history_id = self._ensure_history(history_name)
+        tool_inputs: dict[str, Any] = dict(parameter_bindings or {})
+        uploaded_inputs: dict[str, dict[str, str]] = {}
+        for local_role, file_path in input_paths.items():
+            remote_role = str(input_bindings.get(local_role, local_role)).strip()
+            if not remote_role:
+                raise GalaxyIntegrationError(f"Galaxy tool input binding is missing for role '{local_role}'.")
+            dataset_payload = self._backend.upload_file(history_id, Path(file_path))
+            dataset_id = _extract_uploaded_dataset_id(dataset_payload)
+            if not dataset_id:
+                raise GalaxyIntegrationError(f"Galaxy upload for role '{local_role}' did not return a dataset id.")
+            uploaded = {"src": "hda", "id": dataset_id}
+            uploaded_inputs[local_role] = uploaded
+            tool_inputs[remote_role] = uploaded
+        response = self._backend.run_tool(history_id, tool_id, tool_inputs)
+        outputs = list((response or {}).get("outputs", []) or [])
+        jobs = list((response or {}).get("jobs", []) or [])
+        job_id = str(jobs[0].get("id") if jobs else "")
+        artifact_dir = Path(output_dir)
+        artifact_dir.mkdir(parents=True, exist_ok=True)
+        return GalaxyJobHandle(
+            history_id=history_id,
+            job_id=job_id,
+            tool_id=tool_id,
+            state=str((jobs[0] if jobs else {}).get("state", "new")),
+            host=self.settings.url,
+            server_name=self.server_name,
+            output_path=str(artifact_dir / f"tool_{_safe_filename(tool_id)}_{job_id or 'pending'}.json"),
+            metadata={
+                "execution_kind": "tool",
+                "tool_id": tool_id,
+                "input_bindings": dict(input_bindings),
+                "parameter_bindings": dict(parameter_bindings or {}),
+                "uploaded_inputs": uploaded_inputs,
+                "request": {"history_id": history_id, "tool_id": tool_id, "inputs": tool_inputs},
+                "response": response,
+                "outputs": outputs,
+            },
+        )
+
     def poll_job(self, handle: GalaxyJobHandle) -> GalaxyJobHandle:
         if handle.invocation_id:
             payload = self._backend.show_invocation(handle.invocation_id)
@@ -404,6 +489,28 @@ class GalaxyClient:
         handle.metadata = {**(handle.metadata or {}), "downloaded_outputs": downloaded, "history_datasets": datasets}
         return downloaded
 
+    def collect_tool_outputs(
+        self,
+        handle: GalaxyJobHandle,
+        *,
+        destination_dir: str | Path,
+        output_expectations: dict[str, Any] | None = None,
+    ) -> dict[str, str]:
+        datasets = self._backend.list_history_datasets(handle.history_id)
+        role_map = _match_output_roles(datasets, dict(output_expectations or {}))
+        downloaded: dict[str, str] = {}
+        target_dir = Path(destination_dir)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for role, dataset in role_map.items():
+            dataset_id = str(dataset.get("id", "")).strip()
+            if not dataset_id:
+                continue
+            destination = target_dir / f"{role}.json"
+            self._backend.download_dataset(handle.history_id, dataset_id, destination)
+            downloaded[role] = str(destination)
+        handle.metadata = {**(handle.metadata or {}), "downloaded_outputs": downloaded, "history_datasets": datasets}
+        return downloaded
+
     def _request_json(self, path: str, *, method: str = "GET", payload: dict[str, Any] | None = None) -> Any:
         if isinstance(self._backend, _HttpGalaxyBackend):
             return self._backend._request_json(path, method=method, payload=payload)
@@ -448,6 +555,15 @@ class _BioBlendBackend:
 
     def list_histories(self) -> list[dict[str, Any]]:
         return list(self.instance.histories.get_histories())
+
+    def list_tools(self) -> list[dict[str, Any]]:
+        return list(self.instance.tools.get_tools() or [])
+
+    def show_tool(self, tool_id: str) -> dict[str, Any]:
+        try:
+            return dict(self.instance.tools.show_tool(tool_id, io_details=True, link_details=False))
+        except TypeError:
+            return dict(self.instance.tools.show_tool(tool_id))
 
     def create_history(self, name: str) -> dict[str, Any]:
         return dict(self.instance.histories.create_history(name=name))
@@ -558,6 +674,13 @@ class _HttpGalaxyBackend:
     def list_histories(self) -> list[dict[str, Any]]:
         payload = self._request_json("/api/histories")
         return list(payload if isinstance(payload, list) else [])
+
+    def list_tools(self) -> list[dict[str, Any]]:
+        payload = self._request_json("/api/tools?in_panel=false")
+        return list(payload if isinstance(payload, list) else [])
+
+    def show_tool(self, tool_id: str) -> dict[str, Any]:
+        return dict(self._request_json(f"/api/tools/{urllib.parse.quote(tool_id, safe='')}"))
 
     def create_history(self, name: str) -> dict[str, Any]:
         return dict(self._request_json("/api/histories", method="POST", payload={"name": name}))
@@ -680,6 +803,39 @@ def _runtime_server(runtime_options: dict[str, object] | None) -> str | None:
         return None
     text = str(value).strip()
     return text or None
+
+
+def _tool_summary_matches_analysis(item: dict[str, Any], analysis_type: str) -> bool:
+    haystack = " ".join(
+        str(item.get(key, "")).lower()
+        for key in ("id", "tool_id", "name", "section", "panel_section_name", "description", "help")
+    )
+    if analysis_type == "bulk_rnaseq_count_matrix":
+        return any(term in haystack for term in ("deseq2", "edger", "limma", "voom", "featurecounts", "fastqc", "multiqc"))
+    return False
+
+
+def _tool_candidate_score(item: dict[str, Any], analysis_type: str) -> float:
+    haystack = " ".join(
+        str(item.get(key, "")).lower()
+        for key in ("id", "tool_id", "name", "section", "panel_section_name", "description", "help")
+    )
+    if analysis_type != "bulk_rnaseq_count_matrix":
+        return 0.0
+    score = 0.0
+    if "deseq2" in haystack:
+        score += 1.0
+    if "count matrix" in haystack or "count_matrix" in haystack:
+        score += 0.3
+    if "rna" in haystack:
+        score += 0.2
+    if "proteomics" in haystack or "protein expression" in haystack:
+        score -= 1.0
+    return score
+
+
+def _safe_filename(value: str) -> str:
+    return "".join(char if char.isalnum() or char in {"-", "_"} else "_" for char in value)[-80:] or "tool"
 
 
 def _dedupe_workflow_summaries(summaries: list[dict[str, Any]]) -> list[dict[str, Any]]:

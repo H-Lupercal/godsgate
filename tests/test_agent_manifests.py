@@ -20,6 +20,9 @@ class AgentManifestTests(unittest.TestCase):
         tool_names = {tool["name"] for tool in hermes_manifest["tools"]}
         self.assertIn("run_blast", tool_names)
         self.assertIn("annotate_domains", tool_names)
+        self.assertIn("discover_galaxy_capabilities", tool_names)
+        self.assertIn("plan_galaxy_execution", tool_names)
+        self.assertIn("validate_galaxy_capability_plan", tool_names)
 
 
 if __name__ == "__main__":

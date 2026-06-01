@@ -1,6 +1,7 @@
 from bioagent.research.claims import build_claims_matrix, write_claim_outputs
 from bioagent.research.citations import build_citations, write_citation_outputs
 from bioagent.research.execution import build_intent_profile
+from bioagent.research.intent_contract import ManuscriptIntentContract, parse_hermes_intent_contract
 from bioagent.research.literature_review import summarize_sources
 from bioagent.research.methods_planner import decide_pipeline_need
 from bioagent.research.novelty import build_novelty_claims, novelty_claim_records, write_novelty_outputs
@@ -18,7 +19,9 @@ __all__ = [
     "build_novelty_claims",
     "build_research_plan",
     "decide_pipeline_need",
+    "ManuscriptIntentContract",
     "novelty_claim_records",
+    "parse_hermes_intent_contract",
     "rank_sources",
     "summarize_sources",
     "write_citation_outputs",

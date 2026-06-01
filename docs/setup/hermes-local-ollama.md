@@ -4,7 +4,7 @@ Godsgate does not run on Ollama directly. The supported architecture is:
 
 - Hermes runs on your local Ollama/Qwen model.
 - Hermes orchestrates Godsgate workflows and tool calls.
-- Godsgate may call the Hermes inference helper service for structured function inference.
+- Godsgate requires the Hermes inference helper service for manuscript intent classification in paper-producing workflows, and may also call it for structured function inference.
 
 ## Required checks
 

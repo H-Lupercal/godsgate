@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 import tempfile
 import unittest
@@ -8,6 +9,7 @@ from pathlib import Path
 from bioagent.config import Settings
 from bioagent.controller import AutonomousBioPipeline
 from bioagent.data_acquisition import PublicDatasetAcquisitionService, candidate_from_source_record
+from bioagent.data_acquisition.service import DataAcquisitionError
 from bioagent.models import SourceRecord
 from bioagent.tools.registry import build_tool_registry
 
@@ -42,6 +44,51 @@ class DataAcquisitionTests(unittest.TestCase):
             self.assertIn("stress_1\tstress", sample_sheet)
             self.assertEqual(staged.source_candidate.source, "direct_url")
             self.assertTrue(staged.downloads)
+
+    def test_gzipped_count_matrix_is_decompressed_staged_and_validated(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            root = Path(tempdir)
+            matrix = root / "GSE191334_SCC_Counts.txt.gz"
+            with gzip.open(matrix, "wt", encoding="utf-8") as handle:
+                handle.write(
+                    "gene_id\tnormal_1\tnormal_2\ttumor_1\ttumor_2\n"
+                    "GeneA\t10\t12\t30\t28\n"
+                    "GeneB\t40\t42\t8\t10\n"
+                )
+            settings = Settings()
+            settings.dataset_acquisition.cache_dir = str(root / "cache")
+            service = PublicDatasetAcquisitionService(settings)
+
+            candidates = service.discover(
+                "GSE191334 bulk RNA-seq count matrix",
+                analysis_subtype="bulk_rnaseq_count_matrix",
+                runtime_options={"data_url": matrix.as_uri()},
+            )
+            staged = service.stage(candidates[0].candidate_id, "bulk_rnaseq_count_matrix", root / "run")
+
+            staged_matrix = Path(staged.input_files["count_matrix"])
+            self.assertEqual(staged_matrix.suffix, ".txt")
+            self.assertIn("GeneA\t10\t12", staged_matrix.read_text(encoding="utf-8"))
+            self.assertTrue(Path(staged.input_files["sample_sheet"]).is_file())
+            self.assertTrue(any(download.get("decompressed") for download in staged.downloads))
+
+    def test_bulk_rnaseq_staging_rejects_non_integer_or_negative_expression_tables(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            root = Path(tempdir)
+            tpm_table = root / "normalized_tpm.tsv"
+            tpm_table.write_text("gene_id\tcontrol_1\ttreated_1\nGeneA\t1.5\t-0.2\nGeneB\t3.1\t4.4\n", encoding="utf-8")
+            settings = Settings()
+            settings.dataset_acquisition.cache_dir = str(root / "cache")
+            service = PublicDatasetAcquisitionService(settings)
+
+            candidates = service.discover(
+                "TPM table for bulk RNA-seq",
+                analysis_subtype="bulk_rnaseq_count_matrix",
+                runtime_options={"data_url": tpm_table.as_uri()},
+            )
+
+            with self.assertRaisesRegex(DataAcquisitionError, "raw integer count matrix"):
+                service.stage(candidates[0].candidate_id, "bulk_rnaseq_count_matrix", root / "run")
 
     def test_placeholder_source_record_is_not_a_valid_dataset_candidate(self) -> None:
         placeholder = SourceRecord(

@@ -3,8 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 import csv
 import json
+import re
 
 from bioagent.models import ClaimRecord, ResearchPlan, SourceRecord, to_jsonable
+from bioagent.research.evidence_contract import EvidenceContract
 from bioagent.research.source_quality import source_is_resolved
 
 
@@ -15,7 +17,7 @@ def build_claims_matrix(
     pipeline_used: bool,
     analysis_summary: dict[str, object] | None = None,
 ) -> list[ClaimRecord]:
-    resolved_sources = [source for source in sources if source_is_resolved(source)]
+    resolved_sources = [source for source in sources if source_is_resolved(source) and _source_has_topic_role(source)]
     literature_sources = [source for source in resolved_sources if source.source_type in {"paper", "preprint", "website"}][:4]
     database_sources = [source for source in resolved_sources if source.source_type == "database"][:6]
     curated_db_sources = [source for source in database_sources if source.evidence_level in {"curated", "peer_reviewed", "reference"}][:4]
@@ -101,6 +103,48 @@ def build_claims_matrix(
         )
     )
     return claims
+
+
+def claim_source_alignment_missing(claim: ClaimRecord, source: SourceRecord, evidence_contract: EvidenceContract) -> bool:
+    claim_terms = _claim_topic_terms(claim.claim, evidence_contract)
+    if not claim_terms:
+        return False
+    source_terms = set(str(term) for term in list((source.metadata or {}).get("matched_topic_facets", []) or []))
+    if not source_terms:
+        source_terms = _source_text_terms(source)
+    return not bool(claim_terms & source_terms)
+
+
+def _source_has_topic_role(source: SourceRecord) -> bool:
+    metadata = dict(source.metadata or {})
+    if metadata.get("covered_evidence_roles"):
+        return True
+    if "covered_evidence_roles" not in metadata:
+        return True
+    return False
+
+
+def _claim_topic_terms(claim: str, evidence_contract: EvidenceContract) -> set[str]:
+    contract_terms = set(evidence_contract.required_terms)
+    return {term for term in _terms(claim) if term in contract_terms}
+
+
+def _source_text_terms(source: SourceRecord) -> set[str]:
+    metadata = dict(source.metadata or {})
+    text = " ".join([source.title, source.notes, str(metadata.get("abstract", "")), str(metadata.get("evidence_snippet", ""))])
+    return set(_terms(text))
+
+
+def _terms(value: str) -> list[str]:
+    terms: list[str] = []
+    for token in re.findall(r"[A-Za-z0-9]+", value):
+        lowered = token.lower()
+        if len(lowered) < 3:
+            continue
+        if len(lowered) > 4 and lowered.endswith("s") and not lowered.endswith(("ss", "sis", "ous", "us")):
+            lowered = lowered[:-1]
+        terms.append(lowered)
+    return terms
 
 
 def write_claim_outputs(output_dir: str | Path, claims: list[ClaimRecord]) -> dict[str, str]:

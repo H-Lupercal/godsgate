@@ -53,6 +53,54 @@ class RunAuditTests(unittest.TestCase):
             self.assertIn("example_issue", text)
             self.assertIn("outputs/run-1", text)
 
+    def test_audit_classifies_expected_historical_and_actionable_failures(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            root = Path(tempdir)
+            expected = root / "expected-hermes-offline"
+            historical = root / "historical-scaffold-leak"
+            actionable = root / "current-galaxy-blocker"
+            for run_dir in (expected, historical, actionable):
+                (run_dir / "quality_checks").mkdir(parents=True)
+                (run_dir / "analysis").mkdir()
+                (run_dir / "state.json").write_text(json.dumps({"run_id": run_dir.name, "context": {"research_plan": {}}}), encoding="utf-8")
+                (run_dir / "quality_checks" / "submission_readiness.json").write_text(
+                    json.dumps({"submission_ready": False, "blocking_checks": [], "blocking_reasons": []}),
+                    encoding="utf-8",
+                )
+
+            (expected / "final_research_paper.md").write_text("# Preprint Readiness Blocked\n", encoding="utf-8")
+            (expected / "analysis" / "execution_summary.json").write_text(
+                json.dumps({"preprint_ready": False, "blocking_issues": ["hermes_unavailable"]}),
+                encoding="utf-8",
+            )
+            (historical / "final_research_paper.md").write_text(
+                "# Old Manuscript\n\nRequired evidence:\n- leaked scaffold marker\n",
+                encoding="utf-8",
+            )
+            (historical / "analysis" / "execution_summary.json").write_text(
+                json.dumps({"preprint_ready": False, "blocking_issues": []}),
+                encoding="utf-8",
+            )
+            (actionable / "final_research_paper.md").write_text("# Preprint Readiness Blocked\n", encoding="utf-8")
+            (actionable / "analysis" / "execution_summary.json").write_text(
+                json.dumps(
+                    {
+                        "preprint_ready": False,
+                        "blocking_issues": [
+                            "No supported executable tool mapping is configured yet for the 'singlecell' non-sequence branch on Galaxy server 'base'."
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            report = audit_roots([root])
+
+        classifications = report["failure_classification"]
+        self.assertEqual(classifications["expected_not_godsgate_bug"]["count"], 1)
+        self.assertEqual(classifications["historical_fixed_or_stale_artifact"]["count"], 1)
+        self.assertEqual(classifications["still_actionable"]["count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

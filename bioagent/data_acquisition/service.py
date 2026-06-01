@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 import csv
+import gzip
 import hashlib
 import json
 import re
@@ -41,6 +42,13 @@ SUPPORTED_EXTENSIONS = {
     ".jpeg",
     ".tif",
     ".tiff",
+}
+SUPPORTED_GZIP_INNER_EXTENSIONS = {
+    ".csv",
+    ".tsv",
+    ".txt",
+    ".tabular",
+    ".mtx",
 }
 
 
@@ -182,6 +190,8 @@ class PublicDatasetAcquisitionService:
         if analysis_subtype in {"bulk_rnaseq_count_matrix", "singlecell_count_matrix"}:
             if "count_matrix" not in input_files:
                 raise DataAcquisitionError("staged files did not include a count matrix")
+            if analysis_subtype == "bulk_rnaseq_count_matrix":
+                _validate_raw_integer_count_matrix(Path(input_files["count_matrix"]))
             if "sample_sheet" not in input_files:
                 sample_sheet = files_dir / "sample_sheet.tsv"
                 _infer_sample_sheet(Path(input_files["count_matrix"]), sample_sheet)
@@ -216,8 +226,13 @@ class PublicDatasetAcquisitionService:
     def _download_hint(self, url: str, files_dir: Path, role: str) -> tuple[Path, dict[str, Any]]:
         parsed = urllib.parse.urlparse(url)
         source_name = Path(urllib.parse.unquote(parsed.path)).name or f"{role}.dat"
-        suffix = Path(source_name).suffix.lower()
-        if suffix and suffix not in SUPPORTED_EXTENSIONS:
+        suffix = _source_extension(source_name)
+        compressed = suffix.endswith(".gz")
+        if compressed:
+            inner_suffix = Path(source_name.removesuffix(".gz")).suffix.lower()
+            if inner_suffix not in SUPPORTED_GZIP_INNER_EXTENSIONS:
+                raise DataAcquisitionError(f"unsupported compressed public data file extension '{suffix}'")
+        elif suffix and suffix not in SUPPORTED_EXTENSIONS:
             raise DataAcquisitionError(f"unsupported public data file extension '{suffix}'")
         destination = _unique_path(files_dir / source_name)
         max_bytes = int(self.settings.dataset_acquisition.max_download_bytes)
@@ -232,6 +247,10 @@ class PublicDatasetAcquisitionService:
             self._download_http(url, destination, max_bytes)
         else:
             raise DataAcquisitionError(f"unsupported or disabled public data URL: {url}")
+        compressed_destination = destination
+        if compressed:
+            destination = _unique_path(compressed_destination.with_suffix(""))
+            _decompress_gzip(compressed_destination, destination, max_bytes)
         return destination, {
             "role": role,
             "url": url,
@@ -239,6 +258,16 @@ class PublicDatasetAcquisitionService:
             "size_bytes": destination.stat().st_size,
             "sha256": _sha256(destination),
             "generated": False,
+            "decompressed": compressed,
+            **(
+                {
+                    "compressed_path": str(compressed_destination),
+                    "compressed_size_bytes": compressed_destination.stat().st_size,
+                    "compressed_sha256": _sha256(compressed_destination),
+                }
+                if compressed
+                else {}
+            ),
         }
 
     def _download_http(self, url: str, destination: Path, max_bytes: int) -> None:
@@ -418,6 +447,28 @@ def _write_json(path: Path, payload: Any) -> None:
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
+def _source_extension(source_name: str) -> str:
+    suffixes = [suffix.lower() for suffix in Path(source_name).suffixes]
+    if not suffixes:
+        return ""
+    if suffixes[-1] == ".gz" and len(suffixes) >= 2:
+        return "".join(suffixes[-2:])
+    return suffixes[-1]
+
+
+def _decompress_gzip(source: Path, destination: Path, max_bytes: int) -> None:
+    total = 0
+    with gzip.open(source, "rb") as input_handle, destination.open("wb") as output_handle:
+        while True:
+            chunk = input_handle.read(1024 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise DataAcquisitionError(f"decompressed file exceeds max_download_bytes: {source}")
+            output_handle.write(chunk)
+
+
 def _unique_path(path: Path) -> Path:
     if not path.exists():
         return path
@@ -443,6 +494,35 @@ def _read_header(path: Path) -> list[str]:
         sample = handle.readline()
     delimiter = "\t" if sample.count("\t") >= sample.count(",") else ","
     return next(csv.reader([sample], delimiter=delimiter))
+
+
+def _validate_raw_integer_count_matrix(path: Path, *, max_rows: int = 200) -> None:
+    with path.open("r", encoding="utf-8", newline="") as handle:
+        first_line = handle.readline()
+        if not first_line:
+            raise DataAcquisitionError("bulk RNA-seq input is not a raw integer count matrix: file is empty")
+        delimiter = "\t" if first_line.count("\t") >= first_line.count(",") else ","
+        header = next(csv.reader([first_line], delimiter=delimiter))
+        sample_columns = [item.strip() for item in header[1:] if item.strip()]
+        if len(sample_columns) < 2:
+            raise DataAcquisitionError("bulk RNA-seq input is not a raw integer count matrix: fewer than two sample columns")
+        checked_rows = 0
+        reader = csv.reader(handle, delimiter=delimiter)
+        for row in reader:
+            if not row or not any(cell.strip() for cell in row):
+                continue
+            checked_rows += 1
+            values = row[1 : len(sample_columns) + 1]
+            if len(values) < len(sample_columns):
+                raise DataAcquisitionError("bulk RNA-seq input is not a raw integer count matrix: row has missing sample values")
+            for value in values:
+                normalized = value.strip()
+                if not re.fullmatch(r"\d+", normalized):
+                    raise DataAcquisitionError("bulk RNA-seq input is not a raw integer count matrix: values must be non-negative integers")
+            if checked_rows >= max_rows:
+                break
+        if checked_rows == 0:
+            raise DataAcquisitionError("bulk RNA-seq input is not a raw integer count matrix: no data rows found")
 
 
 def _infer_sample_sheet(count_matrix: Path, destination: Path) -> None:

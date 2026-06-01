@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import json
 import re
 
 from bioagent.agent.hermes import HermesAdapter
@@ -10,12 +11,17 @@ from bioagent.agent.openclaw import OpenClawAdapter
 from bioagent.config import Settings
 from bioagent.data_acquisition import PublicDatasetAcquisitionService
 from bioagent.databases import build_database_service
+from bioagent.galaxy_capabilities import (
+    discover_galaxy_capabilities as discover_galaxy_capability_candidates,
+    plan_galaxy_execution as build_galaxy_execution_plan,
+    validate_galaxy_capability_plan as validate_galaxy_capability_plan_payload,
+)
 from bioagent.galaxy_workflows import GalaxyWorkflowRegistry
 from bioagent.integrations.alignment import AlignmentController
 from bioagent.integrations.blast import BlastPrerequisiteError
 from bioagent.integrations.galaxy import GalaxyIntegrationError, GalaxyJobHandle, GalaxyService, GalaxyWorkflowReviewRequired
 from bioagent.models import BlastHit, DomainAnnotation, FunctionHypothesis, SequenceRecord, SequenceType
-from bioagent.pipeline.galaxy_contracts import contract_summary
+from bioagent.pipeline.galaxy_contracts import contract_summary, load_dynamic_galaxy_contract
 from bioagent.pipeline.galaxy_outputs import normalize_dynamic_galaxy_outputs
 from bioagent.pipeline.domains import DomainAnnotator
 from bioagent.pipeline.homology import HomologySearchEngine
@@ -209,6 +215,70 @@ class AutonomousBioPipeline:
             "candidates": candidates,
         }
 
+    def discover_galaxy_capabilities(self, analysis_subtype: str, topic: str | None = None, galaxy_server: str | None = None) -> dict[str, object]:
+        server_name, client = self.galaxy.client_for(requested=galaxy_server)
+        candidates = discover_galaxy_capability_candidates(client, analysis_subtype)
+        return {
+            "server_name": server_name,
+            "analysis_subtype": analysis_subtype,
+            "topic": topic,
+            "candidate_count": len(candidates),
+            "candidates": [candidate.to_dict() for candidate in candidates],
+        }
+
+    def plan_galaxy_execution(
+        self,
+        topic: str,
+        analysis_subtype: str,
+        runtime_options: dict[str, object] | None = None,
+        galaxy_server: str | None = None,
+    ) -> dict[str, object]:
+        server_name, client = self.galaxy.client_for(requested=galaxy_server, runtime_options=runtime_options)
+        try:
+            contract = load_dynamic_galaxy_contract(
+                topic=topic,
+                runtime_options=runtime_options,
+                scientific_goal="general_genomics",
+                analysis_subtype=analysis_subtype,
+            )
+        except Exception as exc:
+            return {
+                "server_name": server_name,
+                "analysis_subtype": analysis_subtype,
+                "topic": topic,
+                "plan": {
+                    "execution_kind": "blocked",
+                    "capability_id": "",
+                    "confidence": 0.0,
+                    "reason": str(exc),
+                    "input_bindings": {},
+                    "parameter_bindings": {},
+                    "output_expectations": {},
+                    "auto_run_eligible": False,
+                    "review_required": False,
+                    "blocking_issues": ["contract_unavailable"],
+                    "metadata": {},
+                },
+            }
+        candidates = discover_galaxy_capability_candidates(client, analysis_subtype)
+        plan = build_galaxy_execution_plan(
+            analysis_subtype=analysis_subtype,
+            contract=contract,
+            candidates=candidates,
+            policy={"allow_high_confidence_tools": True},
+        )
+        return {
+            "server_name": server_name,
+            "analysis_subtype": analysis_subtype,
+            "topic": topic,
+            "contract_summary": contract_summary(contract),
+            "candidate_count": len(candidates),
+            "plan": plan.to_dict(),
+        }
+
+    def validate_galaxy_capability_plan(self, plan: dict[str, object]) -> dict[str, object]:
+        return validate_galaxy_capability_plan_payload(plan)
+
     def validate_galaxy_workflow_registry(self, analysis_subtype: str | None = None, galaxy_server: str | None = None) -> dict[str, object]:
         server_name, client = self.galaxy.client_for(requested=galaxy_server)
         return self.workflow_registry.validate(client=client, server_name=server_name, analysis_subtype=analysis_subtype)
@@ -393,6 +463,9 @@ class AutonomousBioPipeline:
         scientific_goal = str(contract.get("scientific_goal", "general_genomics")).strip() or "general_genomics"
         workflow_mapping = dict(client.settings.workflow_mappings.get(analysis_subtype, {}) or {})
         workflow_artifact_dir = Path(output_dir).parent / "galaxy_workflows"
+        capability_artifact_dir = Path(output_dir).parent / "galaxy_capabilities"
+        discovered_candidates: list[dict[str, object]] = []
+        registry_validation: dict[str, object] = {}
         try:
             discovered_candidates = client.discover_workflow_candidates(analysis_subtype)
             registry_entries = [
@@ -431,24 +504,7 @@ class AutonomousBioPipeline:
                 selected_workflow=workflow_resolution,
                 registry_validation=registry_validation,
             )
-            if workflow_resolution.get("selection_mode") == "workflow_review_required":
-                review_payload = _workflow_review_payload(
-                    workflow_resolution,
-                    server_name=server_name,
-                    analysis_subtype=analysis_subtype,
-                    config_path=self.settings.galaxy_workflow_registry.workflow_registry_path,
-                )
-                _write_galaxy_workflow_artifacts(
-                    workflow_artifact_dir,
-                    candidates=discovered_candidates,
-                    selected_workflow=workflow_resolution,
-                    registry_validation=registry_validation,
-                    review_required=review_payload,
-                )
-                raise GalaxyWorkflowReviewRequired(review_payload)
         except Exception as exc:
-            if isinstance(exc, GalaxyWorkflowReviewRequired):
-                raise
             workflow_resolution = {
                 "selection_mode": "fallback_configured_mapping",
                 "selected_workflow_id": str(workflow_mapping.get("workflow_id", "")).strip(),
@@ -472,32 +528,117 @@ class AutonomousBioPipeline:
                     "error": str(exc),
                 },
             )
-        selected_candidate = dict(workflow_resolution.get("selected_candidate") or {})
-        if (
-            not bool(self.settings.galaxy_workflow_registry.allow_trusted_imports)
-            and bool(selected_candidate.get("requires_import") or selected_candidate.get("importable"))
-        ):
-            raise GalaxyIntegrationError("Trusted Galaxy workflow imports are disabled by galaxy_workflow_registry.allow_trusted_imports.")
-        handle = client.submit_workflow_run(
-            analysis_type=analysis_subtype,
-            input_paths=dict(contract.get("input_files", {}) or {}),
-            output_dir=output_dir,
-            history_name=history_name,
-            parameters={
-                "analysis_subtype": analysis_subtype,
-                "contract_summary": contract_summary(contract),
-                "contrasts": list(contract.get("contrasts", []) or []),
-                "gene_identifier_type": str(contract.get("gene_identifier_type", "unknown")),
-            },
+        if workflow_resolution.get("selected_workflow_id") and not workflow_resolution.get("input_role_mapping"):
+            workflow_resolution["input_role_mapping"] = dict(workflow_mapping.get("input_roles", {}) or {})
+        if workflow_resolution.get("selected_workflow_id") and not workflow_resolution.get("output_role_mapping"):
+            workflow_resolution["output_role_mapping"] = dict(workflow_mapping.get("output_roles", {}) or {})
+
+        try:
+            capability_candidates = discover_galaxy_capability_candidates(client, analysis_subtype)
+        except Exception:
+            capability_candidates = []
+        capability_plan = build_galaxy_execution_plan(
+            analysis_subtype=analysis_subtype,
+            contract=contract,
+            candidates=capability_candidates,
+            policy={"allow_high_confidence_tools": True},
             workflow_resolution=workflow_resolution,
         )
-        handle = client.wait_for_completion(handle)
-        downloaded_outputs = client.collect_workflow_outputs(
-            handle,
-            analysis_type=analysis_subtype,
-            destination_dir=output_dir,
-            workflow_resolution=workflow_resolution,
+        _write_galaxy_capability_artifacts(
+            capability_artifact_dir,
+            candidates=[candidate.to_dict() for candidate in capability_candidates],
+            selected_plan=capability_plan.to_dict(),
         )
+
+        if capability_plan.review_required:
+            review_payload = _capability_review_payload(
+                capability_plan.to_dict(),
+                workflow_resolution,
+                server_name=server_name,
+                analysis_subtype=analysis_subtype,
+                config_path=self.settings.galaxy_workflow_registry.workflow_registry_path,
+            )
+            _write_galaxy_capability_artifacts(
+                capability_artifact_dir,
+                candidates=[candidate.to_dict() for candidate in capability_candidates],
+                selected_plan=capability_plan.to_dict(),
+                review_required=review_payload,
+            )
+            if "workflow_review_required" in capability_plan.blocking_issues:
+                _write_galaxy_workflow_artifacts(
+                    workflow_artifact_dir,
+                    candidates=discovered_candidates,
+                    selected_workflow=workflow_resolution,
+                    registry_validation=registry_validation,
+                    review_required=review_payload,
+                )
+            raise GalaxyWorkflowReviewRequired(review_payload)
+        if not capability_plan.auto_run_eligible:
+            _write_galaxy_capability_artifacts(
+                capability_artifact_dir,
+                candidates=[candidate.to_dict() for candidate in capability_candidates],
+                selected_plan=capability_plan.to_dict(),
+                blocking_payload={
+                    "message": capability_plan.reason,
+                    "blocking_issues": list(capability_plan.blocking_issues),
+                    "analysis_subtype": analysis_subtype,
+                    "server_name": server_name,
+                },
+            )
+            raise GalaxyIntegrationError(capability_plan.reason or "No safe Galaxy capability execution plan is available.")
+
+        downloaded_outputs: dict[str, str]
+        if capability_plan.execution_kind == "workflow":
+            planned_resolution = dict(capability_plan.metadata.get("workflow_resolution", {}) or workflow_resolution)
+            if capability_plan.input_bindings:
+                planned_resolution["input_role_mapping"] = dict(capability_plan.input_bindings)
+            if capability_plan.output_expectations:
+                planned_resolution["output_role_mapping"] = dict(capability_plan.output_expectations)
+            selected_candidate = dict(planned_resolution.get("selected_candidate") or {})
+            if (
+                not bool(self.settings.galaxy_workflow_registry.allow_trusted_imports)
+                and bool(selected_candidate.get("requires_import") or selected_candidate.get("importable"))
+            ):
+                raise GalaxyIntegrationError("Trusted Galaxy workflow imports are disabled by galaxy_workflow_registry.allow_trusted_imports.")
+            workflow_resolution = planned_resolution
+            handle = client.submit_workflow_run(
+                analysis_type=analysis_subtype,
+                input_paths=dict(contract.get("input_files", {}) or {}),
+                output_dir=output_dir,
+                history_name=history_name,
+                parameters={
+                    "analysis_subtype": analysis_subtype,
+                    "contract_summary": contract_summary(contract),
+                    "contrasts": list(contract.get("contrasts", []) or []),
+                    "gene_identifier_type": str(contract.get("gene_identifier_type", "unknown")),
+                },
+                workflow_resolution=workflow_resolution,
+            )
+            handle = client.wait_for_completion(handle)
+            downloaded_outputs = client.collect_workflow_outputs(
+                handle,
+                analysis_type=analysis_subtype,
+                destination_dir=output_dir,
+                workflow_resolution=workflow_resolution,
+            )
+        elif capability_plan.execution_kind == "tool":
+            handle = client.submit_tool_run(
+                tool_id=capability_plan.capability_id,
+                input_paths=dict(contract.get("input_files", {}) or {}),
+                input_bindings={str(key): str(value) for key, value in capability_plan.input_bindings.items()},
+                parameter_bindings=capability_plan.parameter_bindings,
+                output_dir=output_dir,
+                history_name=history_name,
+            )
+            handle = client.wait_for_completion(handle)
+            downloaded_outputs = client.collect_tool_outputs(
+                handle,
+                destination_dir=output_dir,
+                output_expectations=capability_plan.output_expectations,
+            )
+        else:
+            raise GalaxyIntegrationError(capability_plan.reason or "No safe Galaxy capability execution plan is available.")
+
         analysis_summary = normalize_dynamic_galaxy_outputs(
             contract,
             output_dir=Path(output_dir).parent,
@@ -515,6 +656,9 @@ class AutonomousBioPipeline:
                 "fallback_reason": workflow_resolution.get("fallback_reason"),
                 "input_role_mapping": workflow_resolution.get("input_role_mapping", {}),
                 "output_role_mapping": workflow_resolution.get("output_role_mapping", {}),
+                "capability_plan": capability_plan.to_dict(),
+                "capability_execution_kind": capability_plan.execution_kind,
+                "capability_id": capability_plan.capability_id,
                 "data_acquisition": dict((runtime_options or {}).get("data_acquisition", {}) or {}),
             },
             downloaded_outputs=downloaded_outputs,
@@ -531,6 +675,7 @@ class AutonomousBioPipeline:
             "metadata": handle.metadata or {},
             "downloaded_outputs": downloaded_outputs,
             "workflow_resolution": workflow_resolution,
+            "capability_plan": capability_plan.to_dict(),
             "analysis_summary": analysis_summary,
         }
 
@@ -650,6 +795,25 @@ def _write_galaxy_workflow_artifacts(
         (artifact_dir / "workflow_review_required.json").write_text(json.dumps(review_required, indent=2), encoding="utf-8")
 
 
+def _write_galaxy_capability_artifacts(
+    artifact_dir: Path,
+    *,
+    candidates: list[dict[str, object]],
+    selected_plan: dict[str, object],
+    review_required: dict[str, object] | None = None,
+    blocking_payload: dict[str, object] | None = None,
+) -> None:
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    (artifact_dir / "candidates.json").write_text(json.dumps(candidates, indent=2), encoding="utf-8")
+    (artifact_dir / "selected_plan.json").write_text(json.dumps(selected_plan, indent=2), encoding="utf-8")
+    (artifact_dir / "input_bindings.json").write_text(json.dumps(dict(selected_plan.get("input_bindings", {}) or {}), indent=2), encoding="utf-8")
+    (artifact_dir / "parameter_bindings.json").write_text(json.dumps(dict(selected_plan.get("parameter_bindings", {}) or {}), indent=2), encoding="utf-8")
+    if review_required is not None:
+        (artifact_dir / "review_required.json").write_text(json.dumps(review_required, indent=2), encoding="utf-8")
+    if blocking_payload is not None:
+        (artifact_dir / "blocking_issues.json").write_text(json.dumps(blocking_payload, indent=2), encoding="utf-8")
+
+
 def _workflow_review_payload(
     workflow_resolution: dict[str, object],
     *,
@@ -672,4 +836,29 @@ def _workflow_review_payload(
         "workflow_candidates_considered": list(workflow_resolution.get("workflow_candidates_considered", []) or []),
         "promotion_command": promotion_command,
         "blocking_issue": "workflow_review_required",
+    }
+
+
+def _capability_review_payload(
+    capability_plan: dict[str, object],
+    workflow_resolution: dict[str, object],
+    *,
+    server_name: str,
+    analysis_subtype: str,
+    config_path: str,
+) -> dict[str, object]:
+    if "workflow_review_required" in list(capability_plan.get("blocking_issues", []) or []):
+        return _workflow_review_payload(
+            workflow_resolution,
+            server_name=server_name,
+            analysis_subtype=analysis_subtype,
+            config_path=config_path,
+        )
+    return {
+        "message": "Galaxy capability review is required before auto-run.",
+        "server_name": server_name,
+        "analysis_subtype": analysis_subtype,
+        "registry_path": config_path,
+        "selected_plan": capability_plan,
+        "blocking_issue": "tool_review_required",
     }

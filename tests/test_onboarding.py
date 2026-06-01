@@ -40,6 +40,27 @@ class OnboardingTests(unittest.TestCase):
             self.assertNotIn("--agent openclaw", " ".join(quickstart["suggested_commands"]))
             self.assertIn("convergence", doctor["workflow"]["steps"])
 
+    def test_doctor_marks_unavailable_hermes_as_required_infrastructure(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            config_path = Path(tempdir) / "configs" / "system.toml"
+            initialize_workspace(config_path)
+
+            original_probe = validation.HermesInferenceClient.readiness_probe
+            validation.HermesInferenceClient.readiness_probe = lambda self: {  # type: ignore[method-assign]
+                "ok": False,
+                "detail": "Hermes offline for test.",
+            }
+            try:
+                doctor = doctor_report(config_path)
+            finally:
+                validation.HermesInferenceClient.readiness_probe = original_probe
+
+            checks = {item["name"]: item for item in doctor["environment"]["checks"]}
+            hermes_check = checks["hermes_inference"]
+            self.assertEqual(hermes_check["status"], "failed")
+            self.assertTrue(hermes_check["required"])
+            self.assertEqual(doctor["environment"]["summary"]["failed"], 1)
+
     def test_generated_settings_and_cli_defaults_use_hermes(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
             config_path = Path(tempdir) / "configs" / "system.toml"

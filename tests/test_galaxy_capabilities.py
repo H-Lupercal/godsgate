@@ -1,0 +1,194 @@
+from __future__ import annotations
+
+import unittest
+
+from bioagent.galaxy_capabilities import (
+    GalaxyCapabilityCandidate,
+    discover_galaxy_capabilities,
+    plan_galaxy_execution,
+)
+
+
+class _FakeGalaxyClient:
+    def discover_workflow_candidates(self, analysis_type: str) -> list[dict[str, object]]:
+        return [
+            {
+                "id": "wf-1",
+                "name": "Bulk RNA-seq differential expression",
+                "source": "published",
+                "owner": "iwc",
+                "published": True,
+                "importable": True,
+                "requires_import": True,
+                "input_steps": [{"id": "0", "label": "count matrix"}, {"id": "1", "label": "sample sheet"}],
+            }
+        ]
+
+    def discover_tool_candidates(self, analysis_type: str) -> list[dict[str, object]]:
+        return [
+            {
+                "id": "toolshed.g2.bx.psu.edu/repos/iuc/deseq2/deseq2/2.11.40.8",
+                "name": "DESeq2",
+                "section": "RNA Analysis",
+                "description": "Differential expression from count matrix",
+                "inputs": {"count_matrix": {"type": "data"}, "sample_sheet": {"type": "data"}},
+            },
+            {
+                "id": "proteomics_expression",
+                "name": "Protein expression profiler",
+                "section": "Proteomics",
+                "description": "Expression is a shared word but this is not RNA-seq.",
+                "inputs": {"mzml": {"type": "data"}},
+            },
+        ]
+
+
+class GalaxyCapabilityTests(unittest.TestCase):
+    def test_workflow_and_tool_candidates_share_execution_fields(self) -> None:
+        workflow = GalaxyCapabilityCandidate.from_workflow(
+            workflow_id="wf-1",
+            name="RNA-seq workflow",
+            source="published",
+            owner="iwc",
+            input_steps=[{"id": "0", "label": "count matrix"}],
+            missing_tools=[],
+            published=True,
+            importable=True,
+            requires_import=True,
+        )
+        tool = GalaxyCapabilityCandidate.from_tool(
+            tool_id="toolshed.g2.bx.psu.edu/repos/iuc/deseq2/deseq2/2.11.40.8",
+            name="DESeq2",
+            section="RNA Analysis",
+            description="Differential expression from count matrix",
+            inputs={"count_matrix": {"type": "data"}, "factor": {"type": "text"}},
+        )
+
+        self.assertEqual(workflow.capability_type, "workflow")
+        self.assertEqual(workflow.capability_id, "wf-1")
+        self.assertTrue(workflow.runnable)
+        self.assertEqual(tool.capability_type, "tool")
+        self.assertTrue(tool.capability_id.endswith("/deseq2/2.11.40.8"))
+        self.assertTrue(tool.runnable)
+
+    def test_discovery_combines_workflows_and_filters_false_positive_tools(self) -> None:
+        candidates = discover_galaxy_capabilities(_FakeGalaxyClient(), "bulk_rnaseq_count_matrix")
+
+        ids = {candidate.capability_id for candidate in candidates}
+        types = {candidate.capability_type for candidate in candidates}
+
+        self.assertEqual(types, {"workflow", "tool"})
+        self.assertIn("wf-1", ids)
+        self.assertIn("toolshed.g2.bx.psu.edu/repos/iuc/deseq2/deseq2/2.11.40.8", ids)
+        self.assertNotIn("proteomics_expression", ids)
+
+    def test_planner_prefers_trusted_workflow_over_supported_tool(self) -> None:
+        plan = plan_galaxy_execution(
+            analysis_subtype="bulk_rnaseq_count_matrix",
+            contract={"input_files": {"count_matrix": "/tmp/counts.tsv", "sample_sheet": "/tmp/samples.tsv"}},
+            candidates=[
+                GalaxyCapabilityCandidate.from_workflow(
+                    workflow_id="trusted-wf",
+                    name="Trusted bulk RNA-seq workflow",
+                    source="registry",
+                    input_steps=[{"id": "0", "label": "count matrix"}, {"id": "1", "label": "sample sheet"}],
+                    metadata={
+                        "selection_mode": "registry_trusted",
+                        "input_role_mapping": {"count_matrix": "0", "sample_sheet": "1"},
+                        "output_role_mapping": {"differential_expression": "de_results"},
+                        "inputs_by": "step_id",
+                    },
+                ),
+                GalaxyCapabilityCandidate.from_tool(
+                    tool_id="deseq2",
+                    name="DESeq2",
+                    section="RNA Analysis",
+                    description="Differential expression from count matrix",
+                    inputs={"count_matrix": {"type": "data"}, "sample_sheet": {"type": "data"}},
+                ),
+            ],
+            policy={"allow_high_confidence_tools": True},
+        )
+
+        self.assertEqual(plan.execution_kind, "workflow")
+        self.assertEqual(plan.capability_id, "trusted-wf")
+        self.assertTrue(plan.auto_run_eligible)
+        self.assertEqual(plan.input_bindings, {"count_matrix": "0", "sample_sheet": "1"})
+
+    def test_planner_uses_deseq2_tool_when_no_workflow_can_auto_run(self) -> None:
+        plan = plan_galaxy_execution(
+            analysis_subtype="bulk_rnaseq_count_matrix",
+            contract={
+                "input_files": {"count_matrix": "/tmp/counts.tsv", "sample_sheet": "/tmp/samples.tsv"},
+                "contrasts": [{"condition_a": "control", "condition_b": "stress", "name": "stress_vs_control"}],
+            },
+            candidates=[
+                GalaxyCapabilityCandidate.from_workflow(
+                    workflow_id="vague-wf",
+                    name="Expression workflow",
+                    source="published",
+                    input_steps=[{"id": "0", "label": "expression data"}],
+                    published=True,
+                    importable=True,
+                    requires_import=True,
+                    metadata={"selection_mode": "workflow_review_required"},
+                ),
+                GalaxyCapabilityCandidate.from_tool(
+                    tool_id="toolshed.g2.bx.psu.edu/repos/iuc/deseq2/deseq2/2.11.40.8",
+                    name="DESeq2",
+                    section="RNA Analysis",
+                    description="Differential expression from count matrix",
+                    inputs={"count_matrix": {"type": "data"}, "sample_sheet": {"type": "data"}},
+                ),
+            ],
+            policy={"allow_high_confidence_tools": True},
+        )
+
+        self.assertEqual(plan.execution_kind, "tool")
+        self.assertEqual(plan.capability_id, "toolshed.g2.bx.psu.edu/repos/iuc/deseq2/deseq2/2.11.40.8")
+        self.assertTrue(plan.auto_run_eligible)
+        self.assertEqual(plan.input_bindings, {"count_matrix": "count_matrix", "sample_sheet": "sample_sheet"})
+        self.assertEqual(plan.parameter_bindings["contrast"], "stress_vs_control")
+
+    def test_planner_blocks_false_positive_tool_without_supported_template(self) -> None:
+        plan = plan_galaxy_execution(
+            analysis_subtype="bulk_rnaseq_count_matrix",
+            contract={"input_files": {"count_matrix": "/tmp/counts.tsv", "sample_sheet": "/tmp/samples.tsv"}},
+            candidates=[
+                GalaxyCapabilityCandidate.from_tool(
+                    tool_id="generic_rna_tool",
+                    name="Generic RNA tools",
+                    section="RNA Analysis",
+                    description="Mentions RNA but has no count-matrix binding template",
+                    inputs={"rna_file": {"type": "data"}},
+                )
+            ],
+            policy={"allow_high_confidence_tools": True},
+        )
+
+        self.assertEqual(plan.execution_kind, "blocked")
+        self.assertFalse(plan.auto_run_eligible)
+        self.assertIn("no_viable_capability", plan.blocking_issues)
+
+    def test_planner_blocks_unsupported_analysis_subtype_even_with_similar_tool(self) -> None:
+        plan = plan_galaxy_execution(
+            analysis_subtype="singlecell_count_matrix",
+            contract={"input_files": {"count_matrix": "/tmp/counts.tsv", "sample_sheet": "/tmp/samples.tsv"}},
+            candidates=[
+                GalaxyCapabilityCandidate.from_tool(
+                    tool_id="deseq2",
+                    name="DESeq2",
+                    section="RNA Analysis",
+                    description="Differential expression from count matrix",
+                    inputs={"count_matrix": {"type": "data"}, "sample_sheet": {"type": "data"}},
+                )
+            ],
+            policy={"allow_high_confidence_tools": True},
+        )
+
+        self.assertEqual(plan.execution_kind, "blocked")
+        self.assertIn("unsupported_analysis_subtype", plan.blocking_issues)
+
+
+if __name__ == "__main__":
+    unittest.main()

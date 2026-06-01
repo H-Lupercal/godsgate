@@ -58,6 +58,11 @@ data/cache/
 data/blast/
 data/domains/
 data/retrieval/
+# Generated public dataset discovery cache; tracked fixtures remain tracked.
+data/public_datasets/dataset-*.json
+
+# Local batch prompts generated for Hermes/Godsgate run campaigns
+prompts/hermes_new_100_questions_*.txt
 
 # Temp files
 *.tmp

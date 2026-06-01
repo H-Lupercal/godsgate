@@ -349,6 +349,53 @@ class ResearchExecutionTests(unittest.TestCase):
         self.assertEqual(decision["required_prerequisites"], [])
         self.assertEqual(decision["data_acquisition"]["missing_input_roles"], ["count_matrix_path", "sample_sheet_path"])
 
+    def test_geo_series_accessions_route_to_data_acquisition_not_sequence_resolution(self) -> None:
+        settings = Settings()
+        settings.galaxy_servers["base"].enabled = True
+        settings.galaxy_servers["base"].api_key = "token"
+
+        cases = [
+            "Using GEO series GSE211491, compare WM989 melanoma cells that are drug-naive versus vemurafenib-resistant and run differential expression if count files can be bound.",
+            "GSE191334",
+        ]
+
+        for topic in cases:
+            with self.subTest(topic=topic):
+                decision = decide_execution_mode(
+                    topic,
+                    build_research_plan(topic),
+                    settings,
+                    runtime_options={"work_mode": "research_and_pipeline", "pipeline_mode": "always", "research_mode": "always"},
+                )
+
+                self.assertEqual(decision["route"], "galaxy_pipeline")
+                self.assertEqual(decision["branch"], "nonsequence_pipeline_bulk_rnaseq")
+                self.assertEqual(decision["execution_mode"], "data_acquisition_pending")
+                self.assertEqual(decision["input_type"], "count_matrix")
+                self.assertEqual(decision["analysis_subtype"], "bulk_rnaseq_count_matrix")
+                self.assertNotEqual(decision.get("routing_reason"), "topic_gene_or_accession")
+                self.assertFalse(str(decision.get("query_override", "")).startswith("GSE"))
+
+    def test_nonhuman_bracketed_organism_hint_is_preserved_for_gene_targets(self) -> None:
+        settings = Settings()
+        cases = [
+            ("For NPR1 [Arabidopsis thaliana], retrieve gene and protein evidence.", "NPR1 [Arabidopsis thaliana]"),
+            ("For SUB1A [Oryza sativa], retrieve sequence and domain evidence.", "SUB1A [Oryza sativa]"),
+            ("For FKS1 [Candida auris], retrieve glucan synthase sequence evidence.", "FKS1 [Candida auris]"),
+        ]
+
+        for topic, expected_query in cases:
+            with self.subTest(topic=topic):
+                decision = decide_execution_mode(
+                    topic,
+                    build_research_plan(topic),
+                    settings,
+                    runtime_options={"work_mode": "research_and_pipeline", "pipeline_mode": "always", "research_mode": "always"},
+                )
+
+                self.assertEqual(decision["branch"], "sequence_pipeline_local")
+                self.assertEqual(decision["query_override"], expected_query)
+
     def test_raw_reads_prompt_enters_generic_data_acquisition_pending(self) -> None:
         settings = Settings()
         settings.galaxy_servers["base"].enabled = True

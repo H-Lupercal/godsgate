@@ -39,6 +39,11 @@ def audit_roots(roots: list[str | Path], *, max_examples: int = 8) -> dict[str, 
     summary = Counter()
     blocking_checks: Counter[str] = Counter()
     blocking_reasons: Counter[str] = Counter()
+    failure_classification = {
+        "expected_not_godsgate_bug": _issue_bucket(),
+        "historical_fixed_or_stale_artifact": _issue_bucket(),
+        "still_actionable": _issue_bucket(),
+    }
 
     for run_dir in run_dirs:
         state = _read_json(run_dir / "state.json")
@@ -132,11 +137,25 @@ def audit_roots(roots: list[str | Path], *, max_examples: int = 8) -> dict[str, 
         if any(marker in bundle_text for marker in ORGANISM_HINT_MARKERS):
             _record_issue(issues, "organism_hint_crash_in_result_bundle", run_dir, max_examples, first_line=first_line)
 
+        classification = _classify_failure(
+            paper_text=paper_text,
+            blocked_paper=blocked_paper,
+            readiness=readiness,
+            execution=execution,
+            pipeline_state=pipeline_state,
+            bundle_text=bundle_text,
+            query_override=query_override,
+            leaked_markers=leaked_markers,
+        )
+        if classification:
+            _record_issue(failure_classification, classification, run_dir, max_examples, first_line=first_line)
+
     return {
         "summary": dict(summary),
         "top_blocking_checks": blocking_checks.most_common(20),
         "top_blocking_reasons": blocking_reasons.most_common(20),
         "issues": issues,
+        "failure_classification": failure_classification,
     }
 
 
@@ -158,6 +177,12 @@ def write_markdown_report(report: dict[str, object], output_path: str | Path) ->
         lines.append(f"- {name}: {count}")
     if not report.get("top_blocking_reasons"):
         lines.append("- none")
+
+    lines.extend(["", "## Failure Classification", ""])
+    for name, bucket in sorted(dict(report.get("failure_classification", {}) or {}).items()):
+        issue = dict(bucket or {})
+        count = int(issue.get("count", 0) or 0)
+        lines.append(f"- {name}: {count}")
 
     lines.extend(["", "## Issues", ""])
     for issue_name, bucket in sorted(dict(report.get("issues", {}) or {}).items()):
@@ -291,6 +316,55 @@ def _unsupported_sequence_novelty_text(paper_text: str, pipeline_state: dict[str
         return False
     mode = str(pipeline_state.get("mode") or "").lower()
     return mode in {"", "planned_not_executed", "blocked_missing_prerequisites"} or bool(pipeline_state.get("errors"))
+
+
+def _classify_failure(
+    *,
+    paper_text: str,
+    blocked_paper: bool,
+    readiness: dict[str, Any],
+    execution: dict[str, Any],
+    pipeline_state: dict[str, Any],
+    bundle_text: str,
+    query_override: str,
+    leaked_markers: list[str],
+) -> str | None:
+    blockers = " ".join(
+        str(item).lower()
+        for item in [
+            *_as_list(readiness.get("blocking_checks")),
+            *_as_list(readiness.get("blocking_reasons")),
+            *_as_list(execution.get("blocking_issues")),
+            *_as_list(pipeline_state.get("blocking_issues")),
+            *_as_list(pipeline_state.get("required_prerequisites")),
+        ]
+    )
+    if any(
+        marker in blockers
+        for marker in (
+            "galaxy api unavailable",
+            "no supported executable tool mapping",
+            "workflow_review_required",
+            "tool_review_required",
+            "missing pfam-a.hmm",
+            "non_publication_blast_databases",
+            "sequence_similarity_evidence_missing",
+            "pipeline_blocked_missing_prerequisites",
+            "blocked_missing_public_data",
+            "candidate has no downloadable file hints",
+        )
+    ):
+        return "still_actionable"
+    if leaked_markers or TRACEBACK_MARKER in bundle_text or _looks_like_user_facing_manuscript(paper_text):
+        return "historical_fixed_or_stale_artifact"
+    if (
+        "hermes_unavailable" in blockers
+        or blocked_paper
+        or _is_gene_symbol_without_organism_hint(query_override)
+        or any(marker in bundle_text for marker in ORGANISM_HINT_MARKERS)
+    ):
+        return "expected_not_godsgate_bug"
+    return None
 
 
 def _small_result_bundle_text(run_dir: Path) -> str:
