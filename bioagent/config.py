@@ -195,6 +195,11 @@ class HermesSettings:
     inference_path: str = "/v1/inference/function"
     timeout_seconds: int = 90
     temperature: float = 0.1
+    hermes_cli_bin: str = "hermes"
+    model: str = ""
+    max_turns: int = 1
+    command_timeout_seconds: int = 240
+    auth_token: str = ""
 
 
 def _default_galaxy_tool_map() -> dict[str, str]:
@@ -470,6 +475,9 @@ def _apply_environment_overrides(settings: Settings) -> Settings:
         if "base" in settings.galaxy_servers:
             settings.galaxy_servers["base"].api_key = base_key
         settings.galaxy.api_key = base_key
+    hermes_token = os.environ.get("GODSGATE_HERMES_BRIDGE_TOKEN", "").strip()
+    if hermes_token:
+        settings.hermes.auth_token = hermes_token
     return settings
 
 

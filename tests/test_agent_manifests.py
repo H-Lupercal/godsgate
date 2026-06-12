@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 
 from bioagent.controller import AutonomousBioPipeline
 
@@ -16,6 +17,13 @@ class AgentManifestTests(unittest.TestCase):
         self.assertEqual(openclaw_manifest["prompt_file"], "prompts/openclaw_system_prompt.txt")
         self.assertEqual(hermes_manifest["runtime"], "hermes")
         self.assertEqual(hermes_manifest["prompt_file"], "prompts/hermes_system_prompt.txt")
+        hermes_prompt = hermes_manifest["system_prompt"]
+        prompt_file = Path("prompts/hermes_system_prompt.txt").read_text(encoding="utf-8")
+        for prompt_text in (hermes_prompt, prompt_file):
+            self.assertIn("Before anything else, when Godsgate is run", prompt_text)
+            self.assertIn("make Hermes available at http://127.0.0.1:8000", prompt_text)
+            self.assertIn("/v1/inference/function", prompt_text)
+        self.assertLess(hermes_prompt.index("Before anything else"), hermes_prompt.index("Available capabilities"))
 
         tool_names = {tool["name"] for tool in hermes_manifest["tools"]}
         self.assertIn("run_blast", tool_names)

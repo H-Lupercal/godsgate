@@ -93,20 +93,20 @@ class LiteratureConnectorTests(unittest.TestCase):
 
     def test_derive_literature_queries_does_not_collapse_rich_prompt_to_acronym_only(self) -> None:
         prompt = (
-            "Using online literature on Craterostigma plantagineum desiccation-induced long non-coding RNAs, "
-            "Eutrema salsugineum water-deficit lncRNAs, switchgrass dehydration-stress-memory lncRNAs, "
-            "and resurrection-plant systems biology, write a cautious comparative literature review asking "
-            "whether analogous desiccation-induced lncRNAs in Dudleya setchellii could participate in "
-            "chloroplast protection, abscisic-acid or osmotic signaling, and stress memory."
+            "Using online literature on APOE epsilon 4 Alzheimer disease risk, TREM2 microglial activation, "
+            "CLU lipid transport, and polygenic risk models, write a cautious comparative literature review "
+            "asking whether analogous neuroinflammatory modifier evidence could explain divergent dementia "
+            "progression in early-onset versus late-onset cohorts."
         )
 
         queries = derive_literature_queries(prompt)
 
         self.assertGreaterEqual(len(queries), 2)
-        self.assertNotEqual(queries, ["ABA evidence"])
-        self.assertTrue(all(query.lower() != "aba evidence" for query in queries))
-        self.assertIn("desiccation", " ".join(queries).lower())
-        self.assertIn("lncrna", " ".join(queries).lower())
+        self.assertNotEqual(queries, ["APOE evidence"])
+        self.assertTrue(all(query.lower() != "apoe evidence" for query in queries))
+        joined_queries = " ".join(queries).lower()
+        self.assertIn("alzheimer", joined_queries)
+        self.assertIn("neuroinflammatory", joined_queries)
 
     def test_evidence_contract_excludes_generic_manuscript_terms(self) -> None:
         contract = build_evidence_contract(

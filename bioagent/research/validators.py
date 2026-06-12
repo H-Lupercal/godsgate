@@ -7,7 +7,7 @@ from bioagent.models import ClaimRecord, PaperValidationReport, SectionDraft, So
 from bioagent.research.claims import claim_source_alignment_missing
 from bioagent.research.evidence_contract import EvidenceContract
 from bioagent.research.intent_contract import ManuscriptIntentContract
-from bioagent.research.novelty import normalize_novelty_mode, sequence_similarity_evidence_available
+from bioagent.research.novelty import publication_grade_search_completed, normalize_novelty_mode, sequence_similarity_evidence_available
 from bioagent.research.source_quality import partition_sources_by_quality, source_evidence_quality
 
 
@@ -90,7 +90,7 @@ def validate_methods(
     pipeline_methods_missing: list[str] = []
     readiness_blockers: list[str] = []
     decision = dict(execution_decision or {})
-    non_publication_blast_databases = _non_publication_blast_databases(capability_status or {}) if _sequence_branch_requested(decision) else []
+    non_publication_blast_databases = _non_publication_blast_databases(capability_status or {}, analysis_summary) if _sequence_branch_requested(decision) else []
     if non_publication_blast_databases:
         readiness_blockers.append("non_publication_blast_databases")
     if (
@@ -540,9 +540,11 @@ def write_extended_validation_outputs(
     }
 
 
-def _non_publication_blast_databases(capability_status: dict[str, object]) -> list[str]:
-    remote_blast = dict(capability_status.get("remote_blast", {}) or {})
-    if remote_blast.get("configured") and remote_blast.get("ready"):
+def _non_publication_blast_databases(
+    capability_status: dict[str, object],
+    analysis_summary: dict[str, object] | None,
+) -> list[str]:
+    if publication_grade_search_completed(analysis_summary):
         return []
     blocked: list[str] = []
     for name in ("blast_nt", "blast_nr"):

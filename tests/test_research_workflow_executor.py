@@ -72,6 +72,22 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             metadata={"evidence_quality": "resolved", "resolution_status": "resolved", "abstract": "APOE epsilon 4 is associated with Alzheimer disease risk."},
         )
 
+    def _assert_readiness_artifacts_are_consistent(self, output_dir: Path) -> None:
+        execution_summary = json.loads((output_dir / "analysis" / "execution_summary.json").read_text(encoding="utf-8"))
+        submission_readiness = json.loads((output_dir / "quality_checks" / "submission_readiness.json").read_text(encoding="utf-8"))
+        manuscript = (output_dir / "final_research_paper.md").read_text(encoding="utf-8")
+
+        blocked_paper = manuscript.startswith("# Preprint Readiness Blocked")
+        submission_ready = bool(submission_readiness["submission_ready"])
+        preprint_ready = bool(execution_summary["preprint_ready"])
+
+        self.assertEqual(blocked_paper, not submission_ready)
+        self.assertEqual(blocked_paper, not preprint_ready)
+        self.assertEqual(submission_ready, preprint_ready)
+        if preprint_ready:
+            self.assertEqual(execution_summary.get("blocking_issues", []), [])
+            self.assertFalse(blocked_paper)
+
     def test_remote_blast_hits_do_not_inherit_local_seed_database_warning(self) -> None:
         executor = WorkflowExecutor(pipeline=SimpleNamespace(), workflow=SimpleNamespace(), agent_name="hermes")
         remote_hit = BlastHit(
@@ -103,6 +119,34 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
 
         self.assertFalse(quality["smoke_test_environment"])
         self.assertFalse(quality["tiny_blast_databases"])
+
+    def test_hit_analysis_preserves_search_provenance_in_analysis_state(self) -> None:
+        executor = WorkflowExecutor(pipeline=SimpleNamespace(), workflow=SimpleNamespace(), agent_name="hermes")
+        stored_context: dict[str, object] = {}
+        provenance = [
+            {
+                "program": "blastp",
+                "database": "nr",
+                "backend": "ncbi_remote_blast",
+                "database_publication_ready": False,
+                "completed": True,
+                "hit_count": 0,
+                "error": None,
+            }
+        ]
+        context = WorkflowContext(
+            raw_input="MKTAYIAKQ",
+            agent_name="hermes",
+            workflow=SimpleNamespace(),
+            state_store=SimpleNamespace(set_context=lambda key, value: stored_context.update({key: value})),
+            homology={"hits": [], "relaxed_hits": [], "search_provenance": provenance},
+        )
+
+        result = executor._step_hit_analysis(context)
+
+        self.assertEqual(result["top_hits"], 0)
+        self.assertEqual(context.analysis["search_provenance"], provenance)
+        self.assertEqual(stored_context["analysis"]["search_provenance"], provenance)
 
     def test_research_paper_workflow_generates_core_artifacts_without_pipeline(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
@@ -158,10 +202,11 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertIn("resolved_evidence_present", submission_readiness["blocking_checks"])
             execution_summary = json.loads((output_dir / "analysis" / "execution_summary.json").read_text(encoding="utf-8"))
             self.assertEqual(execution_summary["result_mode"], "validation_blocked")
-            self.assertIn("minimum_relevant_resolved_sources", execution_summary["blocking_issues"])
+            self.assertIn("pipeline_blocked_missing_prerequisites", execution_summary["blocking_issues"])
             self.assertIn("validation_blocking_reasons", execution_summary)
             self.assertFalse(submission_readiness["submission_ready"])
             self.assertIn("Preprint readiness blocked", manuscript)
+            self._assert_readiness_artifacts_are_consistent(output_dir)
             self.assertNotIn("Required evidence:", manuscript)
             self.assertNotIn("Citations routed to this section:", manuscript)
             self.assertNotIn("supports a structured manuscript output", manuscript)
@@ -229,6 +274,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertTrue(submission_readiness["submission_ready"])
             self.assertNotIn("novelty_supported", submission_readiness.get("blocking_checks", []))
             self.assertFalse(manuscript.startswith("# Preprint Readiness Blocked"))
+            self._assert_readiness_artifacts_are_consistent(output_dir)
 
     def test_paper_workflow_blocks_with_hermes_required_reason_when_intent_classification_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:

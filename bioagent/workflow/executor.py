@@ -72,6 +72,7 @@ from bioagent.research.intent_contract import (
     novelty_mode_for_contract,
     required_gates_for_contract,
 )
+from bioagent.research.novelty import _is_publication_grade_hit
 from bioagent.research.source_relevance import apply_source_relevance
 from bioagent.research.validators import (
     build_finish_validation_report,
@@ -459,6 +460,7 @@ class WorkflowExecutor:
         selected_hits = relaxed_hits if context.analysis_mode == "relaxed" and relaxed_hits else homology_hits
         context.analysis = analyze_hits(selected_hits)
         context.analysis["mode"] = context.analysis_mode
+        context.analysis["search_provenance"] = list((context.homology or {}).get("search_provenance", []) or [])
         context.evidence_quality = self._build_evidence_quality(context)
         context.environment_warnings = self._build_environment_warnings(context)
         context.state_store.set_context("analysis", context.analysis)
@@ -2114,10 +2116,7 @@ class WorkflowExecutor:
         return any(self._is_remote_blast_hit(hit) for hit in hits)
 
     def _is_remote_blast_hit(self, hit: object) -> bool:
-        annotations = hit.get("annotations", {}) if isinstance(hit, dict) else getattr(hit, "annotations", {})
-        if not isinstance(annotations, dict):
-            return False
-        return bool(annotations.get("remote")) or annotations.get("execution_backend") == "ncbi_remote_blast"
+        return _is_publication_grade_hit(hit)
 
     def _usable_alignment_hits(self, context: WorkflowContext) -> list[BlastHit]:
         if not context.record or not context.preprocessing or not context.analysis:

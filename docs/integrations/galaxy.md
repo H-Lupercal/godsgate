@@ -74,6 +74,8 @@ For local secrets, prefer an environment override instead of committing keys:
 GODSGATE_GALAXY_BASE_API_KEY=...
 ```
 
+Tracked config files should keep `api_key = ""`. If an API key was ever committed, rotate it in Galaxy and replace local use with the environment override above.
+
 ## Routing
 
 Godsgate routes all Galaxy-suitable work to `base`:

@@ -301,6 +301,51 @@ class ResearchExecutionTests(unittest.TestCase):
         self.assertTrue(decision["needs_pipeline"])
         self.assertIn("sequence, accession, gene target", " ".join(decision["required_prerequisites"]))
 
+    def test_forced_generic_text_without_target_blocks_with_missing_target(self) -> None:
+        settings = Settings()
+        topic = (
+            "Write a cautious evidence synthesis about caregiver education, nutrition support, "
+            "and sleep hygiene interventions for dementia progression."
+        )
+
+        decision = decide_execution_mode(
+            topic,
+            build_research_plan(topic),
+            settings,
+            runtime_options={"work_mode": "research_and_pipeline", "pipeline_mode": "always", "research_mode": "always"},
+        )
+
+        self.assertEqual(decision["execution_mode"], "blocked")
+        self.assertEqual(decision["branch"], "blocked_missing_pipeline_target")
+        self.assertEqual(decision["route"], "local_pipeline")
+        self.assertFalse(decision["executable"])
+        self.assertTrue(decision["needs_pipeline"])
+        self.assertIn(
+            "Provide a sequence, accession, gene target, or supported non-sequence input files for forced pipeline execution.",
+            decision["required_prerequisites"],
+        )
+        self.assertIn(decision["required_prerequisites"][0], decision["blocking_issues"])
+
+    def test_auto_generic_text_without_target_remains_literature_only(self) -> None:
+        settings = Settings()
+        topic = (
+            "Write a cautious evidence synthesis about caregiver education, nutrition support, "
+            "and sleep hygiene interventions for dementia progression."
+        )
+
+        decision = decide_execution_mode(
+            topic,
+            build_research_plan(topic),
+            settings,
+            runtime_options={"work_mode": "research_and_pipeline", "pipeline_mode": "auto", "research_mode": "always"},
+        )
+
+        self.assertEqual(decision["execution_mode"], "literature_only")
+        self.assertEqual(decision["branch"], "literature_only")
+        self.assertFalse(decision["needs_pipeline"])
+        self.assertEqual(decision["required_prerequisites"], [])
+        self.assertEqual(decision["blocking_issues"], [])
+
     def test_research_only_prompt_remains_literature_only(self) -> None:
         settings = Settings()
 

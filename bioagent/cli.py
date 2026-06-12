@@ -26,6 +26,7 @@ KNOWN_COMMANDS = {
     "inspect-run",
     "validate-run",
     "serve",
+    "serve-hermes",
     "init",
     "doctor",
     "quickstart",
@@ -86,6 +87,11 @@ def build_parser() -> argparse.ArgumentParser:
     serve_parser.add_argument("--port", type=int, default=8080)
     serve_parser.add_argument("--config", default="configs/system.toml")
     serve_parser.add_argument("--workflow", default="configs/hermes_research_paper_workflow.yaml")
+
+    serve_hermes_parser = subparsers.add_parser("serve-hermes", help="Start the Godsgate Hermes inference bridge.")
+    serve_hermes_parser.add_argument("--host", default=None, help="Override host from [hermes].base_url.")
+    serve_hermes_parser.add_argument("--port", type=int, default=None, help="Override port from [hermes].base_url.")
+    serve_hermes_parser.add_argument("--config", default="configs/system.toml")
 
     init_parser = subparsers.add_parser("init", help="Create a starter config and local directories.")
     _add_runtime_arguments(init_parser, include_workflow=False)
@@ -158,6 +164,16 @@ def main() -> None:
 
     if args.command == "serve":
         raise SystemExit(serve_main(["--host", args.host, "--port", str(args.port), "--config", args.config, "--workflow", args.workflow]))
+
+    if args.command == "serve-hermes":
+        from bioagent.agent.hermes_bridge import serve_hermes_main
+
+        forwarded = ["--config", args.config]
+        if args.host is not None:
+            forwarded.extend(["--host", args.host])
+        if args.port is not None:
+            forwarded.extend(["--port", str(args.port)])
+        raise SystemExit(serve_hermes_main(forwarded))
 
     if args.command == "quickstart":
         print(json.dumps(quickstart_guide(args.config, agent_name=args.agent), indent=2))

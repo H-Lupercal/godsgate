@@ -37,11 +37,11 @@ Audit artifacts:
 
 Current artifact counts:
 
-- runs audited: 1233
-- papers found: 781
-- execution summaries found: 799
-- submission readiness files found: 749
-- pipeline state files found: 793
+- runs audited: 2160
+- papers found: 1653
+- execution summaries found: 1726
+- submission readiness files found: 1621
+- pipeline state files found: 1665
 
 The top blockers are still evidence and execution quality, not manuscript formatting:
 

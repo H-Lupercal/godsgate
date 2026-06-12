@@ -56,6 +56,21 @@ class HomologySearchEngine:
         raw_hits = self._deduplicate([hit for hits in hits_by_program.values() for hit in hits])
         combined_hits = self._filter_hits(raw_hits)
         relaxed_hits = self._filter_hits(raw_hits, relaxed_policy=relaxed_policy)
+        search_provenance = []
+        for item in plan:
+            program = item["program"]
+            backend = self.controller.resolve_backend(item["database"])
+            search_provenance.append(
+                {
+                    "program": program,
+                    "database": item["database"],
+                    "backend": backend.get("backend"),
+                    "database_publication_ready": bool(backend.get("database_publication_ready")),
+                    "completed": program not in errors,
+                    "hit_count": len(hits_by_program.get(program, [])),
+                    "error": errors.get(program),
+                }
+            )
         return {
             "plan": plan,
             "hits_by_program": hits_by_program,
@@ -63,6 +78,7 @@ class HomologySearchEngine:
             "hits": combined_hits,
             "relaxed_hits": relaxed_hits,
             "errors": errors,
+            "search_provenance": search_provenance,
         }
 
     def _build_plan(self, record: SequenceRecord, translated_protein: str | None) -> list[dict[str, str]]:

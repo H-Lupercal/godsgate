@@ -10,6 +10,9 @@ import unittest
 from bioagent.config import BlastSettings
 import bioagent.integrations.blast as blast_module
 from bioagent.integrations.blast import BlastController, inspect_blast_database
+from bioagent.models import BlastHit
+from bioagent.pipeline.homology import HomologySearchEngine
+from bioagent.workflow.schema import RelaxedHitPolicy
 
 
 class BlastIntegrationTests(unittest.TestCase):
@@ -135,6 +138,31 @@ class BlastIntegrationTests(unittest.TestCase):
         self.assertEqual(command[command.index("-db") + 1], "nt")
         self.assertNotIn("-num_threads", command)
 
+    def test_resolve_backend_reports_backend_without_running_search(self) -> None:
+        controller = BlastController(BlastSettings(remote_mode="always"))
+
+        remote = controller.resolve_backend("nr")
+
+        self.assertEqual(remote["backend"], "ncbi_remote_blast")
+        self.assertEqual(remote["database"], "nr")
+        self.assertFalse(remote["database_publication_ready"])
+
+        original_inspect = blast_module.inspect_blast_database
+        try:
+            blast_module.inspect_blast_database = lambda database_root, database_name: {  # type: ignore[assignment]
+                "query_ready": True,
+                "scientific_quality": "full",
+                "looks_like_smoke_test": False,
+                "is_tiny": False,
+            }
+            local = BlastController(BlastSettings(remote_mode="fallback")).resolve_backend("nt")
+        finally:
+            blast_module.inspect_blast_database = original_inspect  # type: ignore[assignment]
+
+        self.assertEqual(local["backend"], "local_blast")
+        self.assertEqual(local["database"], "nt")
+        self.assertTrue(local["database_publication_ready"])
+
     def test_remote_run_adds_hit_provenance(self) -> None:
         controller = BlastController(BlastSettings(remote_mode="always", max_target_seqs=5, remote_timeout_seconds=120))
         commands: list[list[str]] = []
@@ -164,6 +192,64 @@ class BlastIntegrationTests(unittest.TestCase):
         self.assertEqual(hits[0].annotations["execution_backend"], "ncbi_remote_blast")
         self.assertEqual(hits[0].annotations["database"], "nt")
         self.assertTrue(hits[0].annotations["remote"])
+
+    def test_search_plan_records_search_level_provenance(self) -> None:
+        engine = HomologySearchEngine(BlastSettings(parallel_variants=False, remote_mode="always"))
+        hit = BlastHit(
+            accession="NP_001",
+            description="remote protein hit",
+            organism="Example organism",
+            identity=93.0,
+            coverage=88.0,
+            evalue=1e-30,
+            bitscore=180.0,
+            source_program="blastp",
+            annotations={"execution_backend": "ncbi_remote_blast", "remote": True},
+        )
+
+        def fake_run(query_sequence: str, program: str, database_name: str) -> list[BlastHit]:
+            if program == "blastx":
+                raise RuntimeError("blastx unavailable")
+            return [hit]
+
+        engine.controller.run = fake_run  # type: ignore[method-assign]
+        engine.controller.resolve_backend = lambda database_name: {  # type: ignore[method-assign]
+            "backend": "ncbi_remote_blast",
+            "database": database_name,
+            "database_publication_ready": False,
+        }
+
+        result = engine.search_plan(
+            [
+                {"program": "blastp", "database": "nr", "query_sequence": "MKTAYIAKQ"},
+                {"program": "blastx", "database": "nr", "query_sequence": "ATGAAGACG"},
+            ],
+            RelaxedHitPolicy(),
+        )
+
+        self.assertEqual(
+            result["search_provenance"],
+            [
+                {
+                    "program": "blastp",
+                    "database": "nr",
+                    "backend": "ncbi_remote_blast",
+                    "database_publication_ready": False,
+                    "completed": True,
+                    "hit_count": 1,
+                    "error": None,
+                },
+                {
+                    "program": "blastx",
+                    "database": "nr",
+                    "backend": "ncbi_remote_blast",
+                    "database_publication_ready": False,
+                    "completed": False,
+                    "hit_count": 0,
+                    "error": "blastx unavailable",
+                },
+            ],
+        )
 
     def test_inspect_database_finds_blastdbcmd_next_to_blast_tools(self) -> None:
         with tempfile.TemporaryDirectory(prefix="bioagent-blastdbcmd-") as tempdir:

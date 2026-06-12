@@ -4,7 +4,8 @@ from pathlib import Path
 import json
 import re
 
-from bioagent.models import ClaimRecord, SourceRecord, to_jsonable
+from bioagent.models import BlastHit, ClaimRecord, SourceRecord, to_jsonable
+from bioagent.pipeline.hit_analysis import is_placeholder_blast_hit
 from bioagent.research.source_quality import source_is_resolved
 
 
@@ -55,16 +56,63 @@ def novelty_claim_records(novelty_claims: list[dict[str, object]]) -> list[Claim
     return records
 
 
+def publication_grade_search_completed(analysis_summary: dict[str, object] | None) -> bool:
+    if not isinstance(analysis_summary, dict):
+        return False
+    for entry in list(analysis_summary.get("search_provenance", []) or []):
+        if not isinstance(entry, dict) or not bool(entry.get("completed")):
+            continue
+        backend = str(entry.get("backend", ""))
+        if backend == "ncbi_remote_blast":
+            return True
+        if backend == "local_blast" and bool(entry.get("database_publication_ready")):
+            return True
+    return False
+
+
+def _is_publication_grade_hit(hit: object) -> bool:
+    if isinstance(hit, BlastHit):
+        if is_placeholder_blast_hit(hit):
+            return False
+        annotations = hit.annotations
+    else:
+        if _placeholder_hit_payload(hit):
+            return False
+        annotations = hit.get("annotations", {}) if isinstance(hit, dict) else getattr(hit, "annotations", {})
+    if not isinstance(annotations, dict):
+        return False
+    return bool(annotations.get("remote")) or annotations.get("execution_backend") == "ncbi_remote_blast"
+
+
 def sequence_similarity_evidence_available(analysis_summary: dict[str, object] | None) -> bool:
     if not isinstance(analysis_summary, dict):
         return False
-    hits = list(analysis_summary.get("top_hits", []) or analysis_summary.get("ranked_hits", []) or [])
-    if hits:
+    if publication_grade_search_completed(analysis_summary):
         return True
-    try:
-        return int(analysis_summary.get("hit_count", 0) or 0) > 0
-    except (TypeError, ValueError):
-        return False
+    for key in ("top_hits", "ranked_hits"):
+        for hit in list(analysis_summary.get(key, []) or []):
+            if _is_publication_grade_hit(hit):
+                return True
+    return False
+
+
+def _placeholder_hit_payload(hit: object) -> bool:
+    accession = _hit_field(hit, "accession")
+    description = _hit_field(hit, "description")
+    organism = _hit_field(hit, "organism")
+    normalized = " ".join(part.lower() for part in (accession, description, organism) if part)
+    return (
+        accession.upper().startswith("TEST_")
+        or "smoke_test" in normalized
+        or "smoke test" in normalized
+        or "seed" in normalized
+    )
+
+
+def _hit_field(hit: object, name: str) -> str:
+    if isinstance(hit, dict):
+        return str(hit.get(name, "") or "")
+    return str(getattr(hit, name, "") or "")
 
 
 def write_novelty_outputs(output_dir: str | Path, novelty_claims: list[dict[str, object]]) -> dict[str, str]:

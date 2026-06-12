@@ -165,6 +165,14 @@ class BlastController:
                 selected_program = "blastn"
         return self.settings.nr_database if selected_program in {"blastp", "blastx"} else self.settings.nt_database
 
+    def resolve_backend(self, database_name: str) -> dict[str, object]:
+        database_publication_ready = _local_blast_database_publication_ready(self.settings.database_root, database_name)
+        return {
+            "backend": "ncbi_remote_blast" if self._should_use_remote(database_name) else "local_blast",
+            "database": database_name,
+            "database_publication_ready": database_publication_ready,
+        }
+
     def _should_use_remote(self, database_name: str) -> bool:
         mode = _remote_blast_mode(self.settings)
         if mode == "never":

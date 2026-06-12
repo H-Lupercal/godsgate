@@ -2,70 +2,71 @@
 
 ## Summary
 
-- execution_summary_count: 816
-- paper_count: 798
-- pipeline_state_count: 810
-- run_count: 1250
-- state_count: 1250
-- submission_readiness_count: 766
+- execution_summary_count: 1761
+- paper_count: 1688
+- pipeline_state_count: 1700
+- run_count: 2195
+- state_count: 2195
+- submission_readiness_count: 1656
 
 ## Top Blocking Checks
 
-- methods_complete: 647
-- claims_supported: 519
-- resolved_evidence_present: 501
-- citations_valid: 489
-- novelty_supported: 219
-- results_consistent: 158
+- methods_complete: 1131
+- claims_supported: 983
+- citations_valid: 943
+- resolved_evidence_present: 936
+- novelty_supported: 687
+- results_consistent: 360
+- intent_classification_complete: 83
 - reproducibility_complete: 3
 
 ## Top Blocking Reasons
 
-- minimum_relevant_resolved_sources: 841
-- placeholder_dominated_evidence: 815
-- literature_database_bridge_missing: 408
-- synthesis_novelty_claim_missing: 408
-- non_publication_blast_databases: 407
-- blast_nt: 407
-- blast_nr: 407
-- independent_source_support_missing: 400
-- pipeline_blocked_missing_prerequisites: 369
-- Provide a sequence, accession, gene target, or supported non-sequence input files for forced pipeline execution.: 162
-- sequence_similarity_evidence_missing: 149
-- missing Pfam-A.hmm: 126
-- Galaxy API unavailable: 98
-- No supported executable tool mapping is configured yet for the 'singlecell' non-sequence branch on Galaxy server 'base'.: 90
-- claims_supported: 89
-- citations_valid: 89
-- missing BLAST database: nt: 86
-- missing BLAST database: nr: 86
-- methods_complete: 67
-- resolved_evidence_present: 67
+- placeholder_dominated_evidence: 1640
+- minimum_relevant_resolved_sources: 1620
+- literature_database_bridge_missing: 1338
+- synthesis_novelty_claim_missing: 1338
+- pipeline_blocked_missing_prerequisites: 947
+- independent_source_support_missing: 870
+- non_publication_blast_databases: 634
+- blast_nt: 634
+- blast_nr: 634
+- sequence_similarity_evidence_missing: 514
+- source_topic_facets_missing: 375
+- evidence_role_coverage_missing: 349
+- Provide a sequence, accession, gene target, or supported non-sequence input files for forced pipeline execution.: 304
+- blocked_missing_public_data: 188
+- No discovered public dataset could be staged into the required Galaxy input contract.: 188
+- No supported executable tool mapping is configured yet for the 'singlecell' non-sequence branch on Galaxy server 'base'.: 178
+- claims_supported: 171
+- citations_valid: 171
+- missing Pfam-A.hmm: 170
+- 'TP53' can refer to multiple organisms. Re-run with an organism hint, for example 'TP53 [Homo sapiens]' or 'TP53 [Mus musculus]'.: 138
 
 ## Failure Classification
 
-- expected_not_godsgate_bug: 131
-- historical_fixed_or_stale_artifact: 156
-- still_actionable: 572
+- expected_not_godsgate_bug: 503
+- historical_fixed_or_stale_artifact: 201
+- still_actionable: 1050
 
 ## Issues
 
 ### forced_pipeline_marked_no_pipeline_needed
 
-- count: 46
+- count: 107
 - examples:
   - /home/neil/VSproj/godsgate/outputs/analyze-this-sequence-as-a-novel-antimicrobial-p-20260520T062252Z
+  - /home/neil/VSproj/godsgate/outputs/build-a-preprint-level-synthesis-around-tp53-met-20260601T031616Z
   - /home/neil/VSproj/godsgate/outputs/can-conserved-coronavirus-accessory-proteins-be-20260519T060213Z
   - /home/neil/VSproj/godsgate/outputs/can-conserved-coronavirus-accessory-proteins-be-20260519T063047Z
   - /home/neil/VSproj/godsgate/outputs/can-conserved-coronavirus-accessory-proteins-be-20260520T180016Z
   - /home/neil/VSproj/godsgate/outputs/can-conserved-coronavirus-accessory-proteins-be-20260521T013538Z
+  - /home/neil/VSproj/godsgate/outputs/can-conserved-coronavirus-accessory-proteins-be-20260601T031616Z
   - /home/neil/VSproj/godsgate/outputs/compare-brca1-ortholog-evidence-across-human-mou-20260519T063226Z
-  - /home/neil/VSproj/godsgate/outputs/compare-brca1-ortholog-evidence-across-human-mou-20260520T180147Z
-  - /home/neil/VSproj/godsgate/outputs/compare-cytochrome-c-oxidase-subunit-i-barcode-e-20260519T072140Z
 
 ### local_pipeline_missing_pipeline_state
 
-- count: 13
+- count: 63
 - examples:
   - /home/neil/VSproj/godsgate/debug_loops/godsgate_results/fecal-mirna-phage/run_artifacts
   - /home/neil/VSproj/godsgate/outputs/analyze-cftr-modifier-genes-epithelial-stress-re-20260525T081832Z
@@ -73,12 +74,12 @@
   - /home/neil/VSproj/godsgate/outputs/build-a-preprint-level-synthesis-around-tp53-met-20260527T234141Z
   - /home/neil/VSproj/godsgate/outputs/compare-brca1-ortholog-evidence-across-human-mou-20260521T020330Z
   - /home/neil/VSproj/godsgate/outputs/do-conserved-mammalian-fecal-micrornas-target-ba-20260515T071301Z
-  - /home/neil/VSproj/godsgate/outputs/tomato-root-rna-seq-count-matrix-drought-stress-20260521T013849Z
-  - /home/neil/VSproj/godsgate/outputs/use-yp-009724390-1-as-the-query-sequence-and-det-20260525T082417Z
+  - /home/neil/VSproj/godsgate/outputs/for-aldob-homo-sapiens-retrieve-aldolase-b-seque-20260601T000210Z
+  - /home/neil/VSproj/godsgate/outputs/for-apoe-homo-sapiens-retrieve-apolipoprotein-do-20260531T234841Z
 
 ### not_ready_but_manuscript_like_paper
 
-- count: 174
+- count: 175
 - examples:
   - /home/neil/VSproj/godsgate/debug_loops/godsgate_results/rna-virus-cap/do-the-genomic-rnas-or-cellular-mrnas-of-rna-vir-20260515T161757Z first_line="# Do the genomic RNAs or cellular mRNAs of RNA viruses have 5' caps? I understand that mRNA needs to have a 5\u2032 cap for translation. Are the mRNAs of RNA viruses capped and, if so, does this occur before or after entry into the host cell?: An Online-First Computational Manuscript"
   - /home/neil/VSproj/godsgate/debug_loops/tomato-stress-grn-20260518T051739Z/using-tomato-root-rna-seq-count-matrix-and-inter-20260518T051739Z first_line="# Using tomato root RNA-seq count matrix and interaction-network evidence, can controlled drought or salinity stress reveal condition-specific rewiring of conserved gene regulatory networks?: An Online-First Computational Manuscript"
@@ -86,12 +87,12 @@
   - /home/neil/VSproj/godsgate/outputs/can-conserved-coronavirus-accessory-proteins-be-20260519T060213Z first_line="# Can conserved coronavirus accessory proteins be distinguished from lineage-specific ones by combining NCBI sequence retrieval, BLAST similarity, multiple alignment, domain annotation, and functional summarization?: An Online-First Computational Manuscript"
   - /home/neil/VSproj/godsgate/outputs/can-conserved-coronavirus-accessory-proteins-be-20260519T063047Z first_line="# Can conserved coronavirus accessory proteins be distinguished from lineage-specific ones by combining NCBI sequence retrieval, BLAST similarity, multiple alignment, domain annotation, and functional summarization?: An Online-First Computational Manuscript"
   - /home/neil/VSproj/godsgate/outputs/compare-brca1-ortholog-evidence-across-human-mou-20260519T063226Z first_line="# Compare BRCA1 ortholog evidence across human, mouse, and zebrafish using online gene/protein databases, literature retrieval, and sequence similarity evidence.: An Online-First Computational Manuscript"
+  - /home/neil/VSproj/godsgate/outputs/do-desiccation-induced-long-non-coding-rnas-in-d-20260601T074646Z first_line="# Desiccation-Induced Long Non-Coding RNAs in *Dudleya setchellii* Plausibly Intersect Conserved Plant Drought and Desiccation-Response Pathways"
   - /home/neil/VSproj/godsgate/outputs/do-the-genomic-rnas-or-cellular-mrnas-of-rna-vir-20260515T161757Z first_line="# Do the genomic RNAs or cellular mRNAs of RNA viruses have 5' caps? I understand that mRNA needs to have a 5\u2032 cap for translation. Are the mRNAs of RNA viruses capped and, if so, does this occur before or after entry into the host cell?: An Online-First Computational Manuscript"
-  - /home/neil/VSproj/godsgate/outputs/find-literature-and-database-evidence-for-whethe-20260519T063234Z first_line="# Find literature and database evidence for whether ACE2 variation affects coronavirus host range, prioritizing resolved online sources over placeholder sources, and produce a cited research paper.: An Online-First Computational Manuscript"
 
 ### organism_hint_crash_in_result_bundle
 
-- count: 66
+- count: 118
 - examples:
   - /home/neil/VSproj/godsgate/outputs/analyze-cftr-modifier-genes-epithelial-stress-re-20260525T081832Z
   - /home/neil/VSproj/godsgate/outputs/apoe-20260516T064307Z
@@ -104,7 +105,7 @@
 
 ### pipeline_planned_not_executed
 
-- count: 117
+- count: 161
 - examples:
   - /home/neil/VSproj/godsgate/debug_loops/tomato-stress-grn-20260518T051739Z/using-tomato-root-rna-seq-count-matrix-and-inter-20260518T051739Z details={"branch": "nonsequence_pipeline_unconfigured"}
   - /home/neil/VSproj/godsgate/outputs/single-cell-rna-seq-count-matrix-marker-gene-ana-20260518T050937Z details={"branch": "nonsequence_pipeline_singlecell"}
@@ -143,7 +144,7 @@
 
 ### research_state_missing_final_paper
 
-- count: 51
+- count: 106
 - examples:
   - /home/neil/VSproj/godsgate/debug_loops/godsgate_results/fecal-mirna-phage/run_artifacts
   - /home/neil/VSproj/godsgate/outputs/analyze-cftr-modifier-genes-epithelial-stress-re-20260525T081832Z
@@ -169,16 +170,16 @@
 
 ### sequence_gene_target_without_organism_hint
 
-- count: 53
+- count: 329
 - examples:
+  - /home/neil/VSproj/godsgate/outputs/a-crispr-screen-count-table-contains-sgrna-read-20260531T233114Z details={"query_override": "CRISPR"}
+  - /home/neil/VSproj/godsgate/outputs/a-downloadable-expression-table-contains-decimal-20260531T203514Z details={"query_override": "TPM"}
+  - /home/neil/VSproj/godsgate/outputs/a-galaxy-workflow-candidate-outputs-only-a-heatm-20260531T233134Z details={"query_override": "HTML"}
+  - /home/neil/VSproj/godsgate/outputs/a-metabolomics-study-is-labeled-expression-profi-20260531T233108Z details={"query_override": "LC-MS"}
   - /home/neil/VSproj/godsgate/outputs/analyze-cftr-modifier-genes-epithelial-stress-re-20260525T081832Z details={"query_override": "CFTR"}
   - /home/neil/VSproj/godsgate/outputs/build-a-preprint-level-synthesis-around-tp53-met-20260525T081825Z details={"query_override": "TP53"}
   - /home/neil/VSproj/godsgate/outputs/build-a-preprint-level-synthesis-around-tp53-met-20260527T234141Z details={"query_override": "TP53"}
   - /home/neil/VSproj/godsgate/outputs/build-a-preprint-level-synthesis-around-tp53-met-20260527T234620Z details={"query_override": "TP53"}
-  - /home/neil/VSproj/godsgate/outputs/build-a-preprint-level-synthesis-around-tp53-met-20260527T234642Z details={"query_override": "TP53"}
-  - /home/neil/VSproj/godsgate/outputs/build-a-preprint-level-synthesis-around-tp53-met-20260527T234700Z details={"query_override": "TP53"}
-  - /home/neil/VSproj/godsgate/outputs/build-a-preprint-level-synthesis-around-tp53-met-20260527T234744Z details={"query_override": "TP53"}
-  - /home/neil/VSproj/godsgate/outputs/build-a-preprint-level-synthesis-around-tp53-met-20260529T054251Z details={"query_override": "TP53"}
 
 ### sequence_novelty_language_in_final_paper
 

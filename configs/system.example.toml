@@ -84,6 +84,7 @@ base_url = "http://127.0.0.1:8000"
 inference_path = "/v1/inference/function"
 timeout_seconds = 90
 temperature = 0.1
+auth_token = ""
 
 [galaxy]
 enabled = false

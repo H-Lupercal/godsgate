@@ -63,22 +63,6 @@ GENE_TARGET_EXCLUSIONS = {
     "RNA-SEQ",
     "SARS",
 }
-COMPUTATIONAL_PIPELINE_TERMS = (
-    "blast",
-    "alignment",
-    "align",
-    "domain",
-    "homolog",
-    "homology",
-    "sequence retrieval",
-    "sequence similarity",
-    "pipeline",
-    "differential expression",
-    "pathway enrichment",
-    "count matrix",
-)
-
-
 def build_intent_profile(topic: str, runtime_options: dict[str, object] | None = None) -> dict[str, object]:
     runtime_options = dict(runtime_options or {})
     normalized = " ".join(topic.split())
@@ -189,6 +173,9 @@ def decide_execution_mode(
     execution_mode = "literature_only"
     executable = False
     required_prerequisites: list[str] = []
+    missing_pipeline_target_prerequisites = [
+        "Provide a sequence, accession, gene target, or supported non-sequence input files for forced pipeline execution."
+    ]
     wants_research = work_mode != "pipeline_only" and (research_mode == "always" or research_mode == "auto" or is_review_request)
     pipeline_disabled = pipeline_mode == "never"
     pipeline_requested = work_mode != "research_only" and not pipeline_disabled
@@ -293,13 +280,13 @@ def decide_execution_mode(
         required_prerequisites = ["No supported non-sequence pipeline branch is configured for this input type."]
     elif pipeline_requested and classification["input_type"] == "generic_text":
         branch_reason = "forced_godsgate_for_general_request" if pipeline_mode == "always" else "no_computational_trigger"
-        if pipeline_mode == "always" and work_mode == "research_and_pipeline" and _looks_computational_pipeline_request(lowered):
+        if pipeline_mode == "always":
             branch = "blocked_missing_pipeline_target"
             route = "local_pipeline"
             execution_mode = "blocked"
             executable = False
             branch_reason = "missing_pipeline_target"
-            required_prerequisites = ["Provide a sequence, accession, gene target, or supported non-sequence input files for forced pipeline execution."]
+            required_prerequisites = list(missing_pipeline_target_prerequisites)
     if missing_sequence_payload and not context_sequence_candidate and not is_sequence_like and not looks_like_single_symbol:
         branch = "blocked"
         route = "local_pipeline"
@@ -307,6 +294,14 @@ def decide_execution_mode(
         executable = False
         branch_reason = "missing_sequence_or_accession"
         required_prerequisites = ["Sequence or accession required for this sequence-analysis request."]
+
+    if pipeline_mode == "always" and branch == "literature_only":
+        branch = "blocked_missing_pipeline_target"
+        route = "local_pipeline"
+        execution_mode = "blocked"
+        executable = False
+        branch_reason = "missing_pipeline_target"
+        required_prerequisites = list(missing_pipeline_target_prerequisites)
 
     needs_pipeline = branch not in {"literature_only"}
     blocking_issues = required_prerequisites if execution_mode == "blocked" or branch == "blocked" else []
@@ -754,10 +749,6 @@ def _bracketed_organism_hint(value: str) -> str | None:
     }
     lowered = raw.lower()
     return canonical.get(lowered) or " ".join(part.capitalize() for part in raw.split())
-
-
-def _looks_computational_pipeline_request(lowered: str) -> bool:
-    return any(term in lowered for term in COMPUTATIONAL_PIPELINE_TERMS)
 
 
 def _embedded_sequence_candidate(value: str) -> str | None:

@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import unittest
 
-from bioagent.models import ClaimRecord, SectionDraft, SourceRecord
+from bioagent.models import BlastHit, ClaimRecord, SectionDraft, SourceRecord
 from bioagent.research.claims import build_claims_matrix
 from bioagent.research.evidence_contract import build_evidence_contract
 from bioagent.research.planning import build_research_plan
 from bioagent.research.source_quality import source_evidence_quality
 from bioagent.research.source_relevance import apply_source_relevance, score_source_relevance
-from bioagent.research.novelty import build_novelty_claims
+from bioagent.research.novelty import build_novelty_claims, sequence_similarity_evidence_available
 from bioagent.research.intent_contract import ManuscriptIntentContract
 from bioagent.research.validators import (
     build_finish_validation_report,
@@ -262,7 +262,7 @@ class ResearchValidationTests(unittest.TestCase):
         self.assertIn("blast_nt", check["non_publication_blast_databases"])
         self.assertIn("blast_nr", check["non_publication_blast_databases"])
 
-    def test_methods_validation_accepts_remote_blast_fallback_for_sequence_readiness(self) -> None:
+    def test_methods_validation_blocks_remote_capability_without_completed_search(self) -> None:
         sources = [_source("L-crossref-1", source_type="paper", quality="resolved", database_name="Crossref")]
 
         check = validate_methods(
@@ -276,8 +276,150 @@ class ResearchValidationTests(unittest.TestCase):
             },
         )
 
+        self.assertFalse(check["passed"])
+        self.assertIn("blast_nt", check["non_publication_blast_databases"])
+        self.assertIn("blast_nr", check["non_publication_blast_databases"])
+
+    def test_methods_validation_passes_with_completed_remote_search(self) -> None:
+        sources = [_source("L-crossref-1", source_type="paper", quality="resolved", database_name="Crossref")]
+
+        check = validate_methods(
+            sources,
+            [],
+            execution_decision={"execution_mode": "local_pipeline", "needs_pipeline": True, "analysis_subtype": "sequence", "branch": "sequence_pipeline_local"},
+            analysis_summary={
+                "search_provenance": [
+                    {
+                        "program": "blastp",
+                        "database": "nr",
+                        "backend": "ncbi_remote_blast",
+                        "database_publication_ready": False,
+                        "completed": True,
+                        "hit_count": 0,
+                        "error": None,
+                    }
+                ]
+            },
+            capability_status={
+                "remote_blast": {"configured": True, "ready": True, "mode": "fallback"},
+                "blast_nt": {"metadata": {"scientific_quality": "seed", "sequence_count": 1}},
+                "blast_nr": {"metadata": {"scientific_quality": "unknown", "is_tiny": True, "sequence_count": 1}},
+            },
+        )
+
         self.assertTrue(check["passed"])
         self.assertEqual(check["non_publication_blast_databases"], [])
+
+    def test_methods_validation_passes_with_full_local_db_search(self) -> None:
+        sources = [_source("L-crossref-1", source_type="paper", quality="resolved", database_name="Crossref")]
+
+        check = validate_methods(
+            sources,
+            [],
+            execution_decision={"execution_mode": "local_pipeline", "needs_pipeline": True, "analysis_subtype": "sequence", "branch": "sequence_pipeline_local"},
+            analysis_summary={
+                "search_provenance": [
+                    {
+                        "program": "blastn",
+                        "database": "nt",
+                        "backend": "local_blast",
+                        "database_publication_ready": True,
+                        "completed": True,
+                        "hit_count": 0,
+                        "error": None,
+                    }
+                ]
+            },
+            capability_status={
+                "blast_nt": {"metadata": {"scientific_quality": "seed", "sequence_count": 1}},
+                "blast_nr": {"metadata": {"scientific_quality": "unknown", "is_tiny": True, "sequence_count": 1}},
+            },
+        )
+
+        self.assertTrue(check["passed"])
+        self.assertEqual(check["non_publication_blast_databases"], [])
+
+    def test_methods_validation_blocks_incomplete_remote_search(self) -> None:
+        sources = [_source("L-crossref-1", source_type="paper", quality="resolved", database_name="Crossref")]
+
+        check = validate_methods(
+            sources,
+            [],
+            execution_decision={"execution_mode": "local_pipeline", "needs_pipeline": True, "analysis_subtype": "sequence", "branch": "sequence_pipeline_local"},
+            analysis_summary={
+                "search_provenance": [
+                    {
+                        "program": "blastp",
+                        "database": "nr",
+                        "backend": "ncbi_remote_blast",
+                        "database_publication_ready": False,
+                        "completed": False,
+                        "hit_count": 0,
+                        "error": "timed out",
+                    }
+                ]
+            },
+            capability_status={
+                "remote_blast": {"configured": True, "ready": True, "mode": "fallback"},
+                "blast_nt": {"metadata": {"scientific_quality": "seed", "sequence_count": 1}},
+                "blast_nr": {"metadata": {"scientific_quality": "unknown", "is_tiny": True, "sequence_count": 1}},
+            },
+        )
+
+        self.assertFalse(check["passed"])
+        self.assertIn("blast_nt", check["non_publication_blast_databases"])
+        self.assertIn("blast_nr", check["non_publication_blast_databases"])
+
+    def test_sequence_similarity_evidence_accepts_zero_hit_completed_remote_search(self) -> None:
+        self.assertTrue(
+            sequence_similarity_evidence_available(
+                {
+                    "search_provenance": [
+                        {
+                            "program": "blastp",
+                            "database": "nr",
+                            "backend": "ncbi_remote_blast",
+                            "database_publication_ready": False,
+                            "completed": True,
+                            "hit_count": 0,
+                            "error": None,
+                        }
+                    ]
+                }
+            )
+        )
+
+    def test_sequence_similarity_evidence_accepts_publication_grade_hit(self) -> None:
+        hit = BlastHit(
+            accession="NP_001",
+            description="curated remote hit",
+            organism="Homo sapiens",
+            identity=94.0,
+            coverage=91.0,
+            evalue=1e-40,
+            bitscore=200.0,
+            source_program="blastp",
+            annotations={"execution_backend": "ncbi_remote_blast"},
+        )
+
+        self.assertTrue(sequence_similarity_evidence_available({"top_hits": [hit]}))
+
+    def test_sequence_similarity_evidence_rejects_untagged_and_placeholder_hits(self) -> None:
+        untagged = {
+            "accession": "LOCAL1",
+            "description": "local diagnostic-panel hit",
+            "organism": "Example organism",
+            "annotations": {"execution_backend": "local_blast"},
+        }
+        placeholder = {
+            "accession": "TEST_NR_001",
+            "description": "seed smoke_test hit",
+            "organism": "N/A",
+            "annotations": {"execution_backend": "ncbi_remote_blast", "remote": True},
+        }
+
+        self.assertFalse(sequence_similarity_evidence_available({"ranked_hits": [untagged, placeholder]}))
+        self.assertFalse(sequence_similarity_evidence_available({}))
 
     def test_synthesis_novelty_passes_with_independent_resolved_sources(self) -> None:
         sources = [
