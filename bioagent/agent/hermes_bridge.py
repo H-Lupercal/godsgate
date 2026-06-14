@@ -11,7 +11,7 @@ from typing import Any
 from urllib.parse import urlparse, urlsplit
 
 from bioagent.config import HermesSettings, Settings
-from bioagent.research.intent_contract import ALLOWED_NOVELTY_STATUSES, ALLOWED_PAPER_TYPES, ALLOWED_REQUIRED_GATES
+from bioagent.research.intent_contract import ALLOWED_NOVELTY_STATUSES, ALLOWED_PAPER_TYPES
 
 
 TASK_SCHEMAS: dict[str, str] = {
@@ -34,7 +34,6 @@ TASK_SCHEMAS: dict[str, str] = {
         '{"paper_type": one of ALLOWED_PAPER_TYPES, '
         '"novelty_status": one of ALLOWED_NOVELTY_STATUSES, '
         '"novelty_required": boolean, "should_execute_pipeline": boolean, '
-        '"required_gates": array using ALLOWED_REQUIRED_GATES, '
         '"classification_queries": string[], "rationale": string}'
     ),
 }
@@ -153,7 +152,7 @@ def _schema_for_task(task: str) -> str:
             schema,
             f"ALLOWED_PAPER_TYPES={sorted(ALLOWED_PAPER_TYPES)}",
             f"ALLOWED_NOVELTY_STATUSES={sorted(ALLOWED_NOVELTY_STATUSES)}",
-            f"ALLOWED_REQUIRED_GATES={sorted(ALLOWED_REQUIRED_GATES)}",
+            "Do not emit required_gates; Godsgate derives validation gates from paper_type.",
         ]
     )
 

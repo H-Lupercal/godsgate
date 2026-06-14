@@ -68,10 +68,12 @@ class AutonomousBioPipeline:
         agent_name: str | None = None,
         workflow_path: str | None = None,
         runtime_options: dict[str, object] | None = None,
+        launch_context: dict[str, object] | None = None,
     ) -> dict[str, object]:
         return self.agent_adapter(agent_name or self.settings.pipeline.default_agent, workflow_path).run(
             raw_input,
             runtime_options=runtime_options,
+            launch_context=launch_context,
         )
 
     def agent_adapter(self, agent_name: str = "hermes", workflow_path: str | None = None):
@@ -162,7 +164,7 @@ class AutonomousBioPipeline:
         return self.agent_manifest("hermes")
 
     def search_literature(self, topic: str) -> list[dict[str, object]]:
-        return [item.__dict__ for item in build_literature_sources(topic)]
+        return [item.__dict__ for item in build_literature_sources(topic, settings=self.settings)]
 
     def search_databases(self, topic: str) -> list[dict[str, object]]:
         return [item.__dict__ for item in build_database_sources(topic, settings=self.settings)]

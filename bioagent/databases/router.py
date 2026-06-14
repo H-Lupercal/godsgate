@@ -33,6 +33,9 @@ def classify_task(raw_input: str) -> TaskContext:
     elif any(term in lowered for term in ("arrayexpress", "expression atlas", "expression dataset", "rnaseq", "rna-seq")):
         biological_object = "dataset"
         task_intent = "expression_dataset_lookup"
+    elif _looks_broad_paper_evidence_question(normalized, lowered, parsed, accessions):
+        biological_object = "unknown"
+        task_intent = "paper_evidence_collection"
     elif any(term in lowered for term in ("domain", "motif", "architecture", "pfam", "cdd", "prosite", "smart", "tigrfam", "bacterial family", "prokaryotic family", "operon-associated")):
         biological_object = "protein" if any(term in lowered for term in ("protein", "signaling", "extracellular")) else "gene"
         task_intent = "domain_annotation"
@@ -147,6 +150,65 @@ def _looks_like_gene_symbol(value: str) -> bool:
     if re.fullmatch(r"[A-Z]{1,5}\d{1,4}", candidate) is not None:
         return True
     return candidate.isalpha()
+
+
+def _looks_broad_paper_evidence_question(normalized: str, lowered: str, parsed, accessions: list[str]) -> bool:
+    if len(normalized.split()) < 12:
+        return False
+    if accessions:
+        return False
+    if parsed is not None and (parsed.sequence is not None or parsed.kind.value == "accession"):
+        return False
+    if _has_specific_gene_or_protein_target(normalized):
+        return False
+    broad_terms = (
+        "workflow",
+        "literature",
+        "evidence",
+        "research",
+        "public",
+        "studies",
+        "trait",
+        "traits",
+        "panomics",
+        "pangenome",
+        "pan-genomics",
+        "multi-omics",
+        "machine-learning",
+        "machine learning",
+    )
+    return any(term in lowered for term in broad_terms)
+
+
+def _has_specific_gene_or_protein_target(normalized: str) -> bool:
+    exclusions = {
+        "BLAST",
+        "CDD",
+        "DNA",
+        "ENA",
+        "FASTA",
+        "FASTQ",
+        "GEO",
+        "GWAS",
+        "HMMER",
+        "INTERPRO",
+        "NCBI",
+        "PAV",
+        "PFAM",
+        "QTL",
+        "RNA",
+        "RNA-SEQ",
+        "SNP",
+        "SV",
+        "TE",
+    }
+    for match in re.finditer(r"\b[A-Z][A-Z0-9-]{1,15}\b", normalized):
+        token = match.group(0)
+        if token in exclusions:
+            continue
+        if re.fullmatch(r"[A-Z]{1,5}\d{0,4}", token) is not None:
+            return True
+    return False
 
 
 def _max_connectors_for_task(task: TaskContext) -> int:

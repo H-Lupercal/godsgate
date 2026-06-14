@@ -14,6 +14,8 @@ def compile_manuscript(
     sections: list[SectionDraft],
     references_bib_path: str | None = None,
     requested_formats: list[str] | None = None,
+    *,
+    status_banner: str | None = None,
 ) -> dict[str, object]:
     root = Path(output_dir)
     manuscript_dir = root / "manuscript"
@@ -21,6 +23,9 @@ def compile_manuscript(
     formats = {item.strip().lower() for item in (requested_formats or ["md", "html"]) if item.strip()}
     formats.update({"md", "html"})
     body = [f"# {title}", ""]
+    if status_banner and status_banner.strip():
+        body.append(status_banner.strip())
+        body.append("")
     for section in sections:
         body.append(section.content.strip())
         body.append("")

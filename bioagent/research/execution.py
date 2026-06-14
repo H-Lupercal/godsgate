@@ -63,6 +63,37 @@ GENE_TARGET_EXCLUSIONS = {
     "RNA-SEQ",
     "SARS",
 }
+PIPELINE_RUN_STATUSES = ("PIPELINE_EXECUTED", "PIPELINE_BLOCKED", "PIPELINE_SKIPPED", "LITERATURE_ONLY")
+
+
+def derive_pipeline_run_status(
+    execution_decision: dict[str, object] | None,
+    galaxy_jobs: list[dict[str, object]] | None,
+) -> str:
+    """Classify whether the pipeline step executed, blocked, skipped, or stayed literature-only."""
+
+    decision = dict(execution_decision or {})
+    execution_mode = str(decision.get("execution_mode") or "")
+    branch = str(decision.get("branch") or "")
+    needs_pipeline = bool(decision.get("needs_pipeline"))
+    executable = bool(decision.get("executable"))
+    contract_status = str(decision.get("execution_contract_status") or "")
+    jobs_ran = isinstance(galaxy_jobs, list) and len(galaxy_jobs) > 0
+
+    executed = jobs_ran or (
+        execution_mode in {"galaxy_pipeline", "local_pipeline"}
+        and executable
+        and contract_status != "not_executable"
+    )
+    if executed:
+        return "PIPELINE_EXECUTED"
+    if execution_mode == "blocked" or contract_status == "not_executable":
+        return "PIPELINE_BLOCKED"
+    if not needs_pipeline and branch == "literature_only":
+        return "LITERATURE_ONLY"
+    return "PIPELINE_SKIPPED"
+
+
 def build_intent_profile(topic: str, runtime_options: dict[str, object] | None = None) -> dict[str, object]:
     runtime_options = dict(runtime_options or {})
     normalized = " ".join(topic.split())
@@ -76,14 +107,20 @@ def build_intent_profile(topic: str, runtime_options: dict[str, object] | None =
 
     work_mode = str(runtime_options.get("work_mode", "")).strip().lower()
     if work_mode not in {"research_only", "pipeline_only", "research_and_pipeline"}:
-        if str(runtime_options.get("research_mode", "auto")).strip().lower() == "never":
+        research_mode = str(runtime_options.get("research_mode", "auto")).strip().lower()
+        pipeline_mode_option = str(runtime_options.get("pipeline_mode", "auto")).strip().lower()
+        if research_mode == "never":
             work_mode = "pipeline_only"
-        elif str(runtime_options.get("pipeline_mode", "auto")).strip().lower() == "never":
+        elif pipeline_mode_option == "never":
             work_mode = "research_only"
-        elif _looks_research_only(lowered):
-            work_mode = "research_only"
+        elif pipeline_mode_option == "always":
+            work_mode = "research_and_pipeline"
         elif classification["input_type"] in {"sequence", "count_matrix", "reads_or_alignments", "assembly", "image", "taxonomy_or_metagenomics"}:
             work_mode = "research_and_pipeline"
+        elif _looks_pipeline_or_workflow_request(lowered) and _looks_research_evidence_request(lowered):
+            work_mode = "research_and_pipeline"
+        elif _looks_pure_research_request(lowered):
+            work_mode = "research_only"
         else:
             work_mode = "research_and_pipeline"
 
@@ -423,6 +460,7 @@ def write_execution_artifacts(
         json.dumps(
             {
                 "execution_mode": execution_decision.get("execution_mode"),
+                "pipeline_run_status": derive_pipeline_run_status(execution_decision, galaxy_jobs or []),
                 "result_mode": execution_decision.get("result_mode"),
                 "route": execution_decision.get("route"),
                 "galaxy_server": execution_decision.get("galaxy_server"),
@@ -850,7 +888,34 @@ def _initial_result_mode(execution_mode: str, routing_reason: str) -> str:
 
 
 def _looks_research_only(lowered: str) -> bool:
+    return _looks_pure_research_request(lowered)
+
+
+def _looks_research_evidence_request(lowered: str) -> bool:
     return any(term in lowered for term in ("review", "survey", "literature", "evidence synthesis", "meta-analysis"))
+
+
+def _looks_pipeline_or_workflow_request(lowered: str) -> bool:
+    return any(
+        term in lowered
+        for term in (
+            "workflow",
+            "pipeline",
+            "bioinformatics workflow",
+            "computational workflow",
+            "run ",
+            "execute",
+            "execution",
+            "conduct analysis",
+            "analyze this",
+            "analyze these",
+            "analyze the provided",
+        )
+    )
+
+
+def _looks_pure_research_request(lowered: str) -> bool:
+    return _looks_research_evidence_request(lowered) and not _looks_pipeline_or_workflow_request(lowered)
 
 
 def _looks_evidence_pack_request(lowered: str) -> bool:

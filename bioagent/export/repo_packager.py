@@ -11,6 +11,7 @@ def package_repo_export(
     include_repo_export: bool,
     generated_code_paths: list[str] | None = None,
     commands_used: list[str] | None = None,
+    launch_context: dict[str, object] | None = None,
 ) -> dict[str, object]:
     root = Path(output_dir)
     provenance_dir = root / "provenance"
@@ -21,6 +22,7 @@ def package_repo_export(
         "include_repo_export": include_repo_export,
         "generated_code_paths": generated_code_paths or [],
         "commands_used": commands_used or [],
+        "launch_context": launch_context or {},
         "submission_ready": False,
     }
     readiness_path = root / "quality_checks" / "submission_readiness.json"

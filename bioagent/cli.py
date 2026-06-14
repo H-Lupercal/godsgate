@@ -13,6 +13,7 @@ from bioagent.export.repo_packager import package_repo_export
 from bioagent.models import to_jsonable
 from bioagent.onboarding import doctor_report, initialize_workspace, quickstart_guide
 from bioagent.pipeline.retrieval import InvalidIdentifierError, OrganismHintRequiredError
+from bioagent.provenance import build_cli_launch_context
 from bioagent.tools.registry import build_tool_registry, configure_default_pipeline
 from bioagent.datasets.blast import blast_dataset_status, bootstrap_blast_database, list_blast_databases
 from bioagent.datasets.pfam import bootstrap_pfam, pfam_status
@@ -311,10 +312,18 @@ def main() -> None:
         assert pipeline is not None
         workflow_path = args.workflow or str(Path("configs") / "hermes_research_paper_workflow.yaml")
         runtime_options = _interactive_research_intent(args.topic, _paper_runtime_options(args))
+        launch_context = build_cli_launch_context(
+            argv=list(sys.argv),
+            command_name=args.command,
+            config_path=args.config,
+            workflow_path=workflow_path,
+            agent=args.agent,
+        )
         result = pipeline.agent_adapter(args.agent, workflow_path=workflow_path).run(
             args.topic,
             report_formats=[item.strip() for item in str(args.paper_format).split(",") if item.strip()],
             runtime_options=runtime_options,
+            launch_context=launch_context,
         )
         if args.json:
             print(json.dumps(to_jsonable(result), indent=2))
@@ -335,6 +344,13 @@ def main() -> None:
 
     assert pipeline is not None
     query = args.query
+    launch_context = build_cli_launch_context(
+        argv=list(sys.argv),
+        command_name=args.command,
+        config_path=args.config,
+        workflow_path=args.workflow,
+        agent=args.agent,
+    )
     try:
         while True:
             try:
@@ -344,6 +360,7 @@ def main() -> None:
                     resume_allow_input_mismatch=bool(args.resume_allow_input_mismatch),
                     report_formats=[item.strip() for item in str(args.report_format).split(",") if item.strip()],
                     runtime_options=_runtime_options(args),
+                    launch_context=launch_context,
                 )
                 break
             except OrganismHintRequiredError as exc:

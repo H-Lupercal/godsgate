@@ -6,11 +6,41 @@ import unittest
 
 from bioagent.agent.hermes_inference import HermesInferenceClient
 from bioagent.config import BlastSettings, Settings
-from bioagent.research.execution import build_capability_status, decide_execution_mode
+from bioagent.research.execution import build_capability_status, build_intent_profile, decide_execution_mode
 from bioagent.research.planning import build_research_plan
 
 
 class ResearchExecutionTests(unittest.TestCase):
+    def test_mixed_bioinformatics_literature_workflow_defaults_to_research_and_pipeline(self) -> None:
+        profile = build_intent_profile(
+            "Design a bioinformatics workflow for orphan-crop panomics using public literature, "
+            "pangenome evidence, structural variants, methylome evidence, and machine-learning prediction."
+        )
+
+        self.assertEqual(profile["work_mode"], "research_and_pipeline")
+
+    def test_pure_literature_review_defaults_to_research_only(self) -> None:
+        profile = build_intent_profile("Review the literature on orphan crop pangenomics and climate adaptation.")
+
+        self.assertEqual(profile["work_mode"], "research_only")
+
+    def test_pipeline_mode_always_is_not_downgraded_by_literature_terms(self) -> None:
+        settings = Settings()
+        topic = (
+            "Use public literature and a bioinformatics workflow to evaluate orphan-crop pangenome, "
+            "structural-variant, methylome, and machine-learning evidence for climate-adaptive traits."
+        )
+
+        decision = decide_execution_mode(
+            topic,
+            build_research_plan(topic),
+            settings,
+            runtime_options={"pipeline_mode": "always", "research_mode": "always"},
+        )
+
+        self.assertNotEqual(decision["execution_mode"], "literature_only")
+        self.assertTrue(decision["needs_pipeline"])
+
     def test_build_capability_status_uses_hermes_readiness_probe(self) -> None:
         original = HermesInferenceClient.readiness_probe
         try:

@@ -25,6 +25,37 @@ class PaperCompilerTests(unittest.TestCase):
             self.assertTrue(Path(outputs["html"]).is_file())
             self.assertIn("converter_error", outputs)
 
+    def test_compile_manuscript_without_banner_is_byte_compatible(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            outputs = compile_manuscript(
+                tempdir,
+                "Test Paper",
+                [
+                    SectionDraft(section_name="Introduction", content="## Introduction\n\nHello world.\n"),
+                    SectionDraft(section_name="Conclusion", content="## Conclusion\n\nDone.\n"),
+                ],
+            )
+
+            markdown = Path(outputs["markdown"]).read_text(encoding="utf-8")
+
+        self.assertEqual(markdown, "# Test Paper\n\n## Introduction\n\nHello world.\n\n## Conclusion\n\nDone.\n")
+
+    def test_compile_manuscript_inserts_status_banner_after_title(self) -> None:
+        banner = "> **Run status: PIPELINE_BLOCKED - NO COMPUTATIONAL RESULTS.**"
+        with tempfile.TemporaryDirectory() as tempdir:
+            outputs = compile_manuscript(
+                tempdir,
+                "Test Paper",
+                [SectionDraft(section_name="Introduction", content="## Introduction\n\nHello world.\n")],
+                status_banner=banner,
+            )
+
+            markdown = Path(outputs["markdown"]).read_text(encoding="utf-8")
+            html = Path(outputs["html"]).read_text(encoding="utf-8")
+
+        self.assertTrue(markdown.startswith(f"# Test Paper\n\n{banner}\n\n## Introduction"))
+        self.assertIn("Run status: PIPELINE_BLOCKED", html)
+
     def test_compile_manuscript_only_runs_requested_converters(self) -> None:
         section = SectionDraft(section_name="Methods", content="## Methods\n\nText.", citations=[], claim_ids=[])
         with tempfile.TemporaryDirectory() as directory:

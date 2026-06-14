@@ -10,7 +10,7 @@ class BioCycConnector(SeededConnector):
     trust_level = "curated"
     provider = "BioCyc"
     database_name = "BioCyc"
-    base_url = "https://biocyc.org/search?query="
+    base_url = "https://biocyc.org/gene-search.shtml?search="
     source_note = "Organism-specific pathway and metabolic-map context."
     trust_score = 0.85
     claim_template = "{database_name} provides organism-specific pathway context for {query}."

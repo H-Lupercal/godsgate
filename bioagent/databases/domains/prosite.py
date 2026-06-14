@@ -10,7 +10,7 @@ class PROSITEConnector(SeededConnector):
     trust_level = "curated"
     provider = "PROSITE"
     database_name = "PROSITE"
-    base_url = "https://prosite.expasy.org/cgi-bin/prosite/search_ac?"
+    base_url = "https://prosite.expasy.org/cgi-bin/prosite/prosite-search-ac?query="
     source_note = "Motif, pattern, and functional site context."
     trust_score = 0.89
     claim_template = "{database_name} provides motif-level evidence for {query}."

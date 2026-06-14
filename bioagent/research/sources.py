@@ -9,7 +9,7 @@ from bioagent.databases import build_database_service
 from bioagent.databases.schemas import EvidenceBundle
 from bioagent.models import SourceRecord, to_jsonable
 from bioagent.research.evidence_contract import EvidenceContract, build_evidence_contract, build_query_plan, query_is_broad
-from bioagent.research.literature_connectors import fetch_literature_sources
+from bioagent.research.literature_connectors import NetworkIdentity, fetch_literature_sources
 from bioagent.research.source_quality import partition_sources_by_quality, source_evidence_quality
 
 
@@ -83,15 +83,17 @@ def build_literature_sources(
     *,
     context: str | None = None,
     evidence_contract: EvidenceContract | None = None,
+    settings: Settings | None = None,
 ) -> list[SourceRecord]:
     normalized = " ".join(topic.split())
     contract = evidence_contract or build_evidence_contract(normalized, context=context)
     query_plan = build_literature_query_plan(normalized, context=context, evidence_contract=contract)
     runnable_queries = [str(item["query"]) for item in query_plan if item.get("query") and not item.get("broad")]
     primary_query = runnable_queries[0] if runnable_queries else normalized
+    identity = NetworkIdentity.from_settings(settings)
     collected: list[SourceRecord] = []
     for query in runnable_queries or [primary_query]:
-        for source in fetch_literature_sources(query, max_results_per_connector=3):
+        for source in fetch_literature_sources(query, max_results_per_connector=3, identity=identity):
             source.metadata["connector_query"] = query
             collected.append(source)
     sources = _deduplicate_sources(collected)

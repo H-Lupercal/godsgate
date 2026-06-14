@@ -10,7 +10,7 @@ class DDBJConnector(SeededConnector):
     trust_level = "reference"
     provider = "DDBJ"
     database_name = "DDBJ"
-    base_url = "https://getentry.ddbj.nig.ac.jp/search/get_entry?query="
+    base_url = "https://getentry.ddbj.nig.ac.jp/getentry/na/"
     source_note = "Secondary Japanese nucleotide archive mirror and accession coverage."
     trust_score = 0.77
     claim_template = "{database_name} provides secondary nucleotide-archive context for {query}."

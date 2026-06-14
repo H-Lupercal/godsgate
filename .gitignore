@@ -22,7 +22,130 @@ ENV/
 .env
 .env.*
 !.env.example
+*.env
+*.env.*
+.envrc
+.direnv/
+*.local
+*.local.*
+*.secret
+*.secrets
+*.secret.*
+*.secrets.*
+
+# Local config files that may contain API keys, hostnames, emails, or paths
 configs/system.toml
+configs/system.local.toml
+configs/*.local.toml
+configs/*secret*.toml
+configs/*secrets*.toml
+configs/*credential*.toml
+configs/*credentials*.toml
+configs/*private*.toml
+!configs/system.example.toml
+
+# Credential stores, tokens, and service-account payloads
+secrets/
+.secrets/
+credentials/
+.credentials/
+tokens/
+.tokens/
+auth/
+.auth/
+*.token
+*.tokens
+token.*
+tokens.*
+secret.*
+secrets.*
+credential.*
+credentials.*
+*credentials.json
+*credential.json
+service-account*.json
+service_account*.json
+client_secret*.json
+oauth*.json
+*_oauth.json
+
+# Private keys, certificates, password vaults, and signing material
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.crt
+*.cer
+*.csr
+*.jks
+*.keystore
+*.kdbx
+*.gpg
+*.pgp
+*.asc
+id_rsa
+id_rsa.*
+id_dsa
+id_dsa.*
+id_ecdsa
+id_ecdsa.*
+id_ed25519
+id_ed25519.*
+
+# Cloud, package-manager, model-provider, and API client credentials
+.aws/
+.azure/
+.gcloud/
+.config/gcloud/
+.kube/
+.docker/config.json
+.netrc
+.npmrc
+.pypirc
+pip.conf
+pip.ini
+.gem/credentials
+.huggingface/
+.cache/huggingface/
+.openai/
+.anthropic/
+.ollama/
+
+# Browser/session/user-profile state
+cookies.txt
+cookies.sqlite
+session.json
+session*.json
+sessions/
+.sessions/
+browser_state.json
+storage_state.json
+playwright/.auth/
+playwright-auth/
+
+# Local personal, private, PII/PHI, and user-provided data
+personal/
+private/
+pii/
+phi/
+PHI/
+local/
+scratch/
+downloads/
+uploads/
+attachments/
+data/private/
+data/personal/
+data/pii/
+data/phi/
+data/PHI/
+data/raw/
+data/local/
+data/uploads/
+data/identifiers/
+data/study_inputs/
+data/user_inputs/
 
 # Build / packaging
 dist/
@@ -43,15 +166,24 @@ Thumbs.db
 *.log
 logs/
 wget-log
+*.trace
+*.har
 
 # Local run artifacts (bioagent default output_root / workflow run_directory)
 outputs/
 debug_loops/
+godsgate_results/
+run_artifacts/
+artifacts/private/
 
 # Local SQLite DBs (e.g. dyohelix protein_function_agent default path)
+*.db
+*.sqlite
 *.sqlite3
 *.sqlite3-shm
 *.sqlite3-wal
+*.db-shm
+*.db-wal
 
 # Local datasets / caches / retrieval mirrors
 data/cache/
@@ -78,6 +210,9 @@ full_runinfo.csv
 # Local tooling / workflow metadata
 .codex
 .codex/
+.agents/local/
+.agents/state/
+.agents/tmp/
 .agents/skills/
 _bmad/
 _bmad-output/

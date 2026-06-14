@@ -36,7 +36,8 @@ ALLOWED_REQUIRED_GATES = {
     "docx_pdf_converter_available",
 }
 
-DEFAULT_REVIEW_GATES = [
+_BASE_EVIDENCE_GATES = [
+    "intent_classification_complete",
     "resolved_evidence_present",
     "claims_supported",
     "citations_valid",
@@ -46,7 +47,33 @@ DEFAULT_REVIEW_GATES = [
     "style_within_range",
 ]
 
+REQUIRED_GATES_BY_PAPER_TYPE = {
+    "original_research": _BASE_EVIDENCE_GATES + ["results_consistent"],
+    "novel_synthesis_preprint": _BASE_EVIDENCE_GATES + ["results_consistent"],
+    "analysis_report": _BASE_EVIDENCE_GATES + ["results_consistent"],
+    "literature_review": list(_BASE_EVIDENCE_GATES),
+    "evidence_report": list(_BASE_EVIDENCE_GATES),
+    "database_review": list(_BASE_EVIDENCE_GATES),
+    "feasibility_or_review_plan": [
+        "intent_classification_complete",
+        "claims_supported",
+        "citations_valid",
+        "limitations_present",
+        "style_within_range",
+    ],
+}
+
+DEFAULT_REVIEW_GATES = list(_BASE_EVIDENCE_GATES)
+
 DEFAULT_NOVELTY_GATES = DEFAULT_REVIEW_GATES + ["novelty_supported"]
+
+
+def gates_for_paper_type(paper_type: str, *, novelty_required: bool) -> list[str]:
+    gates = REQUIRED_GATES_BY_PAPER_TYPE.get(paper_type, _BASE_EVIDENCE_GATES)
+    unknown_gates = [gate for gate in gates if gate not in ALLOWED_REQUIRED_GATES]
+    if unknown_gates:
+        raise IntentContractError(f"unknown required_gates: {', '.join(unknown_gates)}")
+    return _normalize_required_gates(list(gates), novelty_required=novelty_required)
 
 
 class IntentContractError(ValueError):
@@ -81,13 +108,7 @@ class ManuscriptIntentContract:
             raise IntentContractError(f"novelty_status must be one of {sorted(ALLOWED_NOVELTY_STATUSES)}")
         novelty_required = _required_bool(payload, "novelty_required")
         should_execute_pipeline = _required_bool(payload, "should_execute_pipeline")
-        required_gates = _string_list(payload.get("required_gates"), "required_gates")
-        if not required_gates:
-            required_gates = list(DEFAULT_NOVELTY_GATES if novelty_required else DEFAULT_REVIEW_GATES)
-        unknown_gates = [gate for gate in required_gates if gate not in ALLOWED_REQUIRED_GATES]
-        if unknown_gates:
-            raise IntentContractError(f"unknown required_gates: {', '.join(unknown_gates)}")
-        required_gates = _normalize_required_gates(required_gates, novelty_required=novelty_required)
+        required_gates = gates_for_paper_type(paper_type, novelty_required=novelty_required)
         classification_queries = _string_list(payload.get("classification_queries", []), "classification_queries")
         rationale = str(payload.get("rationale", "") or "").strip()
         confidence = _optional_float(payload.get("confidence"))

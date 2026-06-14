@@ -10,7 +10,7 @@ class MiRBaseConnector(SeededConnector):
     trust_level = "curated"
     provider = "miRBase"
     database_name = "miRBase"
-    base_url = "https://www.mirbase.org/search.shtml?q="
+    base_url = "https://www.mirbase.org/results/?query="
     source_note = "MicroRNA-specific context."
     trust_score = 0.91
     claim_template = "{database_name} provides microRNA-specific evidence for {query}."

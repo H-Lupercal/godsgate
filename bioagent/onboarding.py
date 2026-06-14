@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 
 from bioagent.config import Settings, settings_to_toml
+from bioagent.databases.health import check_database_connectors
 from bioagent.validation import validate_environment, validate_workflow
 
 
@@ -77,10 +78,12 @@ def doctor_report(config_path: str | Path, workflow_path: str | Path | None = No
     selected_workflow = Path(workflow_path) if workflow_path else Path(settings.pipeline.workflow_root) / f"{settings.pipeline.default_agent}_workflow.yaml"
     environment = validate_environment(settings, workflow_path=selected_workflow)
     workflow = validate_workflow(selected_workflow)
+    connectors = check_database_connectors(settings)
     return {
         "config_path": str(config_file),
         "workflow_path": str(selected_workflow),
         "environment": environment,
+        "connectors": connectors,
         "workflow": workflow,
     }
 

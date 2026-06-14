@@ -9,6 +9,7 @@ import json
 from bioagent.integrations.alignment import AlignmentUnavailableError
 from bioagent.integrations.blast import BlastPrerequisiteError
 from bioagent.integrations.galaxy import GalaxyIntegrationError, GalaxyWorkflowReviewRequired
+from bioagent.integrations.http_client import is_placeholder_email
 from bioagent.export.repo_packager import package_repo_export
 from bioagent.figures.evidence_summary import generate_evidence_summary_figure
 from bioagent.figures.table_renderer import generate_tables
@@ -64,7 +65,7 @@ from bioagent.research import (
 )
 from bioagent.research.evidence_graph import write_evidence_artifacts
 from bioagent.research.evidence_contract import EvidenceContract, build_evidence_contract
-from bioagent.research.execution import build_capability_status, decide_execution_mode, write_execution_artifacts
+from bioagent.research.execution import build_capability_status, decide_execution_mode, derive_pipeline_run_status, write_execution_artifacts
 from bioagent.research.intent_contract import (
     DEFAULT_NOVELTY_GATES,
     DEFAULT_REVIEW_GATES,
@@ -153,6 +154,7 @@ class WorkflowContext:
     novelty_claims: list[dict[str, object]] = field(default_factory=list)
     novelty_check: dict[str, object] | None = None
     runtime_options: dict[str, object] = field(default_factory=dict)
+    launch_context: dict[str, object] | None = None
     intent_profile: dict[str, object] | None = None
     intent_contract: ManuscriptIntentContract | None = None
     evidence_contract: EvidenceContract | None = None
@@ -173,6 +175,7 @@ class WorkflowExecutor:
         resume_allow_input_mismatch: bool = False,
         report_formats: list[str] | None = None,
         runtime_options: dict[str, object] | None = None,
+        launch_context: dict[str, object] | None = None,
     ) -> dict[str, object]:
         context = self._build_context(
             raw_input,
@@ -181,10 +184,16 @@ class WorkflowExecutor:
         )
         context.report_formats = report_formats
         context.runtime_options = dict(runtime_options or {})
+        if launch_context is not None:
+            context.launch_context = dict(launch_context)
         if context.runtime_options:
             context.state_store.set_context("runtime_options", context.runtime_options)
+        if context.launch_context:
+            context.state_store.set_context("launch_context", context.launch_context)
         context.capability_status = build_capability_status(self.pipeline.settings)
         context.state_store.set_context("capability_status", context.capability_status)
+        context.environment_warnings = self._identity_environment_warnings()
+        context.state_store.set_context("environment_warnings", context.environment_warnings)
 
         while context.pending_steps:
             step_name = context.pending_steps.pop(0)
@@ -276,6 +285,7 @@ class WorkflowExecutor:
         context.inference = FunctionHypothesis.from_dict(restored["inference"]) if isinstance(restored.get("inference"), dict) else None
         context.alignment = AlignmentSummary.from_dict(restored["alignment"]) if isinstance(restored.get("alignment"), dict) else None
         context.intent_profile = dict(restored.get("intent_profile", {}) or {}) or None
+        context.launch_context = dict(restored.get("launch_context", {}) or {}) or None
         raw_intent_contract = restored.get("intent_contract")
         if isinstance(raw_intent_contract, dict):
             try:
@@ -640,6 +650,7 @@ class WorkflowExecutor:
             context.state_store.state.output_dir,
             include_repo_export=False,
             commands_used=[f"{self.agent_name}:{self.workflow.name}:sequence_run"],
+            launch_context=context.launch_context,
         )
         context.state_store.set_context("sequence_package", packaged)
         return paths
@@ -652,6 +663,7 @@ class WorkflowExecutor:
             "workflow_name": context.workflow.name,
             "policy": context.workflow.policy,
             "runtime_options": runtime_options,
+            "launch_context": context.launch_context or {},
             "user_intent": inferred_intent,
         }
         memory_path = Path(context.state_store.state.output_dir) / "memory_snapshot.json"
@@ -745,7 +757,11 @@ class WorkflowExecutor:
         for query in contract.classification_queries[:2]:
             probe: dict[str, object] = {"query": query, "literature_sources": [], "database_sources": [], "errors": []}
             try:
-                literature = build_literature_sources(query, context=str(context.runtime_options.get("context") or ""))[:3]
+                literature = build_literature_sources(
+                    query,
+                    context=str(context.runtime_options.get("context") or ""),
+                    settings=self.pipeline.settings,
+                )[:3]
                 probe["literature_sources"] = [self._intent_probe_source_summary(source) for source in literature]
             except Exception as exc:
                 probe["errors"].append(f"literature_probe_failed: {exc}")
@@ -901,6 +917,7 @@ class WorkflowExecutor:
                 context.raw_input,
                 context=str(context.runtime_options.get("context") or ""),
                 evidence_contract=context.evidence_contract,
+                settings=self.pipeline.settings,
             )
         )
         context.state_store.set_context("sources", context.sources)
@@ -1604,12 +1621,15 @@ class WorkflowExecutor:
         if context.validation_report is not None and not context.validation_report.passed:
             title = "Preprint Readiness Blocked"
             sections = _blocked_readiness_sections(context)
+        run_status = derive_pipeline_run_status(context.execution_decision or {}, context.galaxy_jobs or [])
+        status_banner = _pipeline_status_banner(run_status, context.execution_decision or {})
         outputs = compile_manuscript(
             context.state_store.state.output_dir,
             title,
             sections,
             references_bib_path=references_bib if Path(references_bib).exists() else None,
             requested_formats=[item.strip().lower() for item in (context.report_formats or []) if item.strip()],
+            status_banner=status_banner,
         )
         if context.validation_report is not None:
             methods_check = validate_methods(
@@ -1729,6 +1749,7 @@ class WorkflowExecutor:
             context.state_store.state.output_dir,
             include_repo_export=bool(context.runtime_options.get("include_repo_export", self.workflow.policy.get("include_repo_export", False))),
             commands_used=[f"{self.agent_name}:{self.workflow.name}"],
+            launch_context=context.launch_context,
         )
         debug_path = Path(context.state_store.state.output_dir) / "debug_bundle.json"
         debug_path.write_text(
@@ -2045,7 +2066,7 @@ class WorkflowExecutor:
         }
 
     def _build_environment_warnings(self, context: WorkflowContext) -> list[dict[str, str]]:
-        warnings: list[dict[str, str]] = []
+        warnings: list[dict[str, str]] = self._identity_environment_warnings()
         evidence_quality = context.evidence_quality or {}
         if evidence_quality.get("smoke_test_environment"):
             warnings.append(
@@ -2068,7 +2089,7 @@ class WorkflowExecutor:
                     "message": "Hermes inference is unavailable, so this run used heuristic inference only.",
                 }
             )
-        if (
+        if evidence_quality and (
             evidence_quality.get("no_filtered_hits")
             or evidence_quality.get("only_placeholder_hits")
             or not evidence_quality.get("usable_alignment_hit_count")
@@ -2080,6 +2101,20 @@ class WorkflowExecutor:
                 }
             )
         return warnings
+
+    def _identity_environment_warnings(self) -> list[dict[str, str]]:
+        settings = getattr(self.pipeline, "settings", None)
+        if settings is None or not is_placeholder_email((settings.retrieval.email or "").strip()):
+            return []
+        return [
+            {
+                "code": "ncbi_contact_missing",
+                "message": (
+                    "No real NCBI contact email is configured ([retrieval].email), so PubMed/NCBI "
+                    "requests may be throttled and yield placeholder-dominated evidence."
+                ),
+            }
+        ]
 
     def _blast_environment_quality(self, context: WorkflowContext) -> dict[str, bool]:
         if self._uses_remote_blast_results(context):
@@ -2169,6 +2204,31 @@ class WorkflowExecutor:
         next_steps.append("Use `research-paper` for literature, pathway, or gene-level biology questions that are broader than sequence evidence.")
         next_steps.append("Inspect domains and conserved motifs only as provisional clues until stronger homolog evidence is available.")
         context.inference.recommended_next_steps = next_steps
+
+
+def _pipeline_status_banner(run_status: str, execution_decision: dict[str, object]) -> str:
+    blocking = [str(item) for item in (execution_decision.get("blocking_issues", []) or []) if str(item)]
+    reason = blocking[0] if blocking else "no executable backend was bound"
+    if run_status == "PIPELINE_EXECUTED":
+        return (
+            "> **Run status: PIPELINE_EXECUTED.** A bioinformatics pipeline executed for this run; "
+            "see `analysis/galaxy_jobs.json` for execution provenance."
+        )
+    if run_status == "PIPELINE_BLOCKED":
+        return (
+            "> **Run status: PIPELINE_BLOCKED - NO COMPUTATIONAL RESULTS.** A pipeline was required but "
+            f"could not execute ({reason}). Any quantitative statements below come from literature "
+            "synthesis only, not from an executed analysis."
+        )
+    if run_status == "PIPELINE_SKIPPED":
+        return (
+            "> **Run status: PIPELINE_SKIPPED.** No bioinformatics pipeline was run for this request; "
+            "this document is a literature/design synthesis, not a computational result."
+        )
+    return (
+        "> **Run status: LITERATURE_ONLY.** This is a literature evidence synthesis. "
+        "No bioinformatics pipeline was executed."
+    )
 
 
 def _blocked_readiness_sections(context: WorkflowContext) -> list[SectionDraft]:

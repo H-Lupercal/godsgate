@@ -148,6 +148,28 @@ class DatabaseRouterTests(unittest.TestCase):
         route = self.service.route_task("signaling domain architecture")
         self.assertEqual([item.connector_name for item in route[:4]], ["pfam", "cdd", "prosite", "smart"])
 
+    def test_broad_panomics_workflow_question_uses_paper_evidence_collection(self) -> None:
+        query = (
+            "How can a haplotype-resolved pan-genomics and multi-omics bioinformatics workflow be designed "
+            "to identify structural variants, methylation, transcriptomics, GWAS, public literature, and "
+            "machine-learning evidence for climate-adaptive traits, root architecture, and yield stability "
+            "in orphan crops?"
+        )
+
+        task = classify_task(query)
+        route = self.service.route_task(query)
+
+        self.assertEqual(task.biological_object, "unknown")
+        self.assertEqual(task.task_intent, "paper_evidence_collection")
+        self.assertNotIn("pfam", [item.connector_name for item in route])
+        self.assertNotIn("cdd", [item.connector_name for item in route])
+        self.assertNotIn("prosite", [item.connector_name for item in route])
+
+    def test_targeted_domain_prompt_still_uses_domain_connectors(self) -> None:
+        route = self.service.route_task("EGFR Pfam domain architecture")
+
+        self.assertEqual([item.connector_name for item in route[:3]], ["pfam", "cdd", "prosite"])
+
     def test_router_places_ucsc_after_ensembl_for_browser_queries(self) -> None:
         route = self.service.route_task("gene locus coordinate browser")
         self.assertEqual([item.connector_name for item in route[:2]], ["ensembl", "ucsc"])

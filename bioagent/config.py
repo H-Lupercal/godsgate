@@ -20,6 +20,7 @@ class RetrievalSettings:
     enabled: bool = True
     timeout_seconds: int = 20
     email: str | None = None
+    ncbi_api_key: str = ""
     local_mirror_root: str = "data/retrieval"
     prefer_local_mirror: bool = True
     persist_remote_results: bool = True
@@ -475,6 +476,9 @@ def _apply_environment_overrides(settings: Settings) -> Settings:
         if "base" in settings.galaxy_servers:
             settings.galaxy_servers["base"].api_key = base_key
         settings.galaxy.api_key = base_key
+    ncbi_api_key = os.environ.get("GODSGATE_NCBI_API_KEY", "").strip()
+    if ncbi_api_key:
+        settings.retrieval.ncbi_api_key = ncbi_api_key
     hermes_token = os.environ.get("GODSGATE_HERMES_BRIDGE_TOKEN", "").strip()
     if hermes_token:
         settings.hermes.auth_token = hermes_token

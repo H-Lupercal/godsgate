@@ -5,7 +5,12 @@ import shutil
 
 from bioagent.agent.hermes_inference import HermesInferenceClient
 from bioagent.config import Settings
-from bioagent.galaxy_workflows import is_placeholder_workflow_id
+from bioagent.galaxy_workflows import GalaxyWorkflowRegistry, is_placeholder_workflow_id
+from bioagent.integrations.http_client import (
+    NCBI_MIN_INTERVAL_SECONDS,
+    NCBI_MIN_INTERVAL_SECONDS_WITH_KEY,
+    is_placeholder_email,
+)
 from bioagent.integrations.blast import inspect_blast_database, remote_blast_available
 from bioagent.integrations.galaxy import GalaxyClient
 from bioagent.models import EnvironmentCheck, to_jsonable
@@ -16,12 +21,14 @@ def validate_environment(settings: Settings, workflow_path: str | Path | None = 
     checks: list[EnvironmentCheck] = []
 
     checks.append(_check_local_mirror(settings))
+    checks.append(_check_ncbi_identity(settings))
     checks.extend(_check_blast(settings))
     checks.extend(_check_domains(settings))
     checks.extend(_check_alignment(settings))
     checks.append(_check_hermes_inference(settings))
     checks.append(_check_pandoc())
     checks.extend(_check_galaxy(settings))
+    checks.extend(_check_galaxy_trusted_workflows(settings))
     if workflow_path is not None:
         checks.append(_check_workflow_file(workflow_path))
 
@@ -71,6 +78,40 @@ def _check_local_mirror(settings: Settings) -> EnvironmentCheck:
         status="warning",
         required=False,
         detail=f"Local mirror root {local_root} does not exist yet; remote wrappers will be used when enabled.",
+    )
+
+
+def _check_ncbi_identity(settings: Settings) -> EnvironmentCheck:
+    email_configured = not is_placeholder_email(settings.retrieval.email)
+    api_key_configured = bool(str(settings.retrieval.ncbi_api_key or "").strip())
+    effective_rate = 10 if api_key_configured else 3
+    min_interval = NCBI_MIN_INTERVAL_SECONDS_WITH_KEY if api_key_configured else NCBI_MIN_INTERVAL_SECONDS
+    metadata = {
+        "email_configured": email_configured,
+        "api_key_configured": api_key_configured,
+        "effective_rate_per_second": effective_rate,
+        "limiter_min_interval_seconds": min_interval,
+    }
+    if email_configured:
+        return EnvironmentCheck(
+            name="retrieval.ncbi_identity",
+            status="ok",
+            required=False,
+            detail=(
+                f"NCBI contact email is configured for polite E-utilities usage; "
+                f"effective request budget is {effective_rate} requests/second."
+            ),
+            metadata=metadata,
+        )
+    return EnvironmentCheck(
+        name="retrieval.ncbi_identity",
+        status="warning",
+        required=False,
+        detail=(
+            "No real NCBI contact email is configured in [retrieval].email; "
+            "PubMed/NCBI requests may be throttled and degrade to placeholder evidence."
+        ),
+        metadata=metadata,
     )
 
 
@@ -289,6 +330,7 @@ def _check_galaxy(settings: Settings) -> list[EnvironmentCheck]:
             client = GalaxyClient(server_settings, server_name=server_name)
             probe = client.readiness_probe()
             catalog_probe = client.workflow_catalog_probe()
+            discovery = _classify_galaxy_probe(probe, catalog_probe)
             checks.append(
                 EnvironmentCheck(
                     name=f"galaxy.{server_name}",
@@ -307,20 +349,198 @@ def _check_galaxy(settings: Settings) -> list[EnvironmentCheck]:
                         "workflow_mappings": sorted(list(server_settings.workflow_mappings)),
                         "workflow_availability": _workflow_availability_payload(server_settings.workflow_mappings),
                         "workflow_candidate_availability": {},
+                        "discovery": discovery,
                     },
                 )
             )
         return checks
     probe = GalaxyClient(settings.galaxy, server_name="legacy").readiness_probe()
+    catalog_probe: dict[str, object] = {}
     checks.append(
         EnvironmentCheck(
             name="galaxy",
             status="ok" if probe["ok"] else ("skipped" if not settings.galaxy.enabled else "warning"),
             required=False,
             detail=str(probe["detail"]),
+            metadata={"discovery": _classify_galaxy_probe(probe, catalog_probe)},
         )
     )
     return checks
+
+
+def _check_galaxy_trusted_workflows(settings: Settings) -> list[EnvironmentCheck]:
+    """Warn when enabled Galaxy servers have mapped analysis subtypes but no trusted workflow."""
+
+    if not any(server.enabled for server in settings.galaxy_servers.values()) and not settings.galaxy.enabled:
+        return [
+            EnvironmentCheck(
+                name="galaxy.trusted_workflows",
+                status="skipped",
+                required=False,
+                detail="Galaxy integration is disabled.",
+            )
+        ]
+
+    registry_path = Path(settings.galaxy_workflow_registry.workflow_registry_path)
+    if not registry_path.is_file():
+        return [
+            EnvironmentCheck(
+                name="galaxy.trusted_workflows",
+                status="warning",
+                required=False,
+                detail=(
+                    f"Galaxy workflow registry file is missing at {registry_path}; "
+                    "pipeline workflow trust cannot be evaluated."
+                ),
+            )
+        ]
+
+    try:
+        registry = GalaxyWorkflowRegistry.load(registry_path)
+    except Exception as exc:
+        return [
+            EnvironmentCheck(
+                name="galaxy.trusted_workflows",
+                status="warning",
+                required=False,
+                detail=f"Galaxy workflow registry could not be loaded from {registry_path}: {exc}",
+            )
+        ]
+
+    if settings.galaxy_servers:
+        server_items = [
+            (server_name, bool(server_settings.enabled), dict(server_settings.workflow_mappings or {}))
+            for server_name, server_settings in settings.galaxy_servers.items()
+        ]
+    else:
+        server_items = [("legacy", bool(settings.galaxy.enabled), dict(settings.galaxy.workflow_mappings or {}))]
+
+    checks: list[EnvironmentCheck] = []
+    for server_name, enabled, workflow_mappings in server_items:
+        subtypes = sorted(str(item) for item in workflow_mappings.keys())
+        legacy_entries = GalaxyWorkflowRegistry.legacy_entries(server_name, workflow_mappings)
+
+        def configured(analysis_subtype: str) -> bool:
+            trusted_registry = registry.entries_for(
+                server_name=server_name,
+                analysis_subtype=analysis_subtype,
+                include_candidates=False,
+            )
+            legacy = [entry for entry in legacy_entries if entry.supports(analysis_subtype) and entry.trusted]
+            return bool(trusted_registry or legacy)
+
+        configured_subtypes = [subtype for subtype in subtypes if configured(subtype)]
+        unconfigured_subtypes = [subtype for subtype in subtypes if subtype not in set(configured_subtypes)]
+        if not enabled:
+            status = "skipped"
+            detail = f"Galaxy server '{server_name}' is disabled; trusted-workflow check skipped."
+        elif not subtypes:
+            status = "warning"
+            detail = f"Galaxy server '{server_name}' has no workflow mappings configured."
+        elif configured_subtypes and unconfigured_subtypes:
+            status = "warning"
+            detail = (
+                f"Galaxy server '{server_name}' has trusted workflows for: {', '.join(configured_subtypes)}. "
+                f"No trusted workflow for: {', '.join(unconfigured_subtypes)}."
+            )
+        elif configured_subtypes:
+            status = "ok"
+            detail = f"Galaxy server '{server_name}' has trusted workflows for: {', '.join(configured_subtypes)}."
+        else:
+            status = "warning"
+            detail = (
+                f"No trusted Galaxy workflow is configured for server '{server_name}'; "
+                f"pipeline execution for [{', '.join(subtypes)}] will block. Promote one with: "
+                "python3 -m bioagent.cli galaxy-workflows promote --candidate-id <workflow-id> "
+                "--analysis-subtype <subtype>."
+            )
+        checks.append(
+            EnvironmentCheck(
+                name=f"galaxy.{server_name}.trusted_workflows",
+                status=status,
+                required=False,
+                detail=detail,
+                metadata={
+                    "server_name": server_name,
+                    "registry_path": str(settings.galaxy_workflow_registry.workflow_registry_path),
+                    "configured_subtypes": configured_subtypes,
+                    "unconfigured_subtypes": unconfigured_subtypes,
+                    "mapped_subtype_count": len(subtypes),
+                },
+            )
+        )
+    return checks
+
+
+def _classify_galaxy_probe(readiness_probe: dict, catalog_probe: dict) -> dict[str, object]:
+    rp = dict(readiness_probe or {})
+    cp = dict(catalog_probe or {})
+    reachable = bool(rp.get("ok"))
+    readiness_detail = str(rp.get("detail") or "")
+    catalog_detail = str(cp.get("detail") or "")
+    combined_detail = " ".join(item for item in (readiness_detail, catalog_detail) if item).strip()
+    lowered = combined_detail.lower()
+    network_signatures = (
+        "name or service not known",
+        "temporary failure in name resolution",
+        "connection refused",
+        "failed to establish",
+        "timed out",
+        "max retries",
+        "[errno",
+        "no route to host",
+        "connection reset",
+    )
+    auth_signatures = (
+        "401",
+        "403",
+        "unauthorized",
+        "forbidden",
+        "invalid api key",
+        "api key is not configured",
+        "api key",
+    )
+    catalog_ok = bool(cp.get("ok"))
+    workflow_count = int(cp.get("workflow_count", 0) or 0)
+    empty_catalog = bool(reachable and catalog_ok and workflow_count == 0)
+    auth_ok = not any(sig in lowered for sig in auth_signatures)
+    dns_error = any(sig in lowered for sig in network_signatures)
+    if reachable:
+        if "disabled" in lowered:
+            failure_category = "disabled"
+        elif dns_error:
+            failure_category = "network_dns"
+        elif not auth_ok:
+            failure_category = "auth"
+        elif not catalog_ok:
+            failure_category = "http" if ("http" in lowered or "status" in lowered) else "catalog"
+        elif empty_catalog:
+            failure_category = "empty_catalog"
+        else:
+            failure_category = "ok"
+    else:
+        if "disabled" in lowered:
+            failure_category = "disabled"
+        elif dns_error:
+            failure_category = "network_dns"
+        elif not auth_ok:
+            failure_category = "auth"
+        elif "http" in lowered or "status" in lowered:
+            failure_category = "http"
+        else:
+            failure_category = "unknown"
+    return {
+        "reachable": reachable,
+        "auth_ok": auth_ok,
+        "dns_or_network_error": dns_error,
+        "catalog_ok": catalog_ok,
+        "workflow_count": workflow_count,
+        "empty_catalog": empty_catalog,
+        "failure_category": failure_category,
+        "failure_detail": combined_detail,
+        "readiness_detail": readiness_detail,
+        "catalog_detail": catalog_detail,
+    }
 
 
 def _check_workflow_file(path: str | Path) -> EnvironmentCheck:

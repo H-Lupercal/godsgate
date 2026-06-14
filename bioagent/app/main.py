@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 from bioagent.app.store import ResearchRunStore
 from bioagent.controller import AutonomousBioPipeline
 from bioagent.models import to_jsonable
+from bioagent.provenance import build_api_launch_context
 from bioagent.tools.registry import build_tool_registry
 
 
@@ -166,12 +167,20 @@ def _make_handler(config_path: str, workflow_path: str) -> type[BaseHTTPRequestH
                 if not topic:
                     raise ValueError("topic is required")
                 runtime_options = _runtime_options_from_payload(payload)
+                launch_context = build_api_launch_context(
+                    endpoint="/v1/research/runs",
+                    runtime_options=runtime_options,
+                    config_path=config_path,
+                    workflow_path=workflow_path,
+                    agent="hermes",
+                )
                 pipeline = AutonomousBioPipeline.from_config(config_path)
                 result = pipeline.run(
                     topic,
                     agent_name="hermes",
                     workflow_path=workflow_path,
                     runtime_options=runtime_options,
+                    launch_context=launch_context,
                 )
             except Exception as exc:
                 self._write_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)

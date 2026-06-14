@@ -168,6 +168,54 @@ class ResearchValidationTests(unittest.TestCase):
         self.assertTrue(check["passed"])
         self.assertGreaterEqual(check["covered_evidence_role_count"], 1)
 
+    def test_evidence_quality_ignores_placeholder_facet_flags_when_resolved_roles_cover_contract(self) -> None:
+        contract = build_evidence_contract("Does PCSK9 inhibition lower LDL cholesterol?")
+        contract.minimum_covered_roles = 2
+        resolved = [
+            _source("L-pcsk9-1", source_type="paper", quality="resolved", database_name="PubMed"),
+            _source("L-pcsk9-2", source_type="paper", quality="resolved", database_name="Europe PMC"),
+            _source("L-pcsk9-3", source_type="paper", quality="resolved", database_name="OpenAlex"),
+        ]
+        resolved[0].metadata["covered_evidence_roles"] = ["pcsk9_ldl"]
+        resolved[1].metadata["covered_evidence_roles"] = ["inhibition_outcomes"]
+        resolved[2].metadata["covered_evidence_roles"] = ["pcsk9_ldl", "inhibition_outcomes"]
+        placeholders = [
+            _source("D-ncbi-gene-wrapper", source_type="database", quality="seed_placeholder", database_name="NCBI Gene"),
+            _source("D-uniprot-wrapper", source_type="database", quality="seed_placeholder", database_name="UniProt"),
+        ]
+        for source in placeholders:
+            source.metadata["readiness_blockers"] = ["source_topic_facets_missing"]
+
+        check = validate_evidence_quality([*resolved, *placeholders], evidence_contract=contract)
+
+        self.assertTrue(check["passed"])
+        self.assertNotIn("source_topic_facets_missing", check["readiness_blockers"])
+        self.assertEqual(check["source_topic_facets_missing"], ["D-ncbi-gene-wrapper", "D-uniprot-wrapper"])
+
+    def test_evidence_quality_keeps_placeholder_dominance_blocker_with_role_coverage(self) -> None:
+        contract = build_evidence_contract("Does PCSK9 inhibition lower LDL cholesterol?")
+        contract.minimum_covered_roles = 2
+        resolved = [
+            _source("L-pcsk9-1", source_type="paper", quality="resolved", database_name="PubMed"),
+            _source("L-pcsk9-2", source_type="paper", quality="resolved", database_name="Europe PMC"),
+            _source("L-pcsk9-3", source_type="paper", quality="resolved", database_name="OpenAlex"),
+        ]
+        resolved[0].metadata["covered_evidence_roles"] = ["pcsk9_ldl"]
+        resolved[1].metadata["covered_evidence_roles"] = ["inhibition_outcomes"]
+        resolved[2].metadata["covered_evidence_roles"] = ["pcsk9_ldl", "inhibition_outcomes"]
+        placeholders = [
+            _source(f"D-placeholder-{index}", source_type="database", quality="seed_placeholder", database_name="NCBI Gene")
+            for index in range(5)
+        ]
+        for source in placeholders:
+            source.metadata["readiness_blockers"] = ["source_topic_facets_missing"]
+
+        check = validate_evidence_quality([*resolved, *placeholders], evidence_contract=contract)
+
+        self.assertFalse(check["passed"])
+        self.assertIn("placeholder_dominated_evidence", check["readiness_blockers"])
+        self.assertNotIn("source_topic_facets_missing", check["readiness_blockers"])
+
     def test_evidence_quality_requires_relevant_resolved_sources(self) -> None:
         off_topic = _source("L-openalex-offtopic", source_type="paper", quality="resolved_off_topic", database_name="OpenAlex")
         off_topic.metadata["topic_relevance_score"] = 0.03

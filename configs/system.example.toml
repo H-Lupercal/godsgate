@@ -11,6 +11,7 @@ output_root = "outputs"
 enabled = true
 timeout_seconds = 20
 email = "you@example.com"
+ncbi_api_key = ""
 local_mirror_root = "data/retrieval"
 prefer_local_mirror = true
 persist_remote_results = true

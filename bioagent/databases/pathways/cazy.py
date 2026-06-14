@@ -10,7 +10,7 @@ class CAZyConnector(SeededConnector):
     trust_level = "curated"
     provider = "CAZy"
     database_name = "CAZy"
-    base_url = "http://www.cazy.org/search?query="
+    base_url = "https://www.cazy.org/search?page=recherche&recherche="
     source_note = "Carbohydrate-active enzyme specialization."
     trust_score = 0.91
     claim_template = "{database_name} provides carbohydrate-active enzyme context for {query}."

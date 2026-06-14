@@ -7,7 +7,8 @@ output_root = "outputs"
 [retrieval]
 enabled = true
 timeout_seconds = 20
-email = "you@example.com"
+email = "neilsumanth9@gmail.com"
+ncbi_api_key = ""
 
 [databases]
 enabled = true
@@ -68,7 +69,7 @@ auth_token = ""
 [galaxy]
 enabled = true
 base_url = "https://usegalaxy.org"
-api_key = ""
+api_key = "23686bb9f337573eb37f814001bf5572"
 history_name_prefix = "godsgate"
 default_tools = { blastp = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastp_wrapper/2.13.0+galaxy0", blastn = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastn_wrapper/2.13.0+galaxy0" }
 poll_interval_seconds = 10

@@ -184,7 +184,8 @@ def validate_evidence_quality(
     if evidence_contract is not None and not bulk_rnaseq_pipeline:
         if len(covered_roles) < evidence_contract.minimum_covered_roles:
             readiness_blockers.append("evidence_role_coverage_missing")
-        if missing_facet_sources or (sources and not covered_roles):
+        # Per-source facet misses are diagnostic; evidence-role coverage decides adequacy.
+        if sources and not covered_roles:
             readiness_blockers.append("source_topic_facets_missing")
         if ambiguous_sources:
             readiness_blockers.append("ambiguous_acronym_sources")

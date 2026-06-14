@@ -10,7 +10,7 @@ class EnsemblGenomesConnector(SeededConnector):
     trust_level = "curated"
     provider = "Ensembl"
     database_name = "Ensembl Genomes"
-    base_url = "https://www.ensemblgenomes.org/search/site/"
+    base_url = "https://www.ensemblgenomes.org/"
     source_note = "Non-vertebrate genome annotation context."
     trust_score = 0.9
 
@@ -20,3 +20,6 @@ class EnsemblGenomesConnector(SeededConnector):
         if task.biological_object == "organism":
             return 0.68
         return 0.0
+
+    def build_url(self, normalized_query: str) -> str:
+        return self.base_url

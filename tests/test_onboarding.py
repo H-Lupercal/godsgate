@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from bioagent.cli import build_parser
 from bioagent.config import Settings
@@ -11,6 +12,28 @@ import bioagent.validation as validation
 
 
 class OnboardingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._connector_health = {
+            "summary": {"ok": 0, "warning": 1, "failed": 0, "skipped": 0},
+            "checks": [
+                {
+                    "name": "eggnog",
+                    "url": "https://eggnog-mapper.embl.de/?query=TP53",
+                    "status": "warning",
+                    "http_status": None,
+                    "classification": "connection_failed",
+                    "required": False,
+                    "detail": "eggNOG connector health check failed.",
+                    "guidance": "Treat this optional connector as unavailable until its endpoint works.",
+                }
+            ],
+        }
+        self._connector_patcher = patch("bioagent.onboarding.check_database_connectors", return_value=self._connector_health)
+        self._connector_patcher.start()
+
+    def tearDown(self) -> None:
+        self._connector_patcher.stop()
+
     def test_init_creates_config_and_directories(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
             config_path = Path(tempdir) / "configs" / "system.toml"
@@ -31,6 +54,8 @@ class OnboardingTests(unittest.TestCase):
 
             self.assertIn("environment", doctor)
             self.assertIn("workflow", doctor)
+            self.assertIn("connectors", doctor)
+            self.assertEqual(doctor["connectors"]["summary"]["warning"], 1)
             check_names = {item["name"] for item in doctor["environment"]["checks"]}
             self.assertIn("hermes_inference", check_names)
             self.assertNotIn("ollama", check_names)
@@ -39,6 +64,33 @@ class OnboardingTests(unittest.TestCase):
             self.assertIn("run", quickstart["suggested_commands"][1])
             self.assertNotIn("--agent openclaw", " ".join(quickstart["suggested_commands"]))
             self.assertIn("convergence", doctor["workflow"]["steps"])
+
+    def test_doctor_reports_ncbi_identity_warning_for_placeholder_email(self) -> None:
+        settings = Settings()
+        settings.retrieval.email = "you@example.com"
+        report = validation.validate_environment(settings)
+
+        checks = {item["name"]: item for item in report["checks"]}
+        check = checks["retrieval.ncbi_identity"]
+
+        self.assertEqual(check["status"], "warning")
+        self.assertFalse(check["metadata"]["email_configured"])
+        self.assertFalse(check["metadata"]["api_key_configured"])
+
+    def test_doctor_reports_ncbi_identity_ready_with_real_email_and_key(self) -> None:
+        settings = Settings()
+        settings.retrieval.email = "real.user@uni.edu"
+        settings.retrieval.ncbi_api_key = "KEY123"
+        report = validation.validate_environment(settings)
+
+        checks = {item["name"]: item for item in report["checks"]}
+        check = checks["retrieval.ncbi_identity"]
+
+        self.assertEqual(check["status"], "ok")
+        self.assertTrue(check["metadata"]["email_configured"])
+        self.assertTrue(check["metadata"]["api_key_configured"])
+        self.assertEqual(check["metadata"]["effective_rate_per_second"], 10)
+        self.assertEqual(check["metadata"]["limiter_min_interval_seconds"], 0.11)
 
     def test_doctor_marks_unavailable_hermes_as_required_infrastructure(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
@@ -60,6 +112,26 @@ class OnboardingTests(unittest.TestCase):
             self.assertEqual(hermes_check["status"], "failed")
             self.assertTrue(hermes_check["required"])
             self.assertEqual(doctor["environment"]["summary"]["failed"], 1)
+            self.assertEqual(doctor["connectors"]["summary"]["warning"], 1)
+
+    def test_doctor_connector_warnings_do_not_fail_core_runtime(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            config_path = Path(tempdir) / "configs" / "system.toml"
+            initialize_workspace(config_path)
+
+            original_probe = validation.HermesInferenceClient.readiness_probe
+            validation.HermesInferenceClient.readiness_probe = lambda self: {  # type: ignore[method-assign]
+                "ok": True,
+                "detail": "Hermes online for connector warning test.",
+            }
+            try:
+                doctor = doctor_report(config_path)
+            finally:
+                validation.HermesInferenceClient.readiness_probe = original_probe
+
+            self.assertEqual(doctor["environment"]["summary"]["failed"], 0)
+            self.assertEqual(doctor["connectors"]["summary"]["warning"], 1)
+            self.assertEqual(doctor["connectors"]["checks"][0]["classification"], "connection_failed")
 
     def test_generated_settings_and_cli_defaults_use_hermes(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:

@@ -10,7 +10,7 @@ class OMAConnector(SeededConnector):
     trust_level = "inferred"
     provider = "OMA"
     database_name = "OMA"
-    base_url = "https://omabrowser.org/oma/results/?query="
+    base_url = "https://omabrowser.org/oma/home/"
     source_note = "Secondary orthology evidence."
     trust_score = 0.8
     claim_template = "{database_name} provides secondary orthology context for {query}."
@@ -26,3 +26,6 @@ class OMAConnector(SeededConnector):
         if task.task_intent == "orthology_lookup":
             return 0.64
         return 0.0
+
+    def build_url(self, normalized_query: str) -> str:
+        return self.base_url

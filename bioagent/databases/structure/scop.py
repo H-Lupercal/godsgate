@@ -10,7 +10,7 @@ class SCOPConnector(SeededConnector):
     trust_level = "curated"
     provider = "SCOP"
     database_name = "SCOP"
-    base_url = "https://scop.mrc-lmb.cam.ac.uk/search?q="
+    base_url = "https://scop.mrc-lmb.cam.ac.uk/"
     source_note = "Secondary structural classification evidence."
     trust_score = 0.8
     claim_template = "{database_name} provides secondary structural-classification context for {query}."
@@ -29,3 +29,5 @@ class SCOPConnector(SeededConnector):
             return 0.58
         return 0.0
 
+    def build_url(self, normalized_query: str) -> str:
+        return self.base_url

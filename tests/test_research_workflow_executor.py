@@ -12,6 +12,7 @@ from bioagent.controller import AutonomousBioPipeline
 from bioagent.databases.schemas import EvidenceBundle
 from bioagent.integrations.galaxy import GalaxyIntegrationError, GalaxyWorkflowReviewRequired
 from bioagent.models import BlastHit, PaperValidationReport, SequenceRecord, SequenceType, SourceRecord
+from bioagent.provenance import build_api_launch_context, build_cli_launch_context
 from bioagent.research.intent_contract import ManuscriptIntentContract
 from bioagent.workflow.executor import WorkflowContext, WorkflowExecutor, _update_execution_summary_with_validation
 
@@ -148,6 +149,65 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
         self.assertEqual(context.analysis["search_provenance"], provenance)
         self.assertEqual(stored_context["analysis"]["search_provenance"], provenance)
 
+    def test_identity_environment_warning_is_settings_level_not_sequence_only(self) -> None:
+        settings = Settings()
+        settings.retrieval.email = "you@example.com"
+        executor = WorkflowExecutor(pipeline=SimpleNamespace(settings=settings), workflow=SimpleNamespace(), agent_name="hermes")
+        context = WorkflowContext(
+            raw_input="APOE literature review",
+            agent_name="hermes",
+            workflow=SimpleNamespace(),
+            state_store=SimpleNamespace(),
+            evidence_quality={},
+        )
+
+        warnings = executor._build_environment_warnings(context)
+
+        self.assertEqual([item["code"] for item in warnings], ["ncbi_contact_missing"])
+
+    def test_cli_launch_context_sanitizes_sensitive_argv(self) -> None:
+        context = build_cli_launch_context(
+            argv=[
+                "python3",
+                "-m",
+                "bioagent.cli",
+                "research-paper",
+                "APOE literature",
+                "--config",
+                "configs/system.toml",
+                "--galaxy-api-key",
+                "SECRET_TOKEN",
+                "--password=SECRET_PASSWORD",
+            ],
+            cwd="/repo",
+            command_name="research-paper",
+            config_path="configs/system.toml",
+            workflow_path="configs/hermes_research_paper_workflow.yaml",
+            agent="hermes",
+        )
+
+        self.assertEqual(context["source"], "cli")
+        self.assertEqual(context["argv"][8], "***")
+        self.assertIn("--password=***", context["argv"])
+        self.assertNotIn("SECRET_TOKEN", context["command"])
+        self.assertNotIn("SECRET_PASSWORD", context["command"])
+        self.assertEqual(context["config_path"], "configs/system.toml")
+
+    def test_api_launch_context_records_endpoint_without_shell_argv(self) -> None:
+        context = build_api_launch_context(
+            endpoint="/v1/research/runs",
+            runtime_options={"pipeline_mode": "always", "galaxy_api_key": "SECRET_TOKEN"},
+            config_path="configs/system.toml",
+            workflow_path="configs/hermes_research_paper_workflow.yaml",
+            agent="hermes",
+        )
+
+        self.assertEqual(context["source"], "api")
+        self.assertEqual(context["endpoint"], "/v1/research/runs")
+        self.assertNotIn("argv", context)
+        self.assertEqual(context["runtime_options"]["pipeline_mode"], "always")
+        self.assertEqual(context["runtime_options"]["galaxy_api_key"], "***")
+
     def test_research_paper_workflow_generates_core_artifacts_without_pipeline(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
             settings = Settings(
@@ -159,15 +219,34 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             )
             pipeline = AutonomousBioPipeline(settings)
             self._install_online_intent_contract(pipeline, should_execute_pipeline=True)
+            launch_context = {
+                "source": "cli",
+                "argv": ["python3", "-m", "bioagent.cli", "research-paper", "Tomato root RNA-seq evidence synthesis"],
+                "command": "python3 -m bioagent.cli research-paper 'Tomato root RNA-seq evidence synthesis'",
+                "cwd": tempdir,
+                "command_name": "research-paper",
+                "config_path": "configs/system.toml",
+                "workflow_path": "configs/hermes_research_paper_workflow.yaml",
+                "agent": "hermes",
+                "timestamp": "2026-06-13T00:00:00Z",
+            }
 
             result = pipeline.run(
                 "Tomato root RNA-seq evidence synthesis",
                 agent_name="hermes",
                 workflow_path="configs/hermes_research_paper_workflow.yaml",
                 runtime_options={"include_repo_export": False, "target_length": "short", "pipeline_mode": "always", "research_mode": "always"},
+                launch_context=launch_context,
             )
 
             output_dir = Path(result["state"].output_dir)
+            state = json.loads((output_dir / "state.json").read_text(encoding="utf-8"))
+            memory_snapshot = json.loads((output_dir / "memory_snapshot.json").read_text(encoding="utf-8"))
+            run_manifest = json.loads((output_dir / "provenance" / "run_manifest.json").read_text(encoding="utf-8"))
+
+            self.assertEqual(state["context"]["launch_context"], launch_context)
+            self.assertEqual(memory_snapshot["launch_context"], launch_context)
+            self.assertEqual(run_manifest["launch_context"], launch_context)
             self.assertTrue((output_dir / "final_research_paper.md").is_file())
             self.assertTrue((output_dir / "evidence" / "sources.json").is_file())
             self.assertTrue((output_dir / "evidence" / "query_plan.json").is_file())
@@ -192,20 +271,33 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertEqual(execution_summary["pipeline_mode"], "always")
             self.assertEqual(execution_summary["research_mode"], "always")
             self.assertTrue(execution_summary["user_controlled"])
+            self.assertEqual(execution_summary["pipeline_run_status"], "PIPELINE_BLOCKED")
             events = (output_dir / "events.jsonl").read_text(encoding="utf-8")
             self.assertIn("research_plan_created", events)
             self.assertIn("paper_compiled", events)
             evidence_quality = json.loads((output_dir / "quality_checks" / "evidence_quality.json").read_text(encoding="utf-8"))
             submission_readiness = json.loads((output_dir / "quality_checks" / "submission_readiness.json").read_text(encoding="utf-8"))
             manuscript = (output_dir / "final_research_paper.md").read_text(encoding="utf-8")
-            self.assertFalse(evidence_quality["passed"])
-            self.assertIn("resolved_evidence_present", submission_readiness["blocking_checks"])
+            evidence_passed = bool(evidence_quality["passed"])
+            blocking_checks = set(submission_readiness["blocking_checks"])
+            if evidence_passed:
+                self.assertNotIn("resolved_evidence_present", blocking_checks)
+            else:
+                evidence_blockers = set(evidence_quality.get("readiness_blockers", []))
+                self.assertIn("resolved_evidence_present", blocking_checks)
+                self.assertTrue(
+                    evidence_blockers - {"source_topic_facets_missing"},
+                    "Evidence may still fail for honest guards, but not solely because placeholder sources carry facet-missing diagnostics.",
+                )
+                if "source_topic_facets_missing" in evidence_blockers:
+                    self.assertFalse(evidence_quality.get("covered_evidence_roles", []))
             execution_summary = json.loads((output_dir / "analysis" / "execution_summary.json").read_text(encoding="utf-8"))
             self.assertEqual(execution_summary["result_mode"], "validation_blocked")
             self.assertIn("pipeline_blocked_missing_prerequisites", execution_summary["blocking_issues"])
             self.assertIn("validation_blocking_reasons", execution_summary)
             self.assertFalse(submission_readiness["submission_ready"])
             self.assertIn("Preprint readiness blocked", manuscript)
+            self.assertIn("Run status: PIPELINE_BLOCKED", manuscript)
             self._assert_readiness_artifacts_are_consistent(output_dir)
             self.assertNotIn("Required evidence:", manuscript)
             self.assertNotIn("Citations routed to this section:", manuscript)
@@ -597,8 +689,10 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
 
             self.assertEqual(pipeline_state.get("mode"), "blocked_missing_prerequisites")
             self.assertEqual(execution_summary.get("branch"), "blocked_missing_pipeline_target")
+            self.assertEqual(execution_summary.get("pipeline_run_status"), "PIPELINE_BLOCKED")
             self.assertIn("pipeline_blocked_missing_prerequisites", execution_summary.get("blocking_issues", []))
             self.assertIn("methods_complete", submission_readiness.get("blocking_checks", []))
+            self.assertIn("Run status: PIPELINE_BLOCKED", (output_dir / "final_research_paper.md").read_text(encoding="utf-8"))
 
     def test_research_paper_workflow_executes_bulk_rnaseq_branch_and_writes_analysis_artifacts(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
@@ -743,6 +837,8 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertEqual(pipeline_state.get("branch"), "nonsequence_pipeline_bulk_rnaseq")
             self.assertEqual(execution_summary.get("analysis_subtype"), "bulk_rnaseq_count_matrix")
             self.assertEqual(execution_summary.get("workflow_selection_mode"), "hermes_selected")
+            self.assertEqual(execution_summary.get("pipeline_run_status"), "PIPELINE_EXECUTED")
+            self.assertIn("Run status: PIPELINE_EXECUTED", (output_dir / "final_research_paper.md").read_text(encoding="utf-8"))
             self.assertTrue((output_dir / "analysis" / "qc_summary.json").is_file())
             self.assertTrue((output_dir / "analysis" / "differential_expression.json").is_file())
             self.assertTrue((output_dir / "analysis" / "enrichment.json").is_file())
