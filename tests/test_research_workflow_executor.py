@@ -14,7 +14,7 @@ from bioagent.integrations.galaxy import GalaxyIntegrationError, GalaxyWorkflowR
 from bioagent.models import BlastHit, PaperValidationReport, SequenceRecord, SequenceType, SourceRecord
 from bioagent.provenance import build_api_launch_context, build_cli_launch_context
 from bioagent.research.intent_contract import ManuscriptIntentContract
-from bioagent.workflow.executor import WorkflowContext, WorkflowExecutor, _update_execution_summary_with_validation
+from bioagent.workflow.executor import WorkflowContext, WorkflowExecutor, _readiness_and_novelty_section, _update_execution_summary_with_validation
 
 
 class ResearchWorkflowExecutorTests(unittest.TestCase):
@@ -80,14 +80,83 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
 
         blocked_paper = manuscript.startswith("# Preprint Readiness Blocked")
         submission_ready = bool(submission_readiness["submission_ready"])
+        answer_ready = bool(execution_summary.get("answer_ready", submission_ready))
+        publication_grade = bool(execution_summary.get("publication_grade", execution_summary["preprint_ready"]))
         preprint_ready = bool(execution_summary["preprint_ready"])
 
         self.assertEqual(blocked_paper, not submission_ready)
-        self.assertEqual(blocked_paper, not preprint_ready)
-        self.assertEqual(submission_ready, preprint_ready)
+        self.assertEqual(preprint_ready, publication_grade)
+        if submission_ready:
+            self.assertTrue(answer_ready)
         if preprint_ready:
             self.assertEqual(execution_summary.get("blocking_issues", []), [])
             self.assertFalse(blocked_paper)
+
+    def test_deterministic_contract_treats_preprint_as_answer_format_not_novelty(self) -> None:
+        executor = WorkflowExecutor(pipeline=SimpleNamespace(), workflow=SimpleNamespace(), agent_name="hermes")
+        context = WorkflowContext(
+            raw_input="Build a preprint-level synthesis around TP53, metabolic stress, ferroptosis, and tumor suppression.",
+            agent_name="hermes",
+            workflow=SimpleNamespace(),
+            state_store=SimpleNamespace(),
+            runtime_options={"pipeline_mode": "always"},
+            intent_profile={"work_mode": "research_and_pipeline", "pipeline_mode": "always"},
+        )
+
+        contract = executor._deterministic_intent_contract(context)
+
+        self.assertEqual(contract.paper_type, "analysis_report")
+        self.assertFalse(contract.novelty_required)
+        self.assertEqual(contract.novelty_status, "not_applicable")
+        self.assertTrue(contract.should_execute_pipeline)
+        self.assertIn("results_consistent", contract.required_gates)
+        self.assertNotIn("novelty_supported", contract.required_gates)
+
+    def test_hermes_contract_without_explicit_novelty_is_answer_first_normalized(self) -> None:
+        hermes_contract = ManuscriptIntentContract.from_payload(
+            {
+                "paper_type": "novel_synthesis_preprint",
+                "novelty_status": "unknown",
+                "novelty_required": True,
+                "should_execute_pipeline": True,
+                "required_gates": [
+                    "resolved_evidence_present",
+                    "claims_supported",
+                    "citations_valid",
+                    "methods_complete",
+                    "results_consistent",
+                    "limitations_present",
+                    "reproducibility_complete",
+                    "style_within_range",
+                    "novelty_supported",
+                ],
+                "classification_queries": [],
+                "rationale": "Hermes over-read preprint format as a novelty request.",
+            }
+        )
+        hermes = SimpleNamespace(classify_manuscript_intent=lambda **kwargs: hermes_contract)
+        executor = WorkflowExecutor(
+            pipeline=SimpleNamespace(inference=SimpleNamespace(hermes=hermes)),
+            workflow=SimpleNamespace(),
+            agent_name="hermes",
+        )
+        context = WorkflowContext(
+            raw_input="Build a preprint-level synthesis around TP53, metabolic stress, ferroptosis, and tumor suppression.",
+            agent_name="hermes",
+            workflow=SimpleNamespace(),
+            state_store=SimpleNamespace(),
+            runtime_options={"pipeline_mode": "always"},
+            intent_profile={"primary_output": "paper", "work_mode": "research_and_pipeline", "pipeline_mode": "always"},
+        )
+
+        contract = executor._resolve_manuscript_intent_contract(context)
+
+        self.assertEqual(contract.classifier, "hermes")
+        self.assertEqual(contract.paper_type, "analysis_report")
+        self.assertFalse(contract.novelty_required)
+        self.assertEqual(contract.novelty_status, "not_applicable")
+        self.assertIn("results_consistent", contract.required_gates)
+        self.assertNotIn("novelty_supported", contract.required_gates)
 
     def test_remote_blast_hits_do_not_inherit_local_seed_database_warning(self) -> None:
         executor = WorkflowExecutor(pipeline=SimpleNamespace(), workflow=SimpleNamespace(), agent_name="hermes")
@@ -208,6 +277,66 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
         self.assertEqual(context["runtime_options"]["pipeline_mode"], "always")
         self.assertEqual(context["runtime_options"]["galaxy_api_key"], "***")
 
+    def test_readiness_section_renders_publication_and_scoped_novelty_labels(self) -> None:
+        context = SimpleNamespace(
+            validation_report=PaperValidationReport(
+                passed=True,
+                checks=[],
+                score={},
+                summary="answer ready; publication grade not established",
+                readiness_tiers={
+                    "answer_ready": True,
+                    "publication_grade": False,
+                    "preprint_ready": False,
+                    "novelty_assessed": "not_established_publication_grade",
+                    "publication_blocking_checks": ["resolved_evidence_present"],
+                    "publication_blocking_reasons": ["minimum_relevant_resolved_sources"],
+                    "novelty_blocking_checks": ["novelty_supported"],
+                    "novelty_blocking_reasons": ["synthesis_novelty_claim_missing"],
+                    "novelty_requirements_to_establish": [
+                        "Attach a synthesis_novelty claim whose supporting_sources are all resolved evidence records."
+                    ],
+                },
+            ),
+            state_store=SimpleNamespace(
+                state=SimpleNamespace(
+                    context={
+                        "evidence_check": {
+                            "relevant_resolved_source_count": 1,
+                            "minimum_relevant_resolved_sources": 3,
+                            "readiness_blockers": ["minimum_relevant_resolved_sources"],
+                        }
+                    }
+                )
+            ),
+            evidence_state={
+                "search_space_limited": True,
+                "database_scope": {
+                    "scientific_quality": "curated_panel",
+                    "record_count": 3,
+                    "publication_ready": False,
+                    "label": "curated_panel (3 records, not publication-ready)",
+                },
+            },
+            execution_decision={"execution_mode": "literature_only", "branch": "literature_only"},
+            novelty_check={"readiness_blockers": ["synthesis_novelty_claim_missing"]},
+        )
+
+        section = _readiness_and_novelty_section(context, "LITERATURE_ONLY")
+
+        self.assertEqual(section.section_name, "Readiness")
+        self.assertIn("## Readiness & novelty", section.content)
+        self.assertIn("- Answer ready: `true`", section.content)
+        self.assertIn("- Publication grade: `false`", section.content)
+        self.assertIn("- Preprint ready: `false`", section.content)
+        self.assertIn("- Novelty: `not_established_publication_grade`", section.content)
+        self.assertIn("minimum_relevant_resolved_sources", section.content)
+        self.assertIn("synthesis_novelty_claim_missing", section.content)
+        self.assertIn("To establish publication-grade novelty:", section.content)
+        self.assertIn("Attach a synthesis_novelty claim whose supporting_sources are all resolved evidence records.", section.content)
+        self.assertIn("curated_panel (3 records, not publication-ready)", section.content)
+        self.assertIn("not a publication-grade novelty claim", section.content)
+
     def test_research_paper_workflow_generates_core_artifacts_without_pipeline(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
             settings = Settings(
@@ -279,12 +408,12 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             submission_readiness = json.loads((output_dir / "quality_checks" / "submission_readiness.json").read_text(encoding="utf-8"))
             manuscript = (output_dir / "final_research_paper.md").read_text(encoding="utf-8")
             evidence_passed = bool(evidence_quality["passed"])
-            blocking_checks = set(submission_readiness["blocking_checks"])
+            publication_blocking_checks = set(submission_readiness["publication_blocking_checks"])
             if evidence_passed:
-                self.assertNotIn("resolved_evidence_present", blocking_checks)
+                self.assertNotIn("resolved_evidence_present", publication_blocking_checks)
             else:
                 evidence_blockers = set(evidence_quality.get("readiness_blockers", []))
-                self.assertIn("resolved_evidence_present", blocking_checks)
+                self.assertIn("resolved_evidence_present", publication_blocking_checks)
                 self.assertTrue(
                     evidence_blockers - {"source_topic_facets_missing"},
                     "Evidence may still fail for honest guards, but not solely because placeholder sources carry facet-missing diagnostics.",
@@ -366,6 +495,9 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertTrue(submission_readiness["submission_ready"])
             self.assertNotIn("novelty_supported", submission_readiness.get("blocking_checks", []))
             self.assertFalse(manuscript.startswith("# Preprint Readiness Blocked"))
+            self.assertIn("## Readiness & novelty", manuscript)
+            self.assertIn("- Answer ready: `true`", manuscript)
+            self.assertIn("- Publication grade:", manuscript)
             self._assert_readiness_artifacts_are_consistent(output_dir)
 
     def test_paper_workflow_blocks_with_hermes_required_reason_when_intent_classification_unavailable(self) -> None:
@@ -495,8 +627,8 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             submission_readiness = json.loads((output_dir / "quality_checks" / "submission_readiness.json").read_text(encoding="utf-8"))
             self.assertFalse(pipeline_state.get("skipped", False))
             self.assertEqual(pipeline_state.get("mode"), "local_pipeline")
-            self.assertIn("results_consistent", submission_readiness.get("blocking_checks", []))
-            self.assertIn("sequence_similarity_evidence_missing", submission_readiness.get("blocking_reasons", []))
+            self.assertIn("results_consistent", submission_readiness.get("publication_blocking_checks", []))
+            self.assertIn("sequence_similarity_evidence_missing", submission_readiness.get("publication_blocking_reasons", []))
 
     def test_research_paper_missing_organism_hint_blocks_instead_of_crashing(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
@@ -614,6 +746,99 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertEqual(updated["validation_blocking_reasons"], [])
             self.assertEqual(updated["blocking_issues"], [])
 
+    def test_validation_update_keeps_preprint_ready_as_publication_grade_alias(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            root = Path(tempdir)
+            analysis_dir = root / "analysis"
+            analysis_dir.mkdir()
+            summary_path = analysis_dir / "execution_summary.json"
+            summary_path.write_text(
+                json.dumps({"execution_mode": "literature_only", "result_mode": "completed"}),
+                encoding="utf-8",
+            )
+            report = PaperValidationReport(
+                passed=True,
+                checks=[
+                    {"name": "claims_supported", "passed": True},
+                    {"name": "resolved_evidence_present", "passed": False},
+                ],
+                score={},
+                summary="answer ready; publication grade not established",
+                readiness_tiers={
+                    "answer_ready": True,
+                    "publication_grade": False,
+                    "novelty_assessed": "not_requested",
+                    "publication_blocking_checks": ["resolved_evidence_present"],
+                    "publication_blocking_reasons": ["minimum_relevant_resolved_sources"],
+                    "hard_blocking_reasons": [],
+                },
+            )
+
+            _update_execution_summary_with_validation(
+                root,
+                report=report,
+                evidence_check={"passed": False, "readiness_blockers": ["minimum_relevant_resolved_sources"]},
+                methods_check={"passed": True},
+                results_check={"passed": True},
+                novelty_check={"passed": True},
+                required_gates=["claims_supported", "resolved_evidence_present"],
+            )
+
+            updated = json.loads(summary_path.read_text(encoding="utf-8"))
+            self.assertTrue(updated["answer_ready"])
+            self.assertFalse(updated["publication_grade"])
+            self.assertFalse(updated["preprint_ready"])
+            self.assertEqual(updated["novelty_assessed"], "not_requested")
+            self.assertEqual(updated["publication_blocking_checks"], ["resolved_evidence_present"])
+            self.assertEqual(updated["publication_blocking_reasons"], ["minimum_relevant_resolved_sources"])
+            self.assertEqual(updated["validation_blocking_reasons"], [])
+            self.assertEqual(updated["blocking_issues"], [])
+
+    def test_validation_update_surfaces_pipeline_execution_blocked(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            root = Path(tempdir)
+            analysis_dir = root / "analysis"
+            analysis_dir.mkdir()
+            summary_path = analysis_dir / "execution_summary.json"
+            summary_path.write_text(
+                json.dumps({"execution_mode": "blocked", "result_mode": "blocked"}),
+                encoding="utf-8",
+            )
+            report = PaperValidationReport(
+                passed=False,
+                checks=[
+                    {"name": "claims_supported", "passed": True},
+                    {"name": "methods_complete", "passed": False},
+                ],
+                score={},
+                summary="answer ready; requested pipeline could not execute",
+                readiness_tiers={
+                    "answer_ready": True,
+                    "publication_grade": False,
+                    "novelty_assessed": "blocked",
+                    "pipeline_execution_blocked": True,
+                    "hard_blocking_checks": ["pipeline_execution_blocked"],
+                    "hard_blocking_reasons": ["pipeline_blocked_missing_prerequisites"],
+                    "publication_blocking_checks": ["methods_complete"],
+                    "publication_blocking_reasons": ["pipeline_blocked_missing_prerequisites"],
+                },
+            )
+
+            _update_execution_summary_with_validation(
+                root,
+                report=report,
+                evidence_check={"passed": True},
+                methods_check={"passed": False, "readiness_blockers": ["pipeline_blocked_missing_prerequisites"]},
+                results_check={"passed": True},
+                novelty_check={"passed": True},
+                required_gates=["claims_supported", "methods_complete"],
+            )
+
+            updated = json.loads(summary_path.read_text(encoding="utf-8"))
+            self.assertTrue(updated["answer_ready"])
+            self.assertTrue(updated["pipeline_execution_blocked"])
+            self.assertEqual(updated["blocking_issues"], ["pipeline_blocked_missing_prerequisites"])
+
     def test_research_paper_workflow_marks_blocked_when_pipeline_is_required_but_local_dbs_are_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
             settings = Settings(
@@ -691,7 +916,8 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertEqual(execution_summary.get("branch"), "blocked_missing_pipeline_target")
             self.assertEqual(execution_summary.get("pipeline_run_status"), "PIPELINE_BLOCKED")
             self.assertIn("pipeline_blocked_missing_prerequisites", execution_summary.get("blocking_issues", []))
-            self.assertIn("methods_complete", submission_readiness.get("blocking_checks", []))
+            self.assertIn("pipeline_execution_blocked", submission_readiness.get("blocking_checks", []))
+            self.assertIn("methods_complete", submission_readiness.get("publication_blocking_checks", []))
             self.assertIn("Run status: PIPELINE_BLOCKED", (output_dir / "final_research_paper.md").read_text(encoding="utf-8"))
 
     def test_research_paper_workflow_executes_bulk_rnaseq_branch_and_writes_analysis_artifacts(self) -> None:
@@ -983,15 +1209,17 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
 
             output_dir = Path(result["state"].output_dir)
             pipeline_state = json.loads((output_dir / "analysis" / "pipeline_state.json").read_text(encoding="utf-8"))
-            submission_readiness = json.loads((output_dir / "quality_checks" / "submission_readiness.json").read_text(encoding="utf-8"))
+            execution_summary = json.loads((output_dir / "analysis" / "execution_summary.json").read_text(encoding="utf-8"))
 
-            self.assertEqual(pipeline_state.get("mode"), "blocked_missing_prerequisites")
+            self.assertEqual(pipeline_state.get("mode"), "local_fallback_executed")
             self.assertEqual(pipeline_state.get("branch"), "nonsequence_pipeline_bulk_rnaseq")
-            self.assertEqual(pipeline_state.get("execution_contract_status"), "not_executable")
-            self.assertIn("bulk_rnaseq_count_matrix", pipeline_state.get("violated_execution_contracts", []))
-            self.assertIn("galaxy_api_available", pipeline_state.get("violated_execution_contracts", []))
-            self.assertIn("Galaxy API unavailable", " ".join(pipeline_state.get("required_prerequisites", [])))
-            self.assertIn("methods_complete", submission_readiness.get("blocking_checks", []))
+            self.assertEqual(pipeline_state.get("scientific_quality"), "exploratory_local")
+            self.assertIn("Galaxy API unavailable", str(pipeline_state.get("fallback_reason", "")))
+            self.assertEqual(execution_summary.get("pipeline_run_status"), "PIPELINE_EXECUTED")
+            self.assertEqual(execution_summary.get("execution_mode"), "local_pipeline")
+            self.assertEqual(execution_summary.get("scientific_quality"), "exploratory_local")
+            self.assertTrue((output_dir / "analysis" / "differential_expression.json").is_file())
+            self.assertIn("Run status: PIPELINE_EXECUTED (LOCAL EXPLORATORY)", (output_dir / "final_research_paper.md").read_text(encoding="utf-8"))
 
     def test_research_paper_workflow_writes_review_required_artifacts_for_untrusted_workflow(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
@@ -1031,11 +1259,12 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             review_artifact = output_dir / "analysis" / "galaxy_workflows" / "workflow_review_required.json"
             execution_summary = json.loads((output_dir / "analysis" / "execution_summary.json").read_text(encoding="utf-8"))
 
-            self.assertEqual(pipeline_state.get("mode"), "workflow_review_required")
-            self.assertEqual(pipeline_state.get("execution_contract_status"), "review_required")
-            self.assertTrue(review_artifact.is_file())
-            self.assertEqual(json.loads(review_artifact.read_text(encoding="utf-8"))["selected_candidate"]["candidate_id"], "review-wf")
-            self.assertIn("workflow_review_required", execution_summary.get("blocking_issues", []))
+            self.assertEqual(pipeline_state.get("mode"), "local_fallback_executed")
+            self.assertEqual(pipeline_state.get("scientific_quality"), "exploratory_local")
+            self.assertEqual(pipeline_state.get("fallback_reason"), "workflow_review_required")
+            self.assertFalse(review_artifact.is_file())
+            self.assertEqual(execution_summary.get("pipeline_run_status"), "PIPELINE_EXECUTED")
+            self.assertEqual(execution_summary.get("scientific_quality"), "exploratory_local")
 
 
 if __name__ == "__main__":

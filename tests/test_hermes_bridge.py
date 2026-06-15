@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from bioagent.agent.hermes_bridge import _make_handler, serve_hermes_main
+from bioagent.agent.hermes_bridge import _build_prompt, _make_handler, serve_hermes_main
 from bioagent.config import HermesSettings, Settings
 from bioagent.research.intent_contract import ManuscriptIntentContract
 
@@ -235,6 +235,19 @@ class HermesBridgeTests(unittest.TestCase):
         contract = ManuscriptIntentContract.from_payload(payload)
         self.assertEqual(contract.classifier, "hermes")
         self.assertFalse(contract.novelty_required)
+
+    def test_manuscript_intent_bridge_prompt_describes_novelty_opt_in_default(self) -> None:
+        prompt = _build_prompt(
+            "manuscript_intent_classification",
+            {
+                "task": "manuscript_intent_classification",
+                "system_prompt": "You are Hermes.",
+                "topic": "Build a preprint-level synthesis around TP53.",
+            },
+        )
+
+        self.assertIn("novelty_required defaults false", prompt)
+        self.assertIn("Preprint, paper, manuscript, or research-paper format requests are not novelty opt-ins", prompt)
 
     def test_hermes_nonzero_exit_returns_502(self) -> None:
         with patch("bioagent.agent.hermes_bridge.subprocess.run") as run:

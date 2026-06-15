@@ -468,6 +468,7 @@ class PaperValidationReport:
     checks: list[dict[str, Any]] = field(default_factory=list)
     score: dict[str, Any] = field(default_factory=dict)
     summary: str = ""
+    readiness_tiers: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

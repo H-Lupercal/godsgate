@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+import re
 from typing import Any
 
 
@@ -36,6 +37,25 @@ ALLOWED_REQUIRED_GATES = {
     "docx_pdf_converter_available",
 }
 
+ANSWER_QUALITY_GATES = (
+    "intent_classification_complete",
+    "claims_supported",
+    "citations_valid",
+    "limitations_present",
+    "style_within_range",
+)
+
+PUBLICATION_GRADE_GATES = (
+    "resolved_evidence_present",
+    "methods_complete",
+    "results_consistent",
+    "reproducibility_complete",
+)
+
+NOVELTY_ASSESSMENT_GATES = ("novelty_supported",)
+
+CONDITIONAL_OUTPUT_FORMAT_GATES = ("docx_pdf_converter_available",)
+
 _BASE_EVIDENCE_GATES = [
     "intent_classification_complete",
     "resolved_evidence_present",
@@ -67,6 +87,24 @@ DEFAULT_REVIEW_GATES = list(_BASE_EVIDENCE_GATES)
 
 DEFAULT_NOVELTY_GATES = DEFAULT_REVIEW_GATES + ["novelty_supported"]
 
+NOVELTY_OPT_IN_PAPER_TYPES = {"original_research", "novel_synthesis_preprint"}
+
+_NEGATED_NOVELTY_PATTERNS = (
+    re.compile(r"\b(?:do not|don't|dont|without|no)\s+(?:assess|evaluate|claim|require|include|state|assert)?\s*(?:novelty|novel|original)\b"),
+    re.compile(r"\bnovelty\s+(?:off|disabled|not requested|not required|unneeded|unnecessary)\b"),
+)
+
+_EXPLICIT_NOVELTY_PATTERNS = (
+    re.compile(r"\bnovel(?:ty)?\b"),
+    re.compile(r"\boriginal research\b"),
+    re.compile(r"\boriginal\s+(?:claim|finding|discovery|mechanism|result|contribution)\b"),
+    re.compile(r"\bnew\s+(?:mechanism|discovery|finding|claim|pathway|sequence|gene|protein|function|variant|association)\b"),
+    re.compile(r"\bpreviously\s+(?:unknown|undescribed|unreported|unpublished|uncharacterized)\b"),
+    re.compile(r"\bfirst\s+(?:report|description|evidence|demonstration)\b"),
+    re.compile(r"\bnot\s+(?:previously\s+)?(?:reported|described|known|characterized)\b"),
+    re.compile(r"\bpublication-grade novelty\b"),
+)
+
 
 def gates_for_paper_type(paper_type: str, *, novelty_required: bool) -> list[str]:
     gates = REQUIRED_GATES_BY_PAPER_TYPE.get(paper_type, _BASE_EVIDENCE_GATES)
@@ -74,6 +112,56 @@ def gates_for_paper_type(paper_type: str, *, novelty_required: bool) -> list[str
     if unknown_gates:
         raise IntentContractError(f"unknown required_gates: {', '.join(unknown_gates)}")
     return _normalize_required_gates(list(gates), novelty_required=novelty_required)
+
+
+def explicit_novelty_requested(text: str) -> bool:
+    normalized = " ".join(str(text or "").lower().split())
+    if not normalized:
+        return False
+    if any(pattern.search(normalized) for pattern in _NEGATED_NOVELTY_PATTERNS):
+        return False
+    return any(pattern.search(normalized) for pattern in _EXPLICIT_NOVELTY_PATTERNS)
+
+
+def answer_first_paper_type(*, should_execute_pipeline: bool, fallback: str = "evidence_report") -> str:
+    if should_execute_pipeline:
+        return "analysis_report"
+    if fallback in {"literature_review", "database_review", "evidence_report", "feasibility_or_review_plan"}:
+        return fallback
+    return "evidence_report"
+
+
+def normalize_novelty_opt_in_contract(contract: "ManuscriptIntentContract", *, prompt_text: str) -> "ManuscriptIntentContract":
+    if contract.blocks_manuscript:
+        return contract
+    if contract.paper_type not in NOVELTY_OPT_IN_PAPER_TYPES and not contract.novelty_required:
+        return contract
+    if explicit_novelty_requested(prompt_text):
+        return contract
+    paper_type = answer_first_paper_type(
+        should_execute_pipeline=contract.should_execute_pipeline,
+        fallback=contract.paper_type,
+    )
+    rationale = contract.rationale.strip()
+    opt_in_note = "Novelty was not required because the prompt did not explicitly request an original or novel claim."
+    if rationale and opt_in_note not in rationale:
+        rationale = f"{rationale} {opt_in_note}"
+    elif not rationale:
+        rationale = opt_in_note
+    raw_contract = dict(contract.raw_contract)
+    raw_contract["novelty_opt_in_normalized"] = True
+    raw_contract["normalized_from_paper_type"] = contract.paper_type
+    raw_contract["normalized_from_novelty_required"] = contract.novelty_required
+    return replace(
+        contract,
+        paper_type=paper_type,
+        novelty_status="not_applicable",
+        novelty_required=False,
+        required_gates=gates_for_paper_type(paper_type, novelty_required=False),
+        classification_queries=[],
+        rationale=rationale,
+        raw_contract=raw_contract,
+    )
 
 
 class IntentContractError(ValueError):

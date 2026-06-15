@@ -15,7 +15,8 @@ from bioagent.onboarding import doctor_report, initialize_workspace, quickstart_
 from bioagent.pipeline.retrieval import InvalidIdentifierError, OrganismHintRequiredError
 from bioagent.provenance import build_cli_launch_context
 from bioagent.tools.registry import build_tool_registry, configure_default_pipeline
-from bioagent.datasets.blast import blast_dataset_status, bootstrap_blast_database, list_blast_databases
+from bioagent.datasets.blast import blast_dataset_status, bootstrap_blast_database, build_curated_blast_database, list_blast_databases
+from bioagent.datasets.diamond import build_diamond_database, diamond_dataset_status, list_diamond_databases
 from bioagent.datasets.pfam import bootstrap_pfam, pfam_status
 
 
@@ -135,11 +136,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     blast_parser = datasets_sub.add_parser("blast", help="Manage local BLAST databases.")
     blast_parser.add_argument("--database", default=None, help="Database name (e.g., nt, nr).")
+    blast_parser.add_argument("--curated", default=None, help="Build a curated BLAST database with this name.")
+    blast_parser.add_argument("--dbtype", choices=["prot", "nucl"], default=None, help="Curated BLAST database type.")
+    blast_parser.add_argument("--from-fasta", default=None, help="Build a curated BLAST database from this FASTA file.")
+    blast_parser.add_argument("--from-accessions", default=None, help="Comma-separated accessions to fetch once and cache into a curated BLAST database.")
+    blast_parser.add_argument("--organism", default=None, help="Optional organism label for curated BLAST database provenance.")
     blast_parser.add_argument("--install", action="store_true", help="Install/refresh the database using update_blastdb.pl when available.")
     blast_parser.add_argument("--force", action="store_true", help="Replace existing non-publication-ready database files before installing.")
     blast_parser.add_argument("--update-blastdb", default=None, help="Path to update_blastdb.pl (optional).")
     blast_parser.add_argument("--no-decompress", action="store_true", help="Do not decompress archives (if supported).")
     _add_runtime_arguments(blast_parser, include_agent=False, include_workflow=False)
+
+    diamond_parser = datasets_sub.add_parser("diamond", help="Manage local DIAMOND databases.")
+    diamond_parser.add_argument("--database", default=None, help="Database name (e.g., swissprot).")
+    diamond_parser.add_argument("--from-fasta", default=None, help="Build a DIAMOND database from this FASTA file.")
+    diamond_parser.add_argument("--install", action="store_true", help="Build/install the DIAMOND database from --from-fasta.")
+    diamond_parser.add_argument("--status", action="store_true", help="Report DIAMOND database status.")
+    _add_runtime_arguments(diamond_parser, include_agent=False, include_workflow=False)
 
     pfam_parser = datasets_sub.add_parser("pfam", help="Manage Pfam-A HMM database for hmmscan.")
     pfam_parser.add_argument("--install", action="store_true", help="Download Pfam-A.hmm.gz and install to the configured path.")
@@ -194,6 +207,21 @@ def main() -> None:
         pipeline = AutonomousBioPipeline.from_config(args.config)
         settings = pipeline.settings
         if args.dataset_command == "blast":
+            if args.curated:
+                if not args.dbtype:
+                    parser.error("datasets blast --curated requires --dbtype {prot,nucl}")
+                accessions = [item.strip() for item in str(args.from_accessions or "").split(",") if item.strip()]
+                result = build_curated_blast_database(
+                    database_root=settings.blast.database_root,
+                    name=str(args.curated),
+                    dbtype=str(args.dbtype),
+                    from_fasta=args.from_fasta,
+                    from_accessions=accessions or None,
+                    organism=args.organism,
+                    email=settings.retrieval.email,
+                )
+                print(json.dumps(result, indent=2))
+                return
             if not args.database:
                 print(json.dumps({"databases": list_blast_databases(settings.blast.database_root)}, indent=2))
                 return
@@ -209,6 +237,22 @@ def main() -> None:
                 result = blast_dataset_status(settings.blast.database_root, args.database)
             print(json.dumps(result.__dict__, indent=2))
             return
+        if args.dataset_command == "diamond":
+            if not args.database:
+                print(json.dumps({"databases": list_diamond_databases(settings.diamond.database_root)}, indent=2))
+                return
+            if args.install:
+                result = build_diamond_database(
+                    database_root=settings.diamond.database_root,
+                    database=args.database,
+                    from_fasta=args.from_fasta,
+                    diamond_bin=settings.diamond.diamond_bin,
+                )
+                print(json.dumps(result, indent=2))
+                return
+            result = diamond_dataset_status(settings.diamond.database_root, args.database)
+            print(json.dumps(result.__dict__, indent=2))
+            return
         if args.dataset_command == "pfam":
             pfam_path = settings.domains.pfam_database
             if args.install:
@@ -222,7 +266,7 @@ def main() -> None:
                 result = pfam_status(pfam_path)
             print(json.dumps(result.__dict__, indent=2))
             return
-        parser.error("datasets requires a subcommand (blast|pfam)")
+        parser.error("datasets requires a subcommand (blast|diamond|pfam)")
 
     pipeline = None
     if hasattr(args, "config"):

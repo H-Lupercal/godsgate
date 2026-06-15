@@ -136,6 +136,7 @@ class DatasetAcquisitionSettings:
     allow_direct_url_downloads: bool = True
     auto_submit_galaxy: bool = True
     minimum_candidate_confidence: float = 0.75
+    local_bulk_rnaseq_fallback: bool = True
 
 
 @dataclass
@@ -157,6 +158,8 @@ class BlastSettings:
     database_root: str = "data/blast"
     nr_database: str = "nr"
     nt_database: str = "nt"
+    curated_protein_database: str = ""
+    curated_nucleotide_database: str = ""
     blastn_bin: str = "blastn"
     blastp_bin: str = "blastp"
     blastx_bin: str = "blastx"
@@ -171,6 +174,20 @@ class BlastSettings:
     remote_fallback: bool = True
     remote_mode: str = "fallback"  # never | fallback | always
     remote_timeout_seconds: int = 900
+    homology_remote_timeout_seconds: int = 480
+
+
+@dataclass
+class DiamondSettings:
+    enabled: bool = True
+    diamond_bin: str = "diamond"
+    database_root: str = "data/diamond"
+    protein_database: str = "swissprot"
+    sensitivity: str = "very-sensitive"
+    max_target_seqs: int = 25
+    evalue_threshold: float = 1e-5
+    timeout_seconds: int = 480
+    prefer_for_protein: bool = True
 
 
 @dataclass
@@ -387,6 +404,7 @@ class Settings:
     galaxy_workflow_registry: GalaxyWorkflowRegistrySettings = field(default_factory=GalaxyWorkflowRegistrySettings)
     novelty: NoveltySettings = field(default_factory=NoveltySettings)
     blast: BlastSettings = field(default_factory=BlastSettings)
+    diamond: DiamondSettings = field(default_factory=DiamondSettings)
     domains: DomainSettings = field(default_factory=DomainSettings)
     alignment: AlignmentSettings = field(default_factory=AlignmentSettings)
     hermes: HermesSettings = field(default_factory=HermesSettings)
@@ -411,6 +429,7 @@ class Settings:
             galaxy_workflow_registry=GalaxyWorkflowRegistrySettings(**_filter_known_keys(GalaxyWorkflowRegistrySettings, raw.get("galaxy_workflow_registry", {}))),
             novelty=NoveltySettings(**_filter_known_keys(NoveltySettings, raw.get("novelty", {}))),
             blast=BlastSettings(**_filter_known_keys(BlastSettings, raw.get("blast", {}))),
+            diamond=DiamondSettings(**_filter_known_keys(DiamondSettings, raw.get("diamond", {}))),
             domains=DomainSettings(**_filter_known_keys(DomainSettings, raw.get("domains", {}))),
             alignment=AlignmentSettings(**_filter_known_keys(AlignmentSettings, raw.get("alignment", {}))),
             hermes=HermesSettings(**_filter_known_keys(HermesSettings, raw.get("hermes", {}))),
@@ -431,6 +450,7 @@ def settings_to_toml(settings: Settings) -> str:
         "galaxy_workflow_registry": settings.galaxy_workflow_registry.__dict__,
         "novelty": settings.novelty.__dict__,
         "blast": settings.blast.__dict__,
+        "diamond": settings.diamond.__dict__,
         "domains": settings.domains.__dict__,
         "alignment": settings.alignment.__dict__,
         "hermes": settings.hermes.__dict__,

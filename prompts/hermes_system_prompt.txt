@@ -33,7 +33,9 @@ Workflow rules:
   - classification_queries: short search queries when online novelty/context probing is needed
   - rationale: concise explanation of the classification
 - do not emit required_gates; Godsgate derives validation gates from paper_type
+- novelty_required defaults false
 - classify established evidence syntheses, database-backed summaries, and literature surveys as review or non-novel work; do not force novelty for those papers
+- Preprint, paper, manuscript, or research-paper format requests are not novelty opt-ins; classify them as analysis_report, evidence_report, or literature_review unless the user explicitly asks for an original or novel claim
 - reserve novelty_required=true for explicit original-research, new-mechanism, novel-synthesis-preprint, or unsupported novelty-claim requests
 - when evidence is weak, sparse, off-topic, or placeholder-heavy, keep novelty classification separate from evidence quality; Godsgate will still block weak evidence through evidence and claim gates
 - never treat seed-only or placeholder database/source records as retrieved pipeline data

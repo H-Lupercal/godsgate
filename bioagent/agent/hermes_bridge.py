@@ -153,6 +153,9 @@ def _schema_for_task(task: str) -> str:
             f"ALLOWED_PAPER_TYPES={sorted(ALLOWED_PAPER_TYPES)}",
             f"ALLOWED_NOVELTY_STATUSES={sorted(ALLOWED_NOVELTY_STATUSES)}",
             "Do not emit required_gates; Godsgate derives validation gates from paper_type.",
+            "novelty_required defaults false.",
+            "Preprint, paper, manuscript, or research-paper format requests are not novelty opt-ins.",
+            "Use analysis_report, evidence_report, literature_review, or database_review unless the user explicitly asks for an original or novel claim.",
         ]
     )
 

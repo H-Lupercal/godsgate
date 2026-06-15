@@ -12,6 +12,7 @@ from bioagent.integrations.http_client import (
     is_placeholder_email,
 )
 from bioagent.integrations.blast import inspect_blast_database, remote_blast_available
+from bioagent.integrations.diamond import inspect_diamond_database
 from bioagent.integrations.galaxy import GalaxyClient
 from bioagent.models import EnvironmentCheck, to_jsonable
 from bioagent.workflow import load_workflow
@@ -23,6 +24,7 @@ def validate_environment(settings: Settings, workflow_path: str | Path | None = 
     checks.append(_check_local_mirror(settings))
     checks.append(_check_ncbi_identity(settings))
     checks.extend(_check_blast(settings))
+    checks.extend(_check_diamond(settings))
     checks.extend(_check_domains(settings))
     checks.extend(_check_alignment(settings))
     checks.append(_check_hermes_inference(settings))
@@ -241,6 +243,70 @@ def _check_remote_blast(settings: Settings) -> EnvironmentCheck:
         detail="NCBI remote BLAST fallback is configured, but one or more BLAST+ binaries are unavailable.",
         metadata={"mode": mode, "provider": "NCBI BLAST"},
     )
+
+
+def _check_diamond(settings: Settings) -> list[EnvironmentCheck]:
+    if not settings.diamond.enabled:
+        return [EnvironmentCheck(name="diamond", status="skipped", required=False, detail="DIAMOND integration is disabled.")]
+
+    checks = [_binary_check("diamond.diamond_bin", settings.diamond.diamond_bin, required=False)]
+    root = Path(settings.diamond.database_root)
+    database = settings.diamond.protein_database
+    if not root.exists():
+        checks.append(
+            EnvironmentCheck(
+                name="diamond.database_root",
+                status="warning",
+                required=False,
+                detail=f"DIAMOND database root {root} does not exist.",
+            )
+        )
+        checks.append(
+            EnvironmentCheck(
+                name=f"diamond.database.{database}",
+                status="warning",
+                required=False,
+                detail=f"No DIAMOND database files detected for '{database}' under {root}.",
+                metadata={"database": database, "publication_ready": False, "scientific_quality": "unknown"},
+            )
+        )
+        return checks
+
+    checks.append(
+        EnvironmentCheck(
+            name="diamond.database_root",
+            status="ok",
+            required=False,
+            detail=f"DIAMOND database root exists at {root}.",
+        )
+    )
+    metadata = inspect_diamond_database(str(root), database)
+    db_path = root / f"{database}.dmnd"
+    if metadata and db_path.is_file():
+        publication_ready = bool(metadata.get("publication_ready"))
+        checks.append(
+            EnvironmentCheck(
+                name=f"diamond.database.{database}",
+                status="ok",
+                required=False,
+                detail=(
+                    f"Detected DIAMOND database '{database}' under {root}; "
+                    f"scope={metadata.get('database_scope')}, publication_ready={publication_ready}."
+                ),
+                metadata=metadata,
+            )
+        )
+    else:
+        checks.append(
+            EnvironmentCheck(
+                name=f"diamond.database.{database}",
+                status="warning",
+                required=False,
+                detail=f"No DIAMOND database files detected for '{database}' under {root}.",
+                metadata={"database": database, "publication_ready": False, "scientific_quality": "unknown"},
+            )
+        )
+    return checks
 
 
 def _check_domains(settings: Settings) -> list[EnvironmentCheck]:

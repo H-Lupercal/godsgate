@@ -23,6 +23,8 @@ class AgentManifestTests(unittest.TestCase):
             self.assertIn("Before anything else, when Godsgate is run", prompt_text)
             self.assertIn("make Hermes available at http://127.0.0.1:8000", prompt_text)
             self.assertIn("/v1/inference/function", prompt_text)
+            self.assertIn("novelty_required defaults false", prompt_text)
+            self.assertIn("Preprint, paper, manuscript, or research-paper format requests are not novelty opt-ins", prompt_text)
         self.assertLess(hermes_prompt.index("Before anything else"), hermes_prompt.index("Available capabilities"))
 
         tool_names = {tool["name"] for tool in hermes_manifest["tools"]}

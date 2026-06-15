@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 
+from bioagent.research import intent_contract
 from bioagent.research.intent_contract import (
     ALLOWED_PAPER_TYPES,
     ALLOWED_REQUIRED_GATES,
@@ -13,6 +14,22 @@ from bioagent.research.intent_contract import (
 
 
 class ManuscriptIntentContractTests(unittest.TestCase):
+    def test_explicit_novelty_detection_treats_preprint_as_format_not_opt_in(self) -> None:
+        self.assertFalse(
+            intent_contract.explicit_novelty_requested(
+                "Build a preprint-level synthesis around TP53, metabolic stress, ferroptosis, and tumor suppression."
+            )
+        )
+        self.assertFalse(
+            intent_contract.explicit_novelty_requested(
+                "Write a cited research paper reviewing APOE epsilon 4 and Alzheimer disease risk."
+            )
+        )
+
+    def test_explicit_novelty_detection_accepts_original_or_novelty_claims(self) -> None:
+        self.assertTrue(intent_contract.explicit_novelty_requested("Assess whether this sequence is novel."))
+        self.assertTrue(intent_contract.explicit_novelty_requested("Generate an original research preprint claiming a new mechanism."))
+
     def test_literature_review_contract_disables_novelty_gate(self) -> None:
         contract = ManuscriptIntentContract.from_payload(
             {

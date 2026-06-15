@@ -49,6 +49,7 @@ class AutonomousBioPipeline:
         )
         self.homology = HomologySearchEngine(
             self.settings.blast,
+            diamond_settings=self.settings.diamond,
             max_workers=max(self.settings.pipeline.parallel_workers, 1),
         )
         self.domains = DomainAnnotator(self.settings.domains)
@@ -685,16 +686,25 @@ class AutonomousBioPipeline:
         if not self.settings.blast.enabled:
             return
         missing: list[str] = []
-        seen: set[str] = set()
+        seen: set[tuple[str, str]] = set()
         for item in plan:
             database = str(item.get("database", "")).strip()
-            if not database or database in seen:
+            if not database:
                 continue
-            seen.add(database)
+            route = self.homology.router.resolve(item)
+            key = (route.backend_name, database)
+            if key in seen:
+                continue
+            seen.add(key)
             try:
-                self.homology.controller.ensure_database_ready(database)
+                route.controller.ensure_database_ready(database)  # type: ignore[attr-defined]
             except BlastPrerequisiteError as exc:
                 missing.append(str(exc))
+            except Exception as exc:
+                if route.backend_name == "diamond_local":
+                    missing.append(str(exc))
+                else:
+                    raise
         if missing:
             raise BlastPrerequisiteError("; ".join(missing))
 
@@ -705,15 +715,15 @@ class AutonomousBioPipeline:
         ranked_hits: list[BlastHit],
     ) -> tuple[str, str, str, list[BlastHit]]:
         if record.sequence_type == SequenceType.PROTEIN:
-            comparable_hits = [hit for hit in ranked_hits if hit.source_program == "blastp"]
+            comparable_hits = [hit for hit in ranked_hits if _hit_matches_program(hit, "blastp")]
             return record.identifier, record.sequence.rstrip("*"), "protein", comparable_hits
 
         translated_protein = str(preprocessing.get("translated_protein") or "").rstrip("*")
-        protein_hits = [hit for hit in ranked_hits if hit.source_program == "blastx"]
+        protein_hits = [hit for hit in ranked_hits if _hit_matches_program(hit, "blastx")]
         if translated_protein and protein_hits:
             return f"{record.identifier}_translated", translated_protein, "protein", protein_hits
 
-        nucleotide_hits = [hit for hit in ranked_hits if hit.source_program == "blastn"]
+        nucleotide_hits = [hit for hit in ranked_hits if _hit_matches_program(hit, "blastn")]
         return record.identifier, record.sequence, "nucleotide", nucleotide_hits
 
     def _alignment_sequence_from_record(self, record: SequenceRecord, query_mode: str) -> str | None:
@@ -864,3 +874,8 @@ def _capability_review_payload(
         "selected_plan": capability_plan,
         "blocking_issue": "tool_review_required",
     }
+
+
+def _hit_matches_program(hit: BlastHit, program: str) -> bool:
+    source = str(hit.source_program or "")
+    return source == program or source == f"diamond_{program}" or str(hit.annotations.get("program", "")) == f"diamond_{program}"

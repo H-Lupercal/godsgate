@@ -35,6 +35,7 @@ from bioagent.models import (
     to_jsonable,
 )
 from bioagent.pipeline.alignment_analysis import summarize_alignment_output
+from bioagent.pipeline.bulk_rnaseq import analyze_bulk_rnaseq_contract, load_bulk_rnaseq_contract
 from bioagent.pipeline.galaxy_contracts import can_load_dynamic_galaxy_contract, load_dynamic_galaxy_contract
 from bioagent.pipeline.convergence import build_evidence_state, summarize_pass_delta
 from bioagent.pipeline.domains import DomainPrerequisiteError
@@ -67,13 +68,14 @@ from bioagent.research.evidence_graph import write_evidence_artifacts
 from bioagent.research.evidence_contract import EvidenceContract, build_evidence_contract
 from bioagent.research.execution import build_capability_status, decide_execution_mode, derive_pipeline_run_status, write_execution_artifacts
 from bioagent.research.intent_contract import (
-    DEFAULT_NOVELTY_GATES,
-    DEFAULT_REVIEW_GATES,
     IntentContractError,
+    explicit_novelty_requested,
+    gates_for_paper_type,
+    normalize_novelty_opt_in_contract,
     novelty_mode_for_contract,
     required_gates_for_contract,
 )
-from bioagent.research.novelty import _is_publication_grade_hit
+from bioagent.research.novelty import assess_novelty, _is_publication_grade_hit
 from bioagent.research.source_relevance import apply_source_relevance
 from bioagent.research.validators import (
     build_finish_validation_report,
@@ -454,14 +456,50 @@ class WorkflowExecutor:
 
     def _step_homology_search(self, context: WorkflowContext) -> dict[str, object]:
         plan = self._build_homology_plan(context)
+        controller = self.pipeline.homology.controller
+        plan_provenance = []
+        for item in plan:
+            backend = controller.resolve_backend(item["database"])
+            plan_provenance.append(
+                {
+                    "program": item["program"],
+                    "database": item["database"],
+                    **backend,
+                    "remote_timeout_seconds": self.pipeline.settings.blast.homology_remote_timeout_seconds,
+                    "command": _describe_blast_command_safely(
+                        controller,
+                        item["program"],
+                        item["database"],
+                        item.get("query_sequence", "QUERY"),
+                    ),
+                }
+            )
+        analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
+        (analysis_dir / "homology_plan.json").write_text(json.dumps(to_jsonable(plan_provenance), indent=2), encoding="utf-8")
+        context.state_store.set_context("homology_plan", plan_provenance)
+        context.state_store.append_event("homology_search_plan", {"step": "homology_search", "plan": plan_provenance})
+        context.state_store.persist()
         self.pipeline.ensure_homology_plan_ready(plan)
         context.homology = self.pipeline.homology.search_plan(plan, context.workflow.homology.relaxed_filters)
         context.state_store.set_context("homology", context.homology)
+        status = str(context.homology.get("status", "ok"))
+        context.state_store.set_context("homology_status", status)
+        if status == "remote_timeout":
+            context.state_store.append_event(
+                "homology_search_timeout",
+                {
+                    "step": "homology_search",
+                    "errors": context.homology.get("errors", {}),
+                    "error_kinds": context.homology.get("error_kinds", {}),
+                },
+            )
+        context.state_store.persist()
         return {
             "plan": [item["program"] for item in context.homology["plan"]],
             "filtered_hits": len(context.homology["hits"]),
             "relaxed_hits": len(context.homology.get("relaxed_hits", [])),
             "errors": context.homology["errors"],
+            "homology_status": status,
         }
 
     def _step_hit_analysis(self, context: WorkflowContext) -> dict[str, object]:
@@ -473,9 +511,12 @@ class WorkflowExecutor:
         context.analysis["search_provenance"] = list((context.homology or {}).get("search_provenance", []) or [])
         context.evidence_quality = self._build_evidence_quality(context)
         context.environment_warnings = self._build_environment_warnings(context)
+        context.evidence_state["search_space_limited"] = self._search_space_limited(context)
+        context.evidence_state["database_scope"] = self._database_scope(context)
         context.state_store.set_context("analysis", context.analysis)
         context.state_store.set_context("evidence_quality", context.evidence_quality)
         context.state_store.set_context("environment_warnings", context.environment_warnings)
+        context.state_store.set_context("evidence_state", context.evidence_state)
         return {
             "top_hits": len(context.analysis["ranked_hits"]),
             "terms": context.analysis["consensus_terms"][:5],
@@ -517,6 +558,8 @@ class WorkflowExecutor:
         max_passes = max(int(self.workflow.convergence.max_passes or 1), 1)
         min_delta = float(self.workflow.convergence.minimum_improvement_delta or 0.05)
         for pass_index in range(1, max_passes + 1):
+            existing_search_space_limited = bool((context.evidence_state or {}).get("search_space_limited"))
+            existing_database_scope = (context.evidence_state or {}).get("database_scope")
             context.evidence_state = build_evidence_state(
                 record=context.record,
                 parsed_input=context.parsed,
@@ -529,6 +572,10 @@ class WorkflowExecutor:
                 inference=context.inference,
                 pass_index=pass_index,
             )
+            if existing_search_space_limited:
+                context.evidence_state["search_space_limited"] = True
+            if existing_database_scope:
+                context.evidence_state["database_scope"] = existing_database_scope
             context.contradictions = list(context.evidence_state.get("contradictions", []))
             context.validation_findings = list(context.evidence_state.get("validation_findings", []))
             delta = summarize_pass_delta(previous_state, context.evidence_state, min_delta)
@@ -623,6 +670,7 @@ class WorkflowExecutor:
     def _step_reporting(self, context: WorkflowContext) -> dict[str, object]:
         context.state_store.set_context("workflow_iterations", context.workflow_iterations)
         context.state_store.set_context("agent_decisions", context.decisions)
+        readiness_tiers = self._sequence_report_readiness_tiers(context)
         paths = write_report(
             context.state_store.state,
             context.record,
@@ -642,6 +690,9 @@ class WorkflowExecutor:
             inference_quality=context.inference_quality,
             convergence_status=context.convergence_status,
             stop_reason=context.stop_reason,
+            provenance=self._report_provenance(context),
+            readiness_tiers=readiness_tiers,
+            novelty_annotation=_novelty_annotation_for_tiers(readiness_tiers, evidence_state=context.evidence_state),
             formats=context.report_formats,
         )
         context.state_store.state.report_path = paths["markdown"]
@@ -714,6 +765,8 @@ class WorkflowExecutor:
                 classification_evidence=None,
                 phase="initial",
             )
+            if contract is not None:
+                contract = normalize_novelty_opt_in_contract(contract, prompt_text=context.raw_input)
 
         if contract is not None and self._intent_contract_needs_probe(contract):
             evidence = self._build_intent_classification_evidence(context, contract)
@@ -725,7 +778,7 @@ class WorkflowExecutor:
                 phase="final",
             )
             if final_contract is not None:
-                contract = final_contract
+                contract = normalize_novelty_opt_in_contract(final_contract, prompt_text=context.raw_input)
 
         if contract is None:
             if self._requires_hermes_intent_contract(context):
@@ -813,17 +866,12 @@ class WorkflowExecutor:
 
     def _deterministic_intent_contract(self, context: WorkflowContext) -> ManuscriptIntentContract:
         profile = dict(context.intent_profile or {})
-        lowered = context.raw_input.lower()
         pipeline_like = str(profile.get("work_mode", "")).lower() in {"pipeline_only", "research_and_pipeline"} and str(profile.get("pipeline_mode", "")).lower() != "never"
-        novelty_requested = ("novel" in lowered or "preprint" in lowered or "original research" in lowered) and not any(
-            term in lowered for term in ("review", "literature", "evidence report", "database review")
-        )
+        novelty_requested = explicit_novelty_requested(context.raw_input)
         paper_type = "analysis_report" if pipeline_like else "evidence_report"
         if novelty_requested:
             paper_type = "novel_synthesis_preprint"
-        gates = list(DEFAULT_NOVELTY_GATES if novelty_requested else DEFAULT_REVIEW_GATES)
-        if pipeline_like and "results_consistent" not in gates:
-            gates.insert(4, "results_consistent")
+        gates = gates_for_paper_type(paper_type, novelty_required=novelty_requested)
         payload = {
             "paper_type": paper_type,
             "novelty_status": "unknown" if novelty_requested else "not_applicable",
@@ -1011,6 +1059,21 @@ class WorkflowExecutor:
         fallback = str(getattr(novelty_settings, "mode", "synthesis") or "synthesis")
         return novelty_mode_for_contract(context.intent_contract, fallback)
 
+    def _validation_analysis_summary(self, context: WorkflowContext) -> dict[str, object] | None:
+        summary = dict(context.analysis or {})
+        if context.evidence_state:
+            summary.setdefault("evidence_state", dict(context.evidence_state))
+        if context.inference_quality:
+            summary.setdefault("inference_quality", dict(context.inference_quality))
+        search_space_limited = bool(
+            summary.get("search_space_limited")
+            or (context.evidence_state or {}).get("search_space_limited")
+            or (context.inference_quality or {}).get("search_space_limited")
+        )
+        if search_space_limited:
+            summary["search_space_limited"] = True
+        return summary or None
+
     def _step_decide_if_pipeline_needed(self, context: WorkflowContext) -> dict[str, object]:
         if context.execution_decision is None:
             context.execution_decision = decide_execution_mode(
@@ -1188,6 +1251,89 @@ class WorkflowExecutor:
         context.state_store.set_context("analysis_pipeline_summary", summary)
         return {"skipped": False, "mode": "workflow_review_required", "branch": branch, "event_name": "workflow_review_required"}
 
+    def _attempt_local_bulk_rnaseq(self, context: WorkflowContext, branch: str, fallback_reason: str) -> dict[str, object] | None:
+        analysis_subtype = str((context.execution_decision or {}).get("analysis_subtype") or "")
+        if analysis_subtype != "bulk_rnaseq_count_matrix":
+            return None
+        if not bool(getattr(self.pipeline.settings.dataset_acquisition, "local_bulk_rnaseq_fallback", True)):
+            return None
+        try:
+            contract = load_bulk_rnaseq_contract(context.runtime_options)
+        except Exception:
+            return None
+        summary = analyze_bulk_rnaseq_contract(
+            contract,
+            output_dir=context.state_store.state.output_dir,
+            provenance={
+                "fallback_reason": fallback_reason,
+                "analysis_origin": "local_normalization_from_uploaded_inputs",
+            },
+            downloaded_outputs=None,
+        )
+        context.analysis = dict(summary)
+        decision = dict(context.execution_decision or {})
+        decision.update(
+            {
+                "execution_mode": "local_pipeline",
+                "executable": True,
+                "needs_pipeline": True,
+                "branch": branch,
+                "route": "local_pipeline",
+                "result_mode": "completed",
+                "execution_contract_status": "executable_local_fallback",
+                "violated_execution_contracts": [],
+                "required_prerequisites": [],
+                "blocking_issues": [],
+                "analysis_subtype": "bulk_rnaseq_count_matrix",
+                "scientific_quality": "exploratory_local",
+            }
+        )
+        context.execution_decision = decision
+        context.pipeline_decision = decision
+        context.state_store.set_context("execution_decision", decision)
+        context.state_store.set_context("pipeline_decision", decision)
+        pipeline_state = {
+            "skipped": False,
+            "mode": "local_fallback_executed",
+            "branch": branch,
+            "route": "local_pipeline",
+            "scientific_goal": decision.get("scientific_goal"),
+            "analysis_subtype": "bulk_rnaseq_count_matrix",
+            "analysis_origin": "local_normalization_from_uploaded_inputs",
+            "scientific_quality": "exploratory_local",
+            "fallback_reason": fallback_reason,
+            "artifacts": summary.get("artifacts", {}),
+        }
+        analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
+        (analysis_dir / "pipeline_state.json").write_text(json.dumps(pipeline_state, indent=2), encoding="utf-8")
+        (analysis_dir / "report.md").write_text(
+            "# Pipeline Summary\n\n"
+            f"- Branch: {branch}\n"
+            "- Mode: local_fallback_executed\n"
+            "- Analysis subtype: bulk_rnaseq_count_matrix\n"
+            "- Scientific quality: exploratory_local\n"
+            "- Method: group_mean_log2_fold_change\n"
+            f"- Fallback reason: {fallback_reason}\n",
+            encoding="utf-8",
+        )
+        write_execution_artifacts(
+            context.state_store.state.output_dir,
+            execution_decision=decision,
+            capability_status=context.capability_status,
+            galaxy_jobs=context.galaxy_jobs,
+        )
+        context.state_store.set_context("analysis_pipeline_summary", pipeline_state)
+        context.state_store.set_context("analysis_summary", context.analysis)
+        context.state_store.append_event(
+            "local_bulk_rnaseq_executed",
+            {
+                "branch": branch,
+                "fallback_reason": fallback_reason,
+                "analysis_origin": "local_normalization_from_uploaded_inputs",
+            },
+        )
+        return {"skipped": False, "mode": "local_fallback_executed", "branch": branch, "event_name": "pipeline_completed"}
+
     def _run_sequence_pipeline_branch(self, context: WorkflowContext) -> dict[str, object]:
         analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
         pipeline_input = str((context.execution_decision or {}).get("query_override") or context.raw_input)
@@ -1332,6 +1478,9 @@ class WorkflowExecutor:
             if not bool(acquisition.get("ok")):
                 required = [str(item) for item in list(acquisition.get("required_prerequisites", []) or []) if str(item)]
                 issues = [str(item) for item in list(acquisition.get("blocking_issues", []) or []) if str(item)] or ["blocked_missing_public_data"]
+                fallback = self._attempt_local_bulk_rnaseq(context, branch, "; ".join(issues or required))
+                if fallback is not None:
+                    return fallback
                 return self._write_blocked_pipeline_state(
                     context,
                     branch,
@@ -1364,6 +1513,9 @@ class WorkflowExecutor:
                 history_name=f"godsgate-{context.state_store.state.run_id}",
             )
         except GalaxyWorkflowReviewRequired as exc:
+            fallback = self._attempt_local_bulk_rnaseq(context, branch, "workflow_review_required")
+            if fallback is not None:
+                return fallback
             context.execution_decision = dict(context.execution_decision or {})
             context.execution_decision["execution_mode"] = "blocked"
             context.execution_decision["executable"] = False
@@ -1379,6 +1531,9 @@ class WorkflowExecutor:
             context.execution_decision["required_prerequisites"] = required_prerequisites
             context.execution_decision["blocking_issues"] = required_prerequisites
             context.execution_decision["result_mode"] = "blocked"
+            fallback = self._attempt_local_bulk_rnaseq(context, branch, str(exc))
+            if fallback is not None:
+                return fallback
             return self._write_blocked_nonsequence_pipeline_state(context, branch)
         context.analysis = dict(result.get("analysis_summary", {}) or {})
         galaxy_job = {
@@ -1552,12 +1707,13 @@ class WorkflowExecutor:
         reproducibility_check = validate_reproducibility(context.state_store.state.output_dir)
         style_check = validate_style(context.style_report or {})
         evidence_check = validate_evidence_quality(context.sources, analysis_summary=context.analysis, evidence_contract=context.evidence_contract)
+        validation_analysis_summary = self._validation_analysis_summary(context)
         context.novelty_check = validate_novelty(
             context.novelty_claims,
             context.sources,
             novelty_mode=self._novelty_mode(context),
             execution_decision=context.execution_decision,
-            analysis_summary=context.analysis,
+            analysis_summary=validation_analysis_summary,
             intent_contract=context.intent_contract,
         )
         intent_check = self._intent_classification_check(context)
@@ -1575,6 +1731,7 @@ class WorkflowExecutor:
             converter_error=None,
             converter_required=self._converter_required(context),
             required_gates=required_gates_for_contract(context.intent_contract),
+            analysis_summary=validation_analysis_summary,
         )
         validation_paths = write_validation_outputs(context.state_store.state.output_dir, context.validation_report)
         extended_paths = write_extended_validation_outputs(
@@ -1617,11 +1774,13 @@ class WorkflowExecutor:
     def _step_compile_final_paper(self, context: WorkflowContext) -> dict[str, object]:
         references_bib = str(Path(context.state_store.state.output_dir) / "manuscript" / "references.bib")
         title = context.manuscript_plan.title if context.manuscript_plan else context.raw_input
+        run_status = derive_pipeline_run_status(context.execution_decision or {}, context.galaxy_jobs or [])
         sections = context.section_drafts
         if context.validation_report is not None and not context.validation_report.passed:
             title = "Preprint Readiness Blocked"
             sections = _blocked_readiness_sections(context)
-        run_status = derive_pipeline_run_status(context.execution_decision or {}, context.galaxy_jobs or [])
+        elif context.validation_report is not None:
+            sections = [*context.section_drafts, _readiness_and_novelty_section(context, run_status)]
         status_banner = _pipeline_status_banner(run_status, context.execution_decision or {})
         outputs = compile_manuscript(
             context.state_store.state.output_dir,
@@ -1644,12 +1803,13 @@ class WorkflowExecutor:
             reproducibility_check = validate_reproducibility(context.state_store.state.output_dir)
             style_check = validate_style(context.style_report or {})
             evidence_check = validate_evidence_quality(context.sources, analysis_summary=context.analysis, evidence_contract=context.evidence_contract)
+            validation_analysis_summary = self._validation_analysis_summary(context)
             context.novelty_check = validate_novelty(
                 context.novelty_claims,
                 context.sources,
                 novelty_mode=self._novelty_mode(context),
                 execution_decision=context.execution_decision,
-                analysis_summary=context.analysis,
+                analysis_summary=validation_analysis_summary,
                 intent_contract=context.intent_contract,
             )
             intent_check = self._intent_classification_check(context)
@@ -1667,6 +1827,7 @@ class WorkflowExecutor:
                 converter_error=outputs.get("converter_error"),
                 converter_required=self._converter_required(context),
                 required_gates=required_gates_for_contract(context.intent_contract),
+                analysis_summary=validation_analysis_summary,
             )
             write_validation_outputs(context.state_store.state.output_dir, context.validation_report)
             write_extended_validation_outputs(
@@ -1812,7 +1973,7 @@ class WorkflowExecutor:
             plan.append(
                 {
                     "program": program,
-                    "database": context.workflow.homology.databases.get(program, self._default_database(program)),
+                    "database": self._database_for_homology_program(program, context.workflow.homology.databases.get(program)),
                     "query_sequence": query_sequence,
                 }
             )
@@ -1859,6 +2020,13 @@ class WorkflowExecutor:
     def _default_database(self, program: str) -> str:
         return self.pipeline.settings.blast.nr_database if program in {"blastp", "blastx"} else self.pipeline.settings.blast.nt_database
 
+    def _database_for_homology_program(self, program: str, configured_database: str | None = None) -> str:
+        if program in {"blastp", "blastx"}:
+            curated = str(getattr(self.pipeline.settings.blast, "curated_protein_database", "") or "")
+        else:
+            curated = str(getattr(self.pipeline.settings.blast, "curated_nucleotide_database", "") or "")
+        return curated or str(configured_database or self._default_database(program))
+
     def _rule_context(self, context: WorkflowContext) -> dict[str, Any]:
         strict_hit_count = len((context.homology or {}).get("hits", []))
         relaxed_hit_count = len((context.homology or {}).get("relaxed_hits", []))
@@ -1883,8 +2051,19 @@ class WorkflowExecutor:
         if isinstance(exc, (BlastPrerequisiteError, DomainPrerequisiteError)):
             return False
         if step_name == "homology_search":
-            context.homology = {"plan": [], "hits_by_program": {}, "raw_hits": [], "hits": [], "relaxed_hits": [], "errors": {"homology_search": str(exc)}}
+            context.homology = {
+                "plan": [],
+                "hits_by_program": {},
+                "raw_hits": [],
+                "hits": [],
+                "relaxed_hits": [],
+                "errors": {"homology_search": str(exc)},
+                "error_kinds": {"homology_search": "error"},
+                "status": "degraded_no_hits",
+                "timed_out": False,
+            }
             context.state_store.set_context("homology", context.homology)
+            context.state_store.set_context("homology_status", "degraded_no_hits")
             return True
         if step_name == "domain_annotation":
             context.domains = []
@@ -2137,6 +2316,91 @@ class WorkflowExecutor:
             ),
         }
 
+    def _search_space_limited(self, context: WorkflowContext) -> bool:
+        provenance = self._homology_search_provenance(context)
+        completed = [entry for entry in provenance if bool(entry.get("completed"))]
+        if not completed:
+            return False
+        has_completed_local_non_publication = any(
+            _is_local_similarity_backend(entry.get("backend")) and not bool(entry.get("database_publication_ready"))
+            for entry in completed
+        )
+        has_completed_publication_grade = any(
+            _is_remote_similarity_backend(entry.get("backend"))
+            or (_is_local_similarity_backend(entry.get("backend")) and bool(entry.get("database_publication_ready")))
+            for entry in completed
+        )
+        return has_completed_local_non_publication and not has_completed_publication_grade
+
+    def _homology_search_provenance(self, context: WorkflowContext) -> list[dict[str, object]]:
+        homology = context.homology or {}
+        provenance = homology.get("search_provenance", [])
+        return [dict(entry) for entry in provenance if isinstance(entry, dict)]
+
+    def _database_scope(self, context: WorkflowContext) -> dict[str, object]:
+        provenance = self._homology_search_provenance(context)
+        completed = [entry for entry in provenance if bool(entry.get("completed"))]
+        scope_entries = completed or provenance
+        qualities = [str(entry.get("scientific_quality") or "unknown") for entry in scope_entries]
+        publication_ready = [bool(entry.get("database_publication_ready")) for entry in scope_entries]
+        hit_counts = [int(entry.get("hit_count") or 0) for entry in scope_entries]
+        quality = _summarize_values(qualities, default="unknown")
+        record_count = sum(hit_counts)
+        scope = {
+            "scientific_quality": quality,
+            "record_count": record_count,
+            "publication_ready": bool(publication_ready) and all(publication_ready),
+            "databases": list(dict.fromkeys(str(entry.get("database")) for entry in scope_entries if entry.get("database"))),
+        }
+        scope["label"] = _database_scope_label(scope)
+        return scope
+
+    def _report_provenance(self, context: WorkflowContext) -> dict[str, object]:
+        return {
+            "function_inference": {"source": getattr(context.inference, "source", "unknown")},
+            "report_synthesis": {"source": "template"},
+            "homology_backend": self._homology_backends(context),
+            "database_scope": self._database_scope(context),
+        }
+
+    def _sequence_report_readiness_tiers(self, context: WorkflowContext) -> dict[str, object]:
+        database_scope = self._database_scope(context)
+        search_space_limited = bool((context.evidence_state or {}).get("search_space_limited") or (context.inference_quality or {}).get("search_space_limited"))
+        scope_recorded = bool(database_scope.get("databases") or int(database_scope.get("record_count") or 0))
+        scope_publication_ready = bool(database_scope.get("publication_ready"))
+        publication_reasons: list[str] = []
+        if search_space_limited:
+            publication_reasons.append("limited_search_space")
+        if scope_recorded and not scope_publication_ready:
+            publication_reasons.append("database_scope_not_publication_ready")
+        publication_grade = not publication_reasons
+        novelty_assessment = assess_novelty(
+            novelty_required=False,
+            answer_ready=True,
+            pipeline_execution_blocked=False,
+            novelty_blockers=[],
+            novelty_mode="sequence",
+            search_space_limited=search_space_limited,
+        )
+        return {
+            "answer_ready": True,
+            "publication_grade": publication_grade,
+            "novelty_assessed": novelty_assessment["novelty_assessed"],
+            "novelty_required": False,
+            "novelty_requirements_to_establish": list(novelty_assessment["requirements_to_establish"]),
+            "pipeline_execution_blocked": False,
+            "publication_blocking_checks": ["resolved_evidence_present"] if publication_reasons else [],
+            "publication_blocking_reasons": publication_reasons,
+        }
+
+    def _homology_backends(self, context: WorkflowContext) -> list[str]:
+        backends = [
+            str(entry.get("backend"))
+            for entry in self._homology_search_provenance(context)
+            if entry.get("backend")
+        ]
+        return list(dict.fromkeys(backends))
+
     def _uses_remote_blast_results(self, context: WorkflowContext) -> bool:
         hits: list[object] = []
         analysis = dict(context.analysis or {})
@@ -2206,10 +2470,34 @@ class WorkflowExecutor:
         context.inference.recommended_next_steps = next_steps
 
 
+def _summarize_values(values: list[str], *, default: str) -> str:
+    cleaned = [value for value in values if value]
+    if not cleaned:
+        return default
+    unique = list(dict.fromkeys(cleaned))
+    return unique[0] if len(unique) == 1 else "mixed"
+
+
+def _database_scope_label(scope: dict[str, object]) -> str:
+    quality = str(scope.get("scientific_quality") or "unknown")
+    record_count = int(scope.get("record_count") or 0)
+    publication_ready = bool(scope.get("publication_ready"))
+    plural = "" if record_count == 1 else "s"
+    readiness = "publication-ready" if publication_ready else "not publication-ready"
+    return f"{quality} ({record_count} record{plural}, {readiness})"
+
+
 def _pipeline_status_banner(run_status: str, execution_decision: dict[str, object]) -> str:
     blocking = [str(item) for item in (execution_decision.get("blocking_issues", []) or []) if str(item)]
     reason = blocking[0] if blocking else "no executable backend was bound"
     if run_status == "PIPELINE_EXECUTED":
+        if execution_decision.get("scientific_quality") == "exploratory_local":
+            return (
+                "> **Run status: PIPELINE_EXECUTED (LOCAL EXPLORATORY).** Differential expression was "
+                "computed locally with a lightweight group-mean log2 fold-change method "
+                "(analysis_origin: local_normalization_from_uploaded_inputs), not a Galaxy/DESeq2-validated "
+                "pipeline; treat magnitudes as exploratory."
+            )
         return (
             "> **Run status: PIPELINE_EXECUTED.** A bioinformatics pipeline executed for this run; "
             "see `analysis/galaxy_jobs.json` for execution provenance."
@@ -2229,6 +2517,16 @@ def _pipeline_status_banner(run_status: str, execution_decision: dict[str, objec
         "> **Run status: LITERATURE_ONLY.** This is a literature evidence synthesis. "
         "No bioinformatics pipeline was executed."
     )
+
+
+def _describe_blast_command_safely(controller: object, program: str, database_name: str, sequence: str) -> list[str]:
+    describe = getattr(controller, "describe_command", None)
+    if not callable(describe):
+        return []
+    try:
+        return list(describe(program, database_name, sequence=sequence))
+    except Exception:
+        return []
 
 
 def _blocked_readiness_sections(context: WorkflowContext) -> list[SectionDraft]:
@@ -2318,6 +2616,113 @@ def _blocked_readiness_sections(context: WorkflowContext) -> list[SectionDraft]:
     return [SectionDraft(section_name="Readiness", content="\n".join(lines).strip() + "\n")]
 
 
+def _readiness_and_novelty_section(context: WorkflowContext, run_status: str) -> SectionDraft:
+    report = context.validation_report
+    readiness_tiers = dict((report.readiness_tiers if report else {}) or {})
+    state_context = dict(getattr(getattr(context.state_store, "state", None), "context", {}) or {})
+    evidence_check = dict(state_context.get("evidence_check", {}) or {})
+    evidence_state = dict(getattr(context, "evidence_state", {}) or {})
+    database_scope = evidence_state.get("database_scope") or state_context.get("database_scope") or {}
+    database_scope_label = _database_scope_label(database_scope if isinstance(database_scope, dict) else {})
+    novelty_annotation = _novelty_annotation_for_tiers(
+        readiness_tiers,
+        evidence_state=evidence_state,
+        novelty_check=getattr(context, "novelty_check", None),
+    )
+    novelty_check_payload = getattr(context, "novelty_check", None)
+    novelty_check = novelty_check_payload if isinstance(novelty_check_payload, dict) else {}
+    publication_reasons = _string_list(readiness_tiers.get("publication_blocking_reasons"))
+    novelty_reasons = _string_list(readiness_tiers.get("novelty_blocking_reasons"))
+    novelty_requirements = _string_list(readiness_tiers.get("novelty_requirements_to_establish")) or _string_list(
+        novelty_check.get("requirements_to_establish")
+    )
+    answer_ready = bool(readiness_tiers.get("answer_ready", bool(report.passed if report else False)))
+    publication_grade = bool(readiness_tiers.get("publication_grade", False))
+    novelty_status = str(readiness_tiers.get("novelty_assessed") or novelty_annotation.get("status") or "not_requested")
+    decision = dict(getattr(context, "execution_decision", {}) or {})
+    lines = [
+        "## Readiness & novelty",
+        "",
+        "Readiness labels:",
+        f"- Answer ready: `{_bool_label(answer_ready)}`",
+        f"- Publication grade: `{_bool_label(publication_grade)}`",
+        f"- Preprint ready: `{_bool_label(publication_grade)}`",
+        f"- Novelty: `{novelty_status}`",
+        "",
+        "Evidence & scope:",
+        f"- Pipeline run status: `{run_status}`",
+        f"- Execution mode: `{decision.get('execution_mode', 'not recorded')}`",
+        f"- Execution branch: `{decision.get('branch', 'not recorded')}`",
+        f"- Database scope: `{database_scope_label}`",
+        f"- Search space limited: `{_bool_label(evidence_state.get('search_space_limited'))}`",
+        f"- Relevant resolved sources: `{evidence_check.get('relevant_resolved_source_count', 'not recorded')}`",
+        f"- Minimum relevant resolved sources: `{evidence_check.get('minimum_relevant_resolved_sources', 'not recorded')}`",
+    ]
+    if publication_reasons:
+        lines.extend(["", "Publication-grade gaps:", *[f"- {item}" for item in publication_reasons]])
+    if novelty_reasons:
+        lines.extend(["", "Novelty gaps:", *[f"- {item}" for item in novelty_reasons]])
+    if novelty_requirements:
+        lines.extend(["", "To establish publication-grade novelty:", *[f"- {item}" for item in novelty_requirements]])
+    if novelty_annotation:
+        lines.extend(
+            [
+                "",
+                "Scoped novelty annotation:",
+                f"- Status: `{novelty_annotation.get('status', 'not_recorded')}`",
+                f"- Scope: {novelty_annotation.get('scope', 'not recorded')}",
+                f"- Note: {novelty_annotation.get('note', 'not recorded')}",
+            ]
+        )
+    return SectionDraft(section_name="Readiness", content="\n".join(lines).strip() + "\n")
+
+
+def _novelty_annotation_for_tiers(
+    readiness_tiers: dict[str, object],
+    *,
+    evidence_state: dict[str, object] | None = None,
+    novelty_check: dict[str, object] | None = None,
+) -> dict[str, object]:
+    evidence_state = evidence_state or {}
+    novelty_check = novelty_check or {}
+    status = str(readiness_tiers.get("novelty_assessed") or "not_requested")
+    search_space_limited = bool(evidence_state.get("search_space_limited"))
+    if status == "not_requested" and search_space_limited:
+        status = "candidate_within_scope"
+    database_scope = evidence_state.get("database_scope") if isinstance(evidence_state, dict) else {}
+    scope = _database_scope_label(database_scope if isinstance(database_scope, dict) else {})
+    blockers = _string_list(readiness_tiers.get("novelty_blocking_reasons")) or _string_list(novelty_check.get("readiness_blockers"))
+    requirements = _string_list(readiness_tiers.get("novelty_requirements_to_establish")) or _string_list(
+        novelty_check.get("requirements_to_establish")
+    )
+    if status in {"candidate_within_scope", "not_established_publication_grade"} or search_space_limited:
+        note = (
+            "Any novelty signal is bounded by the recorded search scope; this is not a publication-grade novelty claim. "
+            "Establishing novelty requires broader resolved literature/sequence evidence and publication-grade search provenance."
+        )
+    elif status == "supported":
+        note = "Publication-grade novelty support was recorded for the requested novelty assessment."
+    elif status == "blocked":
+        note = "Novelty cannot be assessed until hard readiness blockers are resolved."
+    else:
+        note = "Novelty was not requested for this answer."
+    return {
+        "status": status,
+        "scope": scope,
+        "note": note,
+        "blocking_reasons": blockers,
+        "requirements_to_establish": requirements,
+    }
+
+
+def _string_list(value: object) -> list[str]:
+    return [str(item) for item in list(value or []) if str(item)]
+
+
+def _bool_label(value: object) -> str:
+    return "true" if bool(value) else "false"
+
+
 def _execution_contract_status(decision: dict[str, object], issues: list[str], required: list[str]) -> str:
     text = " ".join([*(issues or []), *(required or [])]).lower()
     result_mode = str(decision.get("result_mode") or "").lower()
@@ -2368,7 +2773,8 @@ def _update_execution_summary_with_validation(
         return
     if "execution_result_mode" not in summary:
         summary["execution_result_mode"] = summary.get("result_mode")
-    blocking_reasons = collect_blocking_reasons(
+    readiness_tiers = dict(report.readiness_tiers or {})
+    legacy_blocking_reasons = collect_blocking_reasons(
         report.checks,
         claim_check=claim_check or {},
         evidence_check=evidence_check,
@@ -2378,9 +2784,24 @@ def _update_execution_summary_with_validation(
         intent_check=intent_check or {},
         required_gates=required_gates,
     )
-    summary["preprint_ready"] = bool(report.passed)
+    blocking_reasons = list(readiness_tiers.get("hard_blocking_reasons", legacy_blocking_reasons if not report.passed else []))
+    answer_ready = bool(readiness_tiers.get("answer_ready", report.passed))
+    publication_grade = bool(readiness_tiers.get("publication_grade", report.passed))
+    summary["answer_ready"] = answer_ready
+    summary["publication_grade"] = publication_grade
+    summary["novelty_assessed"] = str(readiness_tiers.get("novelty_assessed", "not_requested"))
+    summary["pipeline_execution_blocked"] = bool(readiness_tiers.get("pipeline_execution_blocked", False))
+    summary["preprint_ready"] = publication_grade
+    summary["publication_blocking_checks"] = list(readiness_tiers.get("publication_blocking_checks", []))
+    summary["publication_blocking_reasons"] = list(readiness_tiers.get("publication_blocking_reasons", []))
+    summary["novelty_blocking_checks"] = list(readiness_tiers.get("novelty_blocking_checks", []))
+    summary["novelty_blocking_reasons"] = list(readiness_tiers.get("novelty_blocking_reasons", []))
+    summary["novelty_requirements_to_establish"] = list(readiness_tiers.get("novelty_requirements_to_establish", []))
+    summary["format_blocking_checks"] = list(readiness_tiers.get("format_blocking_checks", []))
+    summary["format_blocking_reasons"] = list(readiness_tiers.get("format_blocking_reasons", []))
+    summary["readiness_tiers"] = readiness_tiers
     summary["required_gates"] = list(required_gates or [])
-    summary["validation_result_mode"] = "passed" if report.passed else "blocked"
+    summary["validation_result_mode"] = "answer_ready" if report.passed else "blocked"
     summary["validation_blocking_reasons"] = blocking_reasons
     if report.passed:
         execution_result_mode = summary.get("execution_result_mode") or summary.get("result_mode")
@@ -2402,6 +2823,20 @@ def _update_execution_summary_with_validation(
 def _evaluate_condition(expression: str, values: dict[str, Any]) -> bool:
     tree = ast.parse(expression, mode="eval")
     return bool(_SafeEvaluator(values).visit(tree.body))
+
+
+_LOCAL_SIMILARITY_BACKENDS = {"local_blast", "diamond_local", "mmseqs_local"}
+_REMOTE_SIMILARITY_BACKENDS = {"ncbi_remote_blast", "ncbi_blast_api"}
+
+
+def _is_local_similarity_backend(value: object) -> bool:
+    backend = str(value or "").strip()
+    return backend in _LOCAL_SIMILARITY_BACKENDS or backend.endswith("_local")
+
+
+def _is_remote_similarity_backend(value: object) -> bool:
+    backend = str(value or "").strip()
+    return backend in _REMOTE_SIMILARITY_BACKENDS or backend.startswith("ncbi_")
 
 
 class _SafeEvaluator(ast.NodeVisitor):

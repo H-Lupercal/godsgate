@@ -37,6 +37,7 @@ max_download_bytes = 2000000000
 allow_direct_url_downloads = true
 auto_submit_galaxy = true
 minimum_candidate_confidence = 0.75
+local_bulk_rnaseq_fallback = true
 
 [galaxy_workflow_registry]
 workflow_registry_path = "configs/galaxy_workflows.toml"
@@ -52,6 +53,8 @@ enabled = true
 database_root = "data/blast"
 nr_database = "nr"
 nt_database = "nt"
+curated_protein_database = ""
+curated_nucleotide_database = ""
 blastn_bin = "blastn"
 blastp_bin = "blastp"
 blastx_bin = "blastx"
@@ -66,6 +69,22 @@ short_query_word_size = 4
 remote_fallback = true
 remote_mode = "fallback" # never | fallback | always
 remote_timeout_seconds = 900
+# Per-search remote BLAST budget for the interactive sequence `run` homology step.
+# Kept below a typical external command wrapper so the run fails fast with a structured
+# REMOTE_BLAST_TIMEOUT state instead of being killed mid-search. Raise toward
+# remote_timeout_seconds (or install full local nr/nt) for exhaustive batch searches.
+homology_remote_timeout_seconds = 480
+
+[diamond]
+enabled = true
+diamond_bin = "diamond"
+database_root = "data/diamond"
+protein_database = "swissprot"
+sensitivity = "very-sensitive"
+max_target_seqs = 25
+evalue_threshold = 1e-5
+timeout_seconds = 480
+prefer_for_protein = true
 
 [domains]
 enabled = true

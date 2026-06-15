@@ -63,9 +63,9 @@ def publication_grade_search_completed(analysis_summary: dict[str, object] | Non
         if not isinstance(entry, dict) or not bool(entry.get("completed")):
             continue
         backend = str(entry.get("backend", ""))
-        if backend == "ncbi_remote_blast":
+        if _is_remote_similarity_backend(backend):
             return True
-        if backend == "local_blast" and bool(entry.get("database_publication_ready")):
+        if _is_local_similarity_backend(backend) and bool(entry.get("database_publication_ready")):
             return True
     return False
 
@@ -84,6 +84,20 @@ def _is_publication_grade_hit(hit: object) -> bool:
     return bool(annotations.get("remote")) or annotations.get("execution_backend") == "ncbi_remote_blast"
 
 
+_LOCAL_SIMILARITY_BACKENDS = {"local_blast", "diamond_local", "mmseqs_local"}
+_REMOTE_SIMILARITY_BACKENDS = {"ncbi_remote_blast", "ncbi_blast_api"}
+
+
+def _is_local_similarity_backend(value: object) -> bool:
+    backend = str(value or "").strip()
+    return backend in _LOCAL_SIMILARITY_BACKENDS or backend.endswith("_local")
+
+
+def _is_remote_similarity_backend(value: object) -> bool:
+    backend = str(value or "").strip()
+    return backend in _REMOTE_SIMILARITY_BACKENDS or backend.startswith("ncbi_")
+
+
 def sequence_similarity_evidence_available(analysis_summary: dict[str, object] | None) -> bool:
     if not isinstance(analysis_summary, dict):
         return False
@@ -94,6 +108,73 @@ def sequence_similarity_evidence_available(analysis_summary: dict[str, object] |
             if _is_publication_grade_hit(hit):
                 return True
     return False
+
+
+def novelty_requirements_to_establish_publication_grade(mode: object | None, blockers: list[str]) -> list[str]:
+    normalized_mode = normalize_novelty_mode(mode)
+    blocker_set = {str(item) for item in blockers if str(item)}
+    requirements: list[str] = []
+
+    def add(requirement: str) -> None:
+        if requirement not in requirements:
+            requirements.append(requirement)
+
+    if normalized_mode == "sequence":
+        if not blocker_set or "sequence_similarity_evidence_missing" in blocker_set:
+            add(
+                "Complete a publication-grade sequence similarity search against remote NCBI BLAST, an institutional full database, or a user-provided publication-ready reference database."
+            )
+            add("Record search provenance with backend, database scope, completion status, and publication-ready database status.")
+        if not blocker_set or "sequence_novelty_claim_missing" in blocker_set:
+            add("Attach a sequence_novelty claim supported by completed publication-grade similarity evidence.")
+        return requirements
+
+    if not blocker_set or "minimum_relevant_resolved_sources" in blocker_set:
+        add("Provide at least three topic-relevant resolved sources.")
+    if not blocker_set or "independent_source_support_missing" in blocker_set:
+        add("Provide resolved evidence from at least two independent source providers.")
+    if not blocker_set or "literature_database_bridge_missing" in blocker_set:
+        add("Include both resolved literature evidence and resolved database evidence.")
+    if not blocker_set or "synthesis_novelty_claim_missing" in blocker_set:
+        add("Attach a synthesis_novelty claim whose supporting_sources are all resolved evidence records.")
+    return requirements
+
+
+NOVELTY_ASSESSED_VALUES = (
+    "not_requested",
+    "candidate_within_scope",
+    "not_established_publication_grade",
+    "supported",
+    "blocked",
+)
+
+
+def assess_novelty(
+    *,
+    novelty_required: bool,
+    answer_ready: bool,
+    pipeline_execution_blocked: bool,
+    novelty_blockers: list[str],
+    novelty_mode: object | None,
+    search_space_limited: bool,
+) -> dict[str, object]:
+    """Single source of truth for novelty assessment labels and remediation."""
+    if not novelty_required:
+        return {
+            "novelty_assessed": "candidate_within_scope" if search_space_limited else "not_requested",
+            "requirements_to_establish": [],
+        }
+    if not answer_ready or pipeline_execution_blocked:
+        return {"novelty_assessed": "blocked", "requirements_to_establish": []}
+    if novelty_blockers:
+        requirements = novelty_requirements_to_establish_publication_grade(novelty_mode, list(novelty_blockers))
+        if not requirements:
+            requirements = novelty_requirements_to_establish_publication_grade(novelty_mode, [])
+        return {
+            "novelty_assessed": "not_established_publication_grade",
+            "requirements_to_establish": requirements,
+        }
+    return {"novelty_assessed": "supported", "requirements_to_establish": []}
 
 
 def _placeholder_hit_payload(hit: object) -> bool:

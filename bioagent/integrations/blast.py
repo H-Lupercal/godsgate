@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+import json
 import shutil
 import subprocess
 import tempfile
@@ -18,6 +19,15 @@ class BlastUnavailableError(RuntimeError):
 
 class BlastPrerequisiteError(RuntimeError):
     """Raised when BLAST prerequisites are missing for a requested run."""
+
+
+class BlastRemoteTimeoutError(RuntimeError):
+    """Raised when a remote BLAST subprocess exceeds its timeout budget."""
+
+    def __init__(self, command: list[str], timeout_seconds: int) -> None:
+        self.command = list(command)
+        self.timeout_seconds = int(timeout_seconds)
+        super().__init__(f"Remote BLAST timed out after {timeout_seconds}s: {' '.join(command)}")
 
 
 @dataclass
@@ -53,11 +63,12 @@ class BlastController:
             f"Run `bioagent datasets blast --database {database_name} --install` to bootstrap when update_blastdb.pl is available."
         )
 
-    def run(self, sequence: str, program: str, database_name: str) -> list[BlastHit]:
+    def run(self, sequence: str, program: str, database_name: str, *, timeout_override: int | None = None) -> list[BlastHit]:
         if not self.settings.enabled:
             return []
         binary = self._binary_for_program(program)
         remote = self._should_use_remote(database_name)
+        timeout = (int(timeout_override) if timeout_override is not None else self.settings.remote_timeout_seconds) if remote else None
         if not remote:
             self.ensure_database_ready(database_name)
         with tempfile.TemporaryDirectory(prefix="bioagent-blast-") as tempdir:
@@ -73,13 +84,18 @@ class BlastController:
                 binary=binary,
                 remote=remote,
             )
-            subprocess.run(
-                command,
-                check=True,
-                capture_output=True,
-                text=True,
-                timeout=self.settings.remote_timeout_seconds if remote else None,
-            )
+            try:
+                subprocess.run(
+                    command,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                )
+            except subprocess.TimeoutExpired as exc:
+                if remote:
+                    raise BlastRemoteTimeoutError(command, int(timeout or 0)) from exc
+                raise
             if not output_path.exists():
                 return []
             return self._parse_results(output_path.read_text(encoding="utf-8"), program, provenance=self._run_provenance(program, database_name, remote))
@@ -111,6 +127,19 @@ class BlastController:
             command.append("-remote")
         command.extend(["-out", str(output_path)])
         return command
+
+    def describe_command(self, program: str, database_name: str, *, sequence: str = "QUERY") -> list[str]:
+        """Build the BLAST command line for provenance without executing it."""
+        remote = self._should_use_remote(database_name)
+        return self.build_command(
+            sequence=sequence,
+            program=program,
+            database_name=database_name,
+            query_path=Path("<query.fasta>"),
+            output_path=Path("<results.tsv>"),
+            binary=self._binary_for_program(program),
+            remote=remote,
+        )
 
     def _program_specific_args(self, sequence: str, program: str) -> list[str]:
         if program != "blastn":
@@ -163,14 +192,16 @@ class BlastController:
                 selected_program = "blastp"
             else:
                 selected_program = "blastn"
-        return self.settings.nr_database if selected_program in {"blastp", "blastx"} else self.settings.nt_database
+        return _database_for_program(self.settings, selected_program)
 
     def resolve_backend(self, database_name: str) -> dict[str, object]:
-        database_publication_ready = _local_blast_database_publication_ready(self.settings.database_root, database_name)
+        metadata = inspect_blast_database(self.settings.database_root, database_name)
+        database_publication_ready = _blast_metadata_publication_ready(metadata)
         return {
             "backend": "ncbi_remote_blast" if self._should_use_remote(database_name) else "local_blast",
             "database": database_name,
             "database_publication_ready": database_publication_ready,
+            "scientific_quality": str((metadata or {}).get("scientific_quality", "unknown")),
         }
 
     def _should_use_remote(self, database_name: str) -> bool:
@@ -179,6 +210,9 @@ class BlastController:
             return False
         if mode == "always":
             return True
+        metadata = inspect_blast_database(self.settings.database_root, database_name)
+        if metadata and str(metadata.get("scientific_quality", "")).lower() == "curated_panel":
+            return False
         return not _local_blast_database_publication_ready(self.settings.database_root, database_name)
 
     def _remote_blast_allowed(self) -> bool:
@@ -217,6 +251,10 @@ def _remote_blast_mode(settings: BlastSettings) -> str:
 
 def _local_blast_database_publication_ready(database_root: str, database_name: str) -> bool:
     metadata = inspect_blast_database(database_root, database_name)
+    return _blast_metadata_publication_ready(metadata)
+
+
+def _blast_metadata_publication_ready(metadata: dict[str, object] | None) -> bool:
     return bool(
         metadata
         and metadata.get("query_ready")
@@ -229,7 +267,13 @@ def _local_blast_database_publication_ready(database_root: str, database_name: s
 def inspect_blast_database(database_root: str, database_name: str) -> dict[str, object] | None:
     resolved = _resolve_database_path(database_root, database_name)
     if resolved is None:
+        curated = _inspect_curated_database_sidecar(database_root, database_name)
+        if curated:
+            return curated
         return None
+    curated = _inspect_curated_database_sidecar(database_root, database_name)
+    if curated:
+        return curated
     blastdbcmd = _resolve_blastdbcmd_binary()
     if blastdbcmd is None:
         return _inspect_seed_database_fallback(database_root, database_name)
@@ -243,6 +287,39 @@ def inspect_blast_database(database_root: str, database_name: str) -> dict[str, 
     except (OSError, subprocess.CalledProcessError):
         return _inspect_seed_database_fallback(database_root, database_name)
     return _parse_blastdb_info(completed.stdout, database_name)
+
+
+def _database_for_program(settings: BlastSettings, program: str | None) -> str:
+    if program in {"blastp", "blastx"}:
+        return str(getattr(settings, "curated_protein_database", "") or settings.nr_database)
+    return str(getattr(settings, "curated_nucleotide_database", "") or settings.nt_database)
+
+
+def _inspect_curated_database_sidecar(database_root: str, database_name: str) -> dict[str, object] | None:
+    sidecar_candidates = [
+        Path(database_root) / f"{database_name}.curated.json",
+        Path(database_name).with_suffix(".curated.json"),
+    ]
+    for sidecar in sidecar_candidates:
+        if not sidecar.is_file():
+            continue
+        try:
+            payload = json.loads(sidecar.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        metadata = dict(payload or {})
+        metadata.setdefault("database", database_name)
+        metadata.setdefault("source", str(sidecar))
+        metadata["raw_info"] = f"Curated BLAST panel sidecar from {sidecar}"
+        metadata["query_ready"] = True
+        metadata["scientific_quality"] = "curated_panel"
+        metadata.setdefault("sequence_count", None)
+        metadata.setdefault("residue_count", metadata.get("total_bases_or_residues"))
+        metadata.setdefault("total_bases_or_residues", metadata.get("residue_count"))
+        metadata["looks_like_smoke_test"] = False
+        metadata["is_tiny"] = False
+        return metadata
+    return None
 
 
 def _resolve_blastdbcmd_binary() -> str | None:

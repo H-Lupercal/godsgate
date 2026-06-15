@@ -230,6 +230,7 @@ def _inference_quality(
     low_complexity = _is_low_complexity(record)
     weak_entity = entity_evidence is None or entity_evidence.confidence < 0.65
     environment_limited = bool(evidence_state.get("environment_limited"))
+    search_space_limited = bool(evidence_state.get("search_space_limited"))
     only_domain_support = bool(domains) and not hits and weak_entity
 
     low_information_score = 0
@@ -263,6 +264,8 @@ def _inference_quality(
         downgrade_reasons.append("no_biologically_useful_homolog_support")
     if only_domain_support:
         downgrade_reasons.append("domain_only_support")
+    if search_space_limited:
+        downgrade_reasons.append("limited_search_space")
 
     low_information = low_information_score >= 4
     return {
@@ -272,7 +275,8 @@ def _inference_quality(
         "short_sequence": short_sequence,
         "raw_input": raw_like,
         "environment_limited": environment_limited,
-        "summary_downgraded": low_information and raw_like and weak_entity,
+        "search_space_limited": search_space_limited,
+        "summary_downgraded": (low_information and raw_like and weak_entity) or search_space_limited,
         "downgrade_reasons": list(dict.fromkeys(downgrade_reasons)),
     }
 

@@ -8,7 +8,7 @@ from bioagent.research.evidence_contract import build_evidence_contract
 from bioagent.research.planning import build_research_plan
 from bioagent.research.source_quality import source_evidence_quality
 from bioagent.research.source_relevance import apply_source_relevance, score_source_relevance
-from bioagent.research.novelty import build_novelty_claims, sequence_similarity_evidence_available
+from bioagent.research.novelty import assess_novelty, build_novelty_claims, sequence_similarity_evidence_available
 from bioagent.research.intent_contract import ManuscriptIntentContract
 from bioagent.research.validators import (
     build_finish_validation_report,
@@ -43,6 +43,19 @@ def _source(source_id: str, *, source_type: str, quality: str, database_name: st
 
 
 class ResearchValidationTests(unittest.TestCase):
+    def test_assess_novelty_labels_scope_limited_unrequested_searches(self) -> None:
+        assessment = assess_novelty(
+            novelty_required=False,
+            answer_ready=True,
+            pipeline_execution_blocked=False,
+            novelty_blockers=[],
+            novelty_mode="sequence",
+            search_space_limited=True,
+        )
+
+        self.assertEqual(assessment["novelty_assessed"], "candidate_within_scope")
+        self.assertEqual(assessment["requirements_to_establish"], [])
+
     def test_claim_matrix_supports_methods_claim_with_resolved_literature_when_databases_are_degraded(self) -> None:
         sources = [
             _source("L-crossref-1", source_type="paper", quality="resolved", database_name="Crossref"),
@@ -510,7 +523,12 @@ class ResearchValidationTests(unittest.TestCase):
         )
 
         self.assertFalse(check["passed"])
+        self.assertEqual(check["novelty_assessed"], "not_established_publication_grade")
         self.assertIn("sequence_similarity_evidence_missing", check["readiness_blockers"])
+        self.assertIn(
+            "Complete a publication-grade sequence similarity search against remote NCBI BLAST, an institutional full database, or a user-provided publication-ready reference database.",
+            check["requirements_to_establish"],
+        )
 
     def test_literature_review_intent_contract_disables_novelty_blocker(self) -> None:
         sources = [
@@ -536,6 +554,35 @@ class ResearchValidationTests(unittest.TestCase):
         self.assertEqual(check["novelty_status"], "established_known_topic")
         self.assertEqual(check["readiness_blockers"], [])
 
+    def test_literature_review_with_limited_search_scope_gets_candidate_label(self) -> None:
+        sources = [
+            _source("L-pubmed-1", source_type="paper", quality="resolved", database_name="PubMed"),
+            _source("L-europepmc-1", source_type="paper", quality="resolved", database_name="Europe PMC"),
+            _source("D-clinvar-1", source_type="database", quality="resolved", database_name="ClinVar"),
+        ]
+        contract = ManuscriptIntentContract.from_payload(
+            {
+                "paper_type": "literature_review",
+                "novelty_status": "established_known_topic",
+                "novelty_required": False,
+                "should_execute_pipeline": False,
+                "required_gates": ["resolved_evidence_present", "claims_supported", "citations_valid"],
+                "rationale": "Known-topic literature review.",
+            }
+        )
+
+        check = validate_novelty(
+            [],
+            sources,
+            novelty_mode="synthesis",
+            intent_contract=contract,
+            analysis_summary={"search_space_limited": True},
+        )
+
+        self.assertTrue(check["passed"])
+        self.assertEqual(check["novelty_assessed"], "candidate_within_scope")
+        self.assertEqual(check["requirements_to_establish"], [])
+
     def test_finish_report_only_blocks_required_gates_from_contract(self) -> None:
         report = build_finish_validation_report(
             claim_check={"passed": True},
@@ -546,7 +593,13 @@ class ResearchValidationTests(unittest.TestCase):
             limitations_check={"passed": True},
             reproducibility_check={"passed": True},
             style_check={"passed": True, "drift_score": 0.0},
-            novelty_check={"passed": False, "readiness_blockers": ["synthesis_novelty_claim_missing"]},
+            novelty_check={
+                "passed": False,
+                "readiness_blockers": ["synthesis_novelty_claim_missing"],
+                "requirements_to_establish": [
+                    "Attach a synthesis_novelty claim whose supporting_sources are all resolved evidence records."
+                ],
+            },
             required_gates=[
                 "resolved_evidence_present",
                 "claims_supported",
@@ -562,6 +615,89 @@ class ResearchValidationTests(unittest.TestCase):
         checks_by_name = {str(item["name"]): bool(item["passed"]) for item in report.checks}
         self.assertFalse(checks_by_name["results_consistent"])
         self.assertFalse(checks_by_name["novelty_supported"])
+
+    def test_finish_report_treats_publication_failures_as_advisory_tiers(self) -> None:
+        report = build_finish_validation_report(
+            claim_check={"passed": True},
+            citation_check={"passed": True},
+            evidence_check={"passed": False, "readiness_blockers": ["minimum_relevant_resolved_sources"]},
+            methods_check={"passed": False, "readiness_blockers": ["non_publication_blast_databases"]},
+            results_check={"passed": False, "readiness_blockers": ["scaffold_results"]},
+            limitations_check={"passed": True},
+            reproducibility_check={"passed": False, "readiness_blockers": ["missing_reproducibility_bundle"]},
+            style_check={"passed": True, "drift_score": 0.0},
+            novelty_check={
+                "passed": False,
+                "readiness_blockers": ["synthesis_novelty_claim_missing"],
+                "requirements_to_establish": [
+                    "Attach a synthesis_novelty claim whose supporting_sources are all resolved evidence records."
+                ],
+            },
+            intent_check={"passed": True},
+            required_gates=[
+                "intent_classification_complete",
+                "resolved_evidence_present",
+                "claims_supported",
+                "citations_valid",
+                "methods_complete",
+                "results_consistent",
+                "limitations_present",
+                "reproducibility_complete",
+                "style_within_range",
+                "novelty_supported",
+            ],
+        )
+
+        self.assertTrue(report.passed)
+        self.assertTrue(report.readiness_tiers["answer_ready"])
+        self.assertFalse(report.readiness_tiers["publication_grade"])
+        self.assertEqual(report.readiness_tiers["novelty_assessed"], "not_established_publication_grade")
+        self.assertEqual(
+            report.readiness_tiers["novelty_requirements_to_establish"],
+            ["Attach a synthesis_novelty claim whose supporting_sources are all resolved evidence records."],
+        )
+        self.assertEqual(report.readiness_tiers["hard_blocking_checks"], [])
+        self.assertEqual(
+            report.readiness_tiers["publication_blocking_checks"],
+            [
+                "resolved_evidence_present",
+                "methods_complete",
+                "results_consistent",
+                "reproducibility_complete",
+            ],
+        )
+        self.assertEqual(report.readiness_tiers["novelty_blocking_checks"], ["novelty_supported"])
+
+    def test_finish_report_marks_scope_limited_paper_candidate_when_novelty_not_requested(self) -> None:
+        report = build_finish_validation_report(
+            claim_check={"passed": True},
+            citation_check={"passed": True},
+            evidence_check={"passed": False, "readiness_blockers": ["limited_search_space"]},
+            methods_check={"passed": True},
+            results_check={"passed": True},
+            limitations_check={"passed": True},
+            reproducibility_check={"passed": True},
+            style_check={"passed": True, "drift_score": 0.0},
+            novelty_check={"passed": True, "readiness_blockers": [], "requirements_to_establish": []},
+            intent_check={"passed": True},
+            required_gates=[
+                "intent_classification_complete",
+                "resolved_evidence_present",
+                "claims_supported",
+                "citations_valid",
+                "methods_complete",
+                "limitations_present",
+                "reproducibility_complete",
+                "style_within_range",
+            ],
+            analysis_summary={"search_space_limited": True},
+        )
+
+        self.assertTrue(report.passed)
+        self.assertFalse(report.readiness_tiers["publication_grade"])
+        self.assertFalse(report.readiness_tiers["novelty_required"])
+        self.assertEqual(report.readiness_tiers["novelty_assessed"], "candidate_within_scope")
+        self.assertEqual(report.readiness_tiers["novelty_requirements_to_establish"], [])
 
     def test_finish_report_blocks_intent_gate_with_specific_reason(self) -> None:
         report = build_finish_validation_report(
@@ -589,6 +725,62 @@ class ResearchValidationTests(unittest.TestCase):
         self.assertIn("hermes_required_unavailable", report.summary)
         self.assertNotIn("pipeline_blocked_missing_prerequisites", report.summary)
 
+    def test_finish_report_blocks_claim_failure_as_answer_quality(self) -> None:
+        report = build_finish_validation_report(
+            claim_check={"passed": False, "readiness_blockers": ["claim_source_alignment_missing"]},
+            citation_check={"passed": True},
+            evidence_check={"passed": True},
+            methods_check={"passed": True},
+            results_check={"passed": True},
+            limitations_check={"passed": True},
+            reproducibility_check={"passed": True},
+            style_check={"passed": True, "drift_score": 0.0},
+            intent_check={"passed": True},
+            required_gates=[
+                "intent_classification_complete",
+                "resolved_evidence_present",
+                "claims_supported",
+                "citations_valid",
+                "methods_complete",
+                "limitations_present",
+                "reproducibility_complete",
+                "style_within_range",
+            ],
+        )
+
+        self.assertFalse(report.passed)
+        self.assertFalse(report.readiness_tiers["answer_ready"])
+        self.assertEqual(report.readiness_tiers["hard_blocking_checks"], ["claims_supported"])
+        self.assertIn("claim_source_alignment_missing", report.summary)
+
+    def test_finish_report_blocks_explicit_pipeline_required_failure(self) -> None:
+        report = build_finish_validation_report(
+            claim_check={"passed": True},
+            citation_check={"passed": True},
+            evidence_check={"passed": True},
+            methods_check={"passed": False, "readiness_blockers": ["pipeline_blocked_missing_prerequisites"]},
+            results_check={"passed": True},
+            limitations_check={"passed": True},
+            reproducibility_check={"passed": True},
+            style_check={"passed": True, "drift_score": 0.0},
+            intent_check={"passed": True},
+            required_gates=[
+                "intent_classification_complete",
+                "resolved_evidence_present",
+                "claims_supported",
+                "citations_valid",
+                "methods_complete",
+                "limitations_present",
+                "reproducibility_complete",
+                "style_within_range",
+            ],
+        )
+
+        self.assertFalse(report.passed)
+        self.assertTrue(report.readiness_tiers["answer_ready"])
+        self.assertTrue(report.readiness_tiers["pipeline_execution_blocked"])
+        self.assertEqual(report.readiness_tiers["hard_blocking_reasons"], ["pipeline_blocked_missing_prerequisites"])
+
     def test_novel_preprint_intent_contract_keeps_novelty_blocker(self) -> None:
         sources = [
             _source("L-pubmed-1", source_type="paper", quality="resolved", database_name="PubMed"),
@@ -609,7 +801,12 @@ class ResearchValidationTests(unittest.TestCase):
         check = validate_novelty([], sources, novelty_mode="synthesis", intent_contract=contract)
 
         self.assertFalse(check["passed"])
+        self.assertEqual(check["novelty_assessed"], "not_established_publication_grade")
         self.assertIn("synthesis_novelty_claim_missing", check["readiness_blockers"])
+        self.assertIn(
+            "Attach a synthesis_novelty claim whose supporting_sources are all resolved evidence records.",
+            check["requirements_to_establish"],
+        )
 
     def test_results_validation_blocks_scaffold_markers_in_final_manuscript(self) -> None:
         sections = [
@@ -747,9 +944,11 @@ class ResearchValidationTests(unittest.TestCase):
             converter_error=None,
         )
 
-        self.assertFalse(report.passed)
-        self.assertIn("minimum_relevant_resolved_sources", report.summary)
-        self.assertIn("placeholder_dominated_evidence", report.summary)
+        self.assertTrue(report.passed)
+        self.assertTrue(report.readiness_tiers["answer_ready"])
+        self.assertFalse(report.readiness_tiers["publication_grade"])
+        self.assertIn("minimum_relevant_resolved_sources", report.readiness_tiers["publication_blocking_reasons"])
+        self.assertIn("placeholder_dominated_evidence", report.readiness_tiers["publication_blocking_reasons"])
 
 
 if __name__ == "__main__":

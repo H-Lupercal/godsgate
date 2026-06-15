@@ -6,8 +6,19 @@ import json
 from bioagent.models import ClaimRecord, PaperValidationReport, SectionDraft, SourceRecord, to_jsonable
 from bioagent.research.claims import claim_source_alignment_missing
 from bioagent.research.evidence_contract import EvidenceContract
-from bioagent.research.intent_contract import ManuscriptIntentContract
-from bioagent.research.novelty import publication_grade_search_completed, normalize_novelty_mode, sequence_similarity_evidence_available
+from bioagent.research.intent_contract import (
+    ANSWER_QUALITY_GATES,
+    CONDITIONAL_OUTPUT_FORMAT_GATES,
+    NOVELTY_ASSESSMENT_GATES,
+    PUBLICATION_GRADE_GATES,
+    ManuscriptIntentContract,
+)
+from bioagent.research.novelty import (
+    assess_novelty,
+    publication_grade_search_completed,
+    normalize_novelty_mode,
+    sequence_similarity_evidence_available,
+)
 from bioagent.research.source_quality import partition_sources_by_quality, source_evidence_quality
 
 
@@ -319,24 +330,45 @@ def validate_novelty(
     analysis_summary: dict[str, object] | None = None,
     intent_contract: ManuscriptIntentContract | None = None,
 ) -> dict[str, object]:
+    search_space_limited = _analysis_search_space_limited(analysis_summary)
     if intent_contract is not None and not intent_contract.novelty_required:
+        novelty_assessment = assess_novelty(
+            novelty_required=False,
+            answer_ready=True,
+            pipeline_execution_blocked=False,
+            novelty_blockers=[],
+            novelty_mode=novelty_mode,
+            search_space_limited=search_space_limited,
+        )
         return {
             "passed": True,
             "novelty_mode": "off",
+            "novelty_assessed": novelty_assessment["novelty_assessed"],
             "supported_novelty_type": "not_required",
             "supported_claim_count": 0,
             "readiness_blockers": [],
+            "requirements_to_establish": list(novelty_assessment["requirements_to_establish"]),
             "novelty_status": intent_contract.novelty_status,
             "paper_type": intent_contract.paper_type,
         }
     mode = normalize_novelty_mode(novelty_mode)
     if mode == "off":
+        novelty_assessment = assess_novelty(
+            novelty_required=False,
+            answer_ready=True,
+            pipeline_execution_blocked=False,
+            novelty_blockers=[],
+            novelty_mode=mode,
+            search_space_limited=search_space_limited,
+        )
         return {
             "passed": True,
             "novelty_mode": mode,
+            "novelty_assessed": novelty_assessment["novelty_assessed"],
             "supported_novelty_type": "off",
             "supported_claim_count": 0,
             "readiness_blockers": [],
+            "requirements_to_establish": list(novelty_assessment["requirements_to_establish"]),
         }
     resolved_sources = [source for source in partition_sources_by_quality(sources)["resolved"]]
     providers = _independent_source_providers(resolved_sources)
@@ -366,13 +398,23 @@ def validate_novelty(
             blockers.append("literature_database_bridge_missing")
         if not supported_claims:
             blockers.append("synthesis_novelty_claim_missing")
-    passed = not blockers
+    novelty_assessment = assess_novelty(
+        novelty_required=True,
+        answer_ready=True,
+        pipeline_execution_blocked=False,
+        novelty_blockers=blockers,
+        novelty_mode=mode,
+        search_space_limited=search_space_limited,
+    )
+    passed = novelty_assessment["novelty_assessed"] == "supported"
     return {
         "passed": passed,
         "novelty_mode": mode,
+        "novelty_assessed": novelty_assessment["novelty_assessed"],
         "supported_novelty_type": claim_type if passed else None,
         "supported_claim_count": len(supported_claims),
         "readiness_blockers": blockers,
+        "requirements_to_establish": list(novelty_assessment["requirements_to_establish"]),
         "resolved_source_count": len(resolved_sources),
         "independent_source_count": len(providers),
         "paper_source_count": paper_count,
@@ -410,6 +452,7 @@ def build_finish_validation_report(
     converter_error: str | None = None,
     converter_required: bool = False,
     required_gates: list[str] | None = None,
+    analysis_summary: dict[str, object] | None = None,
 ) -> PaperValidationReport:
     required_gate_set = _required_gate_set(required_gates)
     checks = [
@@ -437,30 +480,106 @@ def build_finish_validation_report(
         "reproducibility": 0.95 if reproducibility_check.get("passed") else 0.35,
         "style_match": max(0.0, 1.0 - min(float(style_check.get("drift_score", 0.0)) / 10.0, 1.0)),
     }
-    blocking_checks = [item for item in checks if _gate_is_required(str(item["name"]), required_gate_set, converter_required=converter_required)]
-    passed = all(item["passed"] for item in blocking_checks)
-    failed_checks = [str(item["name"]) for item in blocking_checks if not item["passed"]]
-    readiness_blockers = collect_blocking_reasons(
-        checks,
+    answer_failed_checks = _failed_required_gate_names(checks, required_gate_set, ANSWER_QUALITY_GATES, converter_required=False)
+    publication_failed_checks = _failed_required_gate_names(checks, required_gate_set, PUBLICATION_GRADE_GATES, converter_required=False)
+    novelty_failed_checks = _failed_required_gate_names(checks, required_gate_set, NOVELTY_ASSESSMENT_GATES, converter_required=False)
+    format_failed_checks = _failed_required_gate_names(checks, required_gate_set, CONDITIONAL_OUTPUT_FORMAT_GATES, converter_required=converter_required)
+    pipeline_blocking_reasons = (
+        _pipeline_execution_blocking_reasons(methods_check)
+        if _gate_is_required("methods_complete", required_gate_set, converter_required=False)
+        else []
+    )
+    answer_ready = not answer_failed_checks
+    pipeline_execution_blocked = bool(pipeline_blocking_reasons)
+    publication_grade = answer_ready and not pipeline_execution_blocked and not publication_failed_checks
+    novelty_required = _gate_is_required("novelty_supported", required_gate_set, converter_required=False)
+    novelty_blockers = [str(item) for item in list((novelty_check or {}).get("readiness_blockers", []) or []) if str(item)]
+    if novelty_required and novelty_failed_checks and not novelty_blockers:
+        novelty_blockers = list(novelty_failed_checks)
+    novelty_assessment = assess_novelty(
+        novelty_required=novelty_required,
+        answer_ready=answer_ready,
+        pipeline_execution_blocked=pipeline_execution_blocked,
+        novelty_blockers=novelty_blockers if novelty_failed_checks else [],
+        novelty_mode=(novelty_check or {}).get("novelty_mode"),
+        search_space_limited=_analysis_search_space_limited(analysis_summary),
+    )
+    novelty_assessed = str(novelty_assessment["novelty_assessed"])
+    novelty_requirements_to_establish = [str(item) for item in list(novelty_assessment["requirements_to_establish"] or []) if str(item)]
+    hard_blocking_reasons = _unique(
+        [
+            *_collect_reasons_for_gate_names(
+                answer_failed_checks,
+                claim_check=claim_check,
+                evidence_check=evidence_check,
+                methods_check=methods_check,
+                results_check=results_check,
+                novelty_check=novelty_check or {},
+                intent_check=intent_check or {},
+            ),
+            *pipeline_blocking_reasons,
+        ]
+    )
+    hard_blocking_checks = _unique(
+        [
+            *answer_failed_checks,
+            *(["pipeline_execution_blocked"] if pipeline_execution_blocked else []),
+        ]
+    )
+    publication_blocking_reasons = _collect_reasons_for_gate_names(
+        publication_failed_checks,
         claim_check=claim_check,
         evidence_check=evidence_check,
         methods_check=methods_check,
         results_check=results_check,
         novelty_check=novelty_check or {},
         intent_check=intent_check or {},
-        required_gates=required_gates,
     )
-    if failed_checks:
-        summary = "Godsgate did not mark this run preprint-ready. Blocking checks: " + ", ".join(failed_checks) + "."
-        if readiness_blockers:
-            summary += " Blocking reasons: " + ", ".join(readiness_blockers) + "."
-    elif not evidence_check.get("passed") and _gate_is_required("resolved_evidence_present", required_gate_set, converter_required=converter_required):
-        summary = "Godsgate preserved provenance and diagnostics, but the run did not gather enough resolved evidence to justify a grounded manuscript."
+    novelty_blocking_reasons = _collect_reasons_for_gate_names(
+        novelty_failed_checks,
+        claim_check=claim_check,
+        evidence_check=evidence_check,
+        methods_check=methods_check,
+        results_check=results_check,
+        novelty_check=novelty_check or {},
+        intent_check=intent_check or {},
+    )
+    format_blocking_reasons = format_failed_checks
+    passed = answer_ready and not pipeline_execution_blocked
+    readiness_tiers = {
+        "answer_ready": answer_ready,
+        "publication_grade": publication_grade,
+        "novelty_assessed": novelty_assessed,
+        "novelty_required": novelty_required,
+        "pipeline_execution_blocked": pipeline_execution_blocked,
+        "hard_blocking_checks": hard_blocking_checks,
+        "hard_blocking_reasons": hard_blocking_reasons,
+        "publication_blocking_checks": publication_failed_checks,
+        "publication_blocking_reasons": publication_blocking_reasons,
+        "novelty_blocking_checks": novelty_failed_checks,
+        "novelty_blocking_reasons": novelty_blocking_reasons,
+        "novelty_requirements_to_establish": novelty_requirements_to_establish,
+        "format_blocking_checks": format_failed_checks,
+        "format_blocking_reasons": format_blocking_reasons,
+    }
+    if not passed:
+        summary = "Godsgate did not mark this run answer-ready. Blocking checks: " + ", ".join(hard_blocking_checks) + "."
+        if hard_blocking_reasons:
+            summary += " Blocking reasons: " + ", ".join(hard_blocking_reasons) + "."
+    elif not publication_grade or novelty_assessed not in {"not_requested", "supported"} or format_failed_checks:
+        labels: list[str] = []
+        if not publication_grade:
+            labels.append("publication_grade=false")
+        if novelty_assessed not in {"not_requested", "supported"}:
+            labels.append(f"novelty_assessed={novelty_assessed}")
+        if format_failed_checks:
+            labels.append("format_outputs_incomplete")
+        summary = "Godsgate produced an answer-ready deliverable with readiness labels: " + ", ".join(labels) + "."
     else:
-        summary = "Godsgate produced a grounded manuscript package with the required evidence, citation, methods, limitation, and reproducibility checks."
+        summary = "Godsgate produced an answer-ready and publication-grade manuscript package with the required evidence, citation, methods, limitation, and reproducibility checks."
     if converter_error:
         summary += f" Converter note: {converter_error}"
-    return PaperValidationReport(passed=passed, checks=checks, score=score, summary=summary)
+    return PaperValidationReport(passed=passed, checks=checks, score=score, summary=summary, readiness_tiers=readiness_tiers)
 
 
 def write_extended_validation_outputs(
@@ -502,28 +621,27 @@ def write_extended_validation_outputs(
     if novelty_check is not None:
         novelty_readiness_path.write_text(json.dumps(to_jsonable(novelty_check), indent=2), encoding="utf-8")
     reproducibility_path.write_text(json.dumps(to_jsonable(reproducibility_check), indent=2), encoding="utf-8")
-    required_gate_set = _required_gate_set(required_gates)
+    readiness_tiers = dict(report.readiness_tiers or {})
     submission_path.write_text(
         json.dumps(
             to_jsonable(
                 {
                     "submission_ready": bool(report.passed),
-                    "blocking_checks": [
-                        item["name"]
-                        for item in report.checks
-                        if not item["passed"] and _gate_is_required(str(item["name"]), required_gate_set, converter_required=False)
-                    ],
+                    "answer_ready": bool(readiness_tiers.get("answer_ready", report.passed)),
+                    "publication_grade": bool(readiness_tiers.get("publication_grade", report.passed)),
+                    "preprint_ready": bool(readiness_tiers.get("publication_grade", report.passed)),
+                    "novelty_assessed": str(readiness_tiers.get("novelty_assessed", "not_requested")),
+                    "blocking_checks": list(readiness_tiers.get("hard_blocking_checks", [])),
+                    "publication_blocking_checks": list(readiness_tiers.get("publication_blocking_checks", [])),
+                    "novelty_blocking_checks": list(readiness_tiers.get("novelty_blocking_checks", [])),
+                    "format_blocking_checks": list(readiness_tiers.get("format_blocking_checks", [])),
+                    "novelty_requirements_to_establish": list(readiness_tiers.get("novelty_requirements_to_establish", [])),
                     "required_gates": list(required_gates or []),
-                    "blocking_reasons": collect_blocking_reasons(
-                        report.checks,
-                        claim_check=claim_check,
-                        evidence_check=evidence_check,
-                        methods_check=methods_check or {},
-                        results_check=results_check or {},
-                        novelty_check=novelty_check or {},
-                        intent_check=intent_check or {},
-                        required_gates=required_gates,
-                    ),
+                    "blocking_reasons": list(readiness_tiers.get("hard_blocking_reasons", [])),
+                    "publication_blocking_reasons": list(readiness_tiers.get("publication_blocking_reasons", [])),
+                    "novelty_blocking_reasons": list(readiness_tiers.get("novelty_blocking_reasons", [])),
+                    "format_blocking_reasons": list(readiness_tiers.get("format_blocking_reasons", [])),
+                    "readiness_tiers": readiness_tiers,
                     "summary": report.summary,
                 }
             ),
@@ -599,35 +717,56 @@ def collect_blocking_reasons(
         for item in checks
         if not item["passed"] and _gate_is_required(str(item["name"]), required_gate_set, converter_required=False)
     ]
+    return _collect_reasons_for_gate_names(
+        failed_checks,
+        claim_check=claim_check,
+        evidence_check=evidence_check,
+        methods_check=methods_check,
+        results_check=results_check,
+        novelty_check=novelty_check,
+        intent_check=intent_check,
+    )
+
+
+def _collect_reasons_for_gate_names(
+    gate_names: list[str],
+    *,
+    claim_check: dict[str, object] | None = None,
+    evidence_check: dict[str, object] | None = None,
+    methods_check: dict[str, object] | None = None,
+    results_check: dict[str, object] | None = None,
+    novelty_check: dict[str, object] | None = None,
+    intent_check: dict[str, object] | None = None,
+) -> list[str]:
+    gate_set = set(gate_names)
     reasons: list[str] = []
-    if _gate_is_required("intent_classification_complete", required_gate_set, converter_required=False):
+    evidence_check = evidence_check or {}
+    methods_check = methods_check or {}
+    results_check = results_check or {}
+    novelty_check = novelty_check or {}
+    intent_check = intent_check or {}
+    if "intent_classification_complete" in gate_set:
         reasons.extend(str(item) for item in (intent_check or {}).get("readiness_blockers", []) or [])
         reasons.extend(str(item) for item in (intent_check or {}).get("blocking_issues", []) or [])
         reasons.extend(str(item) for item in (intent_check or {}).get("required_prerequisites", []) or [])
-    if _gate_is_required("claims_supported", required_gate_set, converter_required=False):
+    if "claims_supported" in gate_set:
         reasons.extend(str(item) for item in (claim_check or {}).get("readiness_blockers", []) or [])
-    if _gate_is_required("resolved_evidence_present", required_gate_set, converter_required=False):
+    if "resolved_evidence_present" in gate_set:
         reasons.extend(str(item) for item in evidence_check.get("readiness_blockers", []) or [])
-    if _gate_is_required("methods_complete", required_gate_set, converter_required=False):
+    if "methods_complete" in gate_set:
         reasons.extend(str(item) for item in methods_check.get("readiness_blockers", []) or [])
         reasons.extend(str(item) for item in methods_check.get("pipeline_methods_missing", []) or [])
         reasons.extend(str(item) for item in methods_check.get("blocking_issues", []) or [])
         reasons.extend(str(item) for item in methods_check.get("required_prerequisites", []) or [])
         reasons.extend(str(item) for item in methods_check.get("non_publication_blast_databases", []) or [])
-    if _gate_is_required("results_consistent", required_gate_set, converter_required=False):
+    if "results_consistent" in gate_set:
         reasons.extend(str(item) for item in results_check.get("scaffold_markers", []) or [])
         reasons.extend(str(item) for item in results_check.get("readiness_blockers", []) or [])
-    if _gate_is_required("novelty_supported", required_gate_set, converter_required=False):
+    if "novelty_supported" in gate_set:
         reasons.extend(str(item) for item in (novelty_check or {}).get("readiness_blockers", []) or [])
     if not reasons:
-        reasons.extend(failed_checks)
-    seen: set[str] = set()
-    unique: list[str] = []
-    for reason in reasons:
-        if reason and reason not in seen:
-            unique.append(reason)
-            seen.add(reason)
-    return unique
+        reasons.extend(gate_names)
+    return _unique(reasons)
 
 
 def _required_gate_set(required_gates: list[str] | None) -> set[str] | None:
@@ -640,6 +779,63 @@ def _gate_is_required(name: str, required_gates: set[str] | None, *, converter_r
     if name == "docx_pdf_converter_available":
         return converter_required if required_gates is None else name in required_gates and converter_required
     return required_gates is None or name in required_gates
+
+
+def _failed_required_gate_names(
+    checks: list[dict[str, object]],
+    required_gates: set[str] | None,
+    gate_names: tuple[str, ...],
+    *,
+    converter_required: bool,
+) -> list[str]:
+    failed: list[str] = []
+    checks_by_name = {str(item.get("name")): item for item in checks}
+    for item in checks:
+        name = str(item.get("name"))
+        if name in gate_names and _gate_is_required(name, required_gates, converter_required=converter_required) and not bool(item.get("passed")):
+            failed.append(name)
+    for name in gate_names:
+        if required_gates is not None and name not in checks_by_name and _gate_is_required(name, required_gates, converter_required=converter_required):
+            failed.append(name)
+    return _unique(failed)
+
+
+_PIPELINE_EXECUTION_HARD_BLOCKERS = {
+    "pipeline_blocked_missing_prerequisites",
+    "pipeline_requested_but_not_executed",
+}
+
+
+def _pipeline_execution_blocking_reasons(methods_check: dict[str, object]) -> list[str]:
+    readiness_blockers = [str(item) for item in methods_check.get("readiness_blockers", []) or [] if str(item)]
+    hard = [item for item in readiness_blockers if item in _PIPELINE_EXECUTION_HARD_BLOCKERS]
+    if not hard:
+        return []
+    return _unique(hard)
+
+
+def _unique(values: list[str]) -> list[str]:
+    seen: set[str] = set()
+    unique: list[str] = []
+    for value in values:
+        if value and value not in seen:
+            unique.append(value)
+            seen.add(value)
+    return unique
+
+
+def _analysis_search_space_limited(analysis_summary: dict[str, object] | None) -> bool:
+    if not isinstance(analysis_summary, dict):
+        return False
+    if bool(analysis_summary.get("search_space_limited")):
+        return True
+    evidence_state = analysis_summary.get("evidence_state")
+    if isinstance(evidence_state, dict) and bool(evidence_state.get("search_space_limited")):
+        return True
+    inference_quality = analysis_summary.get("inference_quality")
+    if isinstance(inference_quality, dict) and bool(inference_quality.get("search_space_limited")):
+        return True
+    return False
 
 
 def _independent_source_providers(sources: list[SourceRecord]) -> list[str]:

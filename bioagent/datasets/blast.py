@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
+import json
 import shutil
 import subprocess
 
+from bioagent.integrations.ncbi import NCBIClient
 from bioagent.integrations.blast import inspect_blast_database
 
 
@@ -19,6 +22,7 @@ class BlastDatasetResult:
     database_root: str
     detail: str
     files: list[str]
+    metadata: dict[str, object] | None = None
 
 
 def _existing_db_files(database_root: Path, database: str) -> list[Path]:
@@ -104,12 +108,14 @@ def blast_dataset_status(database_root: str, database: str) -> BlastDatasetResul
     root.mkdir(parents=True, exist_ok=True)
     files = _existing_db_files(root, database)
     if files:
+        metadata = inspect_blast_database(str(root), database)
         return BlastDatasetResult(
             ok=True,
             database=database,
             database_root=str(root),
             detail=f"Found {len(files)} BLAST database files for '{database}' under {root}.",
             files=[str(path) for path in sorted(files)],
+            metadata=metadata,
         )
     return BlastDatasetResult(
         ok=False,
@@ -117,6 +123,7 @@ def blast_dataset_status(database_root: str, database: str) -> BlastDatasetResul
         database_root=str(root),
         detail=f"No BLAST database files found for '{database}' under {root}.",
         files=[],
+        metadata=None,
     )
 
 
@@ -194,3 +201,107 @@ def list_blast_databases(database_root: str) -> list[str]:
         if path.suffix in {".nhr", ".nin", ".nsq", ".phr", ".pin", ".psq"}:
             names.add(path.stem)
     return sorted(names)
+
+
+def build_curated_blast_database(
+    *,
+    database_root: str,
+    name: str,
+    dbtype: str,
+    from_fasta: str | None = None,
+    from_accessions: list[str] | None = None,
+    organism: str | None = None,
+    email: str | None = None,
+) -> dict[str, object]:
+    normalized_name = name.strip()
+    normalized_dbtype = dbtype.strip().lower()
+    if not normalized_name:
+        raise BlastDatasetError("Curated BLAST database name is required.")
+    if normalized_dbtype not in {"prot", "nucl"}:
+        raise BlastDatasetError("Curated BLAST database dbtype must be 'prot' or 'nucl'.")
+    accession_list = [str(item).strip() for item in list(from_accessions or []) if str(item).strip()]
+    if bool(from_fasta) == bool(accession_list):
+        raise BlastDatasetError("Provide exactly one curated BLAST source: from_fasta or from_accessions.")
+    makeblastdb = shutil.which("makeblastdb")
+    if not makeblastdb:
+        raise BlastDatasetError("Curated BLAST database build requires makeblastdb in PATH.")
+
+    root = Path(database_root)
+    root.mkdir(parents=True, exist_ok=True)
+    if from_fasta:
+        fasta_path = Path(from_fasta)
+        if not fasta_path.is_file():
+            raise BlastDatasetError(f"Curated FASTA source does not exist: {fasta_path}")
+        source = str(fasta_path)
+        accessions: list[str] = []
+    else:
+        fasta_path = root / f"{normalized_name}.curated.fasta"
+        records = _fetch_curated_accessions(accession_list, email=email)
+        if not records:
+            raise BlastDatasetError("No accessions could be fetched for curated BLAST database build.")
+        fasta_path.write_text(_records_to_fasta(records), encoding="utf-8")
+        source = "accessions"
+        accessions = accession_list
+
+    sequence_count = _count_fasta_sequences(fasta_path)
+    if sequence_count < 1:
+        raise BlastDatasetError("Curated BLAST FASTA source does not contain any sequences.")
+
+    output_prefix = root / normalized_name
+    command = [
+        makeblastdb,
+        "-in",
+        str(fasta_path),
+        "-dbtype",
+        normalized_dbtype,
+        "-out",
+        str(output_prefix),
+        "-title",
+        normalized_name,
+    ]
+    try:
+        subprocess.run(command, check=True, capture_output=True, text=True)
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or exc.stdout or str(exc)).strip()
+        raise BlastDatasetError(f"makeblastdb failed for curated database '{normalized_name}': {detail}") from exc
+
+    marker = {
+        "database": normalized_name,
+        "scientific_quality": "curated_panel",
+        "source": source,
+        "sequence_count": sequence_count,
+        "accessions": accessions,
+        "dbtype": normalized_dbtype,
+        "organism": organism,
+        "built_at": datetime.now(timezone.utc).isoformat(),
+    }
+    (root / f"{normalized_name}.curated.json").write_text(json.dumps(marker, indent=2), encoding="utf-8")
+    return marker
+
+
+def _fetch_curated_accessions(accessions: list[str], *, email: str | None = None):
+    client = NCBIClient(email=email)
+    records = []
+    for accession in accessions:
+        record = client.fetch_accession(accession)
+        if record is not None:
+            records.append(record)
+    return records
+
+
+def _records_to_fasta(records) -> str:
+    lines: list[str] = []
+    for record in records:
+        lines.append(f">{record.identifier}")
+        sequence = "".join(str(record.sequence).split())
+        for index in range(0, len(sequence), 80):
+            lines.append(sequence[index : index + 80])
+    return "\n".join(lines) + "\n"
+
+
+def _count_fasta_sequences(path: Path) -> int:
+    count = 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip().startswith(">"):
+            count += 1
+    return count

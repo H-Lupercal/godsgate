@@ -22,6 +22,9 @@ supported_connectors = ["ncbi_gene", "ncbi_genbank", "ncbi_refseq", "ncbi_protei
 experimental_connectors = ["ensembl_genomes", "geo", "arrayexpress", "eggnog", "string", "panther", "smart", "cath", "brenda", "cazy", "merops", "biogrid", "orthodb", "ucsc", "ena", "ddbj", "scop", "superfamily", "tigrfams", "biocyc", "oma", "prosite"]
 disabled_connectors = []
 
+[dataset_acquisition]
+local_bulk_rnaseq_fallback = true
+
 [novelty]
 mode = "synthesis"
 
@@ -30,6 +33,8 @@ enabled = true
 database_root = "data/blast"
 nr_database = "nr"
 nt_database = "nt"
+curated_protein_database = ""
+curated_nucleotide_database = ""
 blastn_bin = "blastn"
 blastp_bin = "blastp"
 blastx_bin = "blastx"
@@ -41,6 +46,21 @@ coverage_threshold = 40.0
 parallel_variants = true
 short_query_threshold = 30
 short_query_word_size = 4
+remote_fallback = true
+remote_mode = "always" # never | fallback | always
+remote_timeout_seconds = 900
+homology_remote_timeout_seconds = 480
+
+[diamond]
+enabled = true
+diamond_bin = "diamond"
+database_root = "data/diamond"
+protein_database = "swissprot"
+sensitivity = "very-sensitive"
+max_target_seqs = 25
+evalue_threshold = 1e-5
+timeout_seconds = 480
+prefer_for_protein = true
 
 [domains]
 enabled = true
@@ -69,7 +89,7 @@ auth_token = ""
 [galaxy]
 enabled = true
 base_url = "https://usegalaxy.org"
-api_key = "23686bb9f337573eb37f814001bf5572"
+api_key = "env:GALAXY_API_KEY"
 history_name_prefix = "godsgate"
 default_tools = { blastp = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastp_wrapper/2.13.0+galaxy0", blastn = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastn_wrapper/2.13.0+galaxy0" }
 poll_interval_seconds = 10

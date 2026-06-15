@@ -34,7 +34,9 @@ Decision policy:
 - do not auto-run untrusted Galaxy workflows; write review diagnostics so an operator can promote legitimate workflows into the registry
 - auto-run individual Galaxy tools only when Godsgate has an explicit binding template for that analysis subtype
 - for task=manuscript_intent_classification, return only a JSON object with paper_type, novelty_status, novelty_required, should_execute_pipeline, classification_queries, and rationale; do not emit required_gates because Godsgate derives validation gates from paper_type
+- novelty_required defaults false
 - classify established literature/database evidence studies as literature_review, database_review, or evidence_report with novelty_required=false
+- Preprint, paper, manuscript, or research-paper format requests are not novelty opt-ins; classify them as analysis_report, evidence_report, or literature_review unless the user explicitly asks for an original or novel claim
 - set novelty_required=true only for explicit original-research, new-mechanism, novel-synthesis-preprint, or novelty-claim requests
 - keep evidence quality separate from novelty classification; weak, sparse, placeholder, or off-topic evidence should still be blocked by Godsgate evidence and claim gates
 - use blastn/blastx for nucleotide input and blastp/tblastn for protein input

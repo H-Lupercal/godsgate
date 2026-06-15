@@ -468,6 +468,7 @@ def write_execution_artifacts(
                 "input_type": execution_decision.get("input_type"),
                 "analysis_subtype": execution_decision.get("analysis_subtype"),
                 "scientific_goal": execution_decision.get("scientific_goal"),
+                "scientific_quality": execution_decision.get("scientific_quality"),
                 "branch": execution_decision.get("branch"),
                 "executable": execution_decision.get("executable"),
                 "needs_pipeline": execution_decision.get("needs_pipeline"),

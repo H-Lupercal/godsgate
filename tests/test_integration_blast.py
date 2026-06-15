@@ -207,7 +207,7 @@ class BlastIntegrationTests(unittest.TestCase):
             annotations={"execution_backend": "ncbi_remote_blast", "remote": True},
         )
 
-        def fake_run(query_sequence: str, program: str, database_name: str) -> list[BlastHit]:
+        def fake_run(query_sequence: str, program: str, database_name: str, *, timeout_override: int | None = None) -> list[BlastHit]:
             if program == "blastx":
                 raise RuntimeError("blastx unavailable")
             return [hit]
@@ -227,29 +227,29 @@ class BlastIntegrationTests(unittest.TestCase):
             RelaxedHitPolicy(),
         )
 
-        self.assertEqual(
-            result["search_provenance"],
-            [
-                {
-                    "program": "blastp",
-                    "database": "nr",
-                    "backend": "ncbi_remote_blast",
-                    "database_publication_ready": False,
-                    "completed": True,
-                    "hit_count": 1,
-                    "error": None,
-                },
-                {
-                    "program": "blastx",
-                    "database": "nr",
-                    "backend": "ncbi_remote_blast",
-                    "database_publication_ready": False,
-                    "completed": False,
-                    "hit_count": 0,
-                    "error": "blastx unavailable",
-                },
-            ],
-        )
+        self.assertEqual(result["status"], "ok")
+        self.assertFalse(result["timed_out"])
+        self.assertEqual(result["error_kinds"], {"blastx": "error"})
+        self.assertEqual(result["search_provenance"][0]["program"], "blastp")
+        self.assertEqual(result["search_provenance"][0]["database"], "nr")
+        self.assertEqual(result["search_provenance"][0]["backend"], "ncbi_remote_blast")
+        self.assertFalse(result["search_provenance"][0]["database_publication_ready"])
+        self.assertEqual(result["search_provenance"][0]["scientific_quality"], "unknown")
+        self.assertTrue(result["search_provenance"][0]["completed"])
+        self.assertEqual(result["search_provenance"][0]["hit_count"], 1)
+        self.assertIsNone(result["search_provenance"][0]["error"])
+        self.assertIsNone(result["search_provenance"][0]["error_kind"])
+        self.assertTrue(result["search_provenance"][0]["command"])
+        self.assertEqual(result["search_provenance"][1]["program"], "blastx")
+        self.assertEqual(result["search_provenance"][1]["database"], "nr")
+        self.assertEqual(result["search_provenance"][1]["backend"], "ncbi_remote_blast")
+        self.assertFalse(result["search_provenance"][1]["database_publication_ready"])
+        self.assertEqual(result["search_provenance"][1]["scientific_quality"], "unknown")
+        self.assertFalse(result["search_provenance"][1]["completed"])
+        self.assertEqual(result["search_provenance"][1]["hit_count"], 0)
+        self.assertEqual(result["search_provenance"][1]["error"], "blastx unavailable")
+        self.assertEqual(result["search_provenance"][1]["error_kind"], "error")
+        self.assertTrue(result["search_provenance"][1]["command"])
 
     def test_inspect_database_finds_blastdbcmd_next_to_blast_tools(self) -> None:
         with tempfile.TemporaryDirectory(prefix="bioagent-blastdbcmd-") as tempdir:

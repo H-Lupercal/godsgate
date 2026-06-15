@@ -13,7 +13,23 @@ from bioagent.pipeline.inference import FunctionInferenceEngine
 import bioagent.workflow.executor as workflow_executor
 
 
+class _FakeBlastController:
+    def resolve_backend(self, database_name: str) -> dict[str, object]:
+        return {
+            "backend": "local_blast",
+            "database": database_name,
+            "database_publication_ready": False,
+            "scientific_quality": "unknown",
+        }
+
+    def describe_command(self, program: str, database_name: str, *, sequence: str = "QUERY") -> list[str]:
+        return [program, "-db", database_name]
+
+
 class _FakeHomologyEngine:
+    def __init__(self) -> None:
+        self.controller = _FakeBlastController()
+
     def search_plan(self, plan, relaxed_policy) -> dict[str, object]:
         hit = BlastHit(
             accession="P99999",
@@ -32,6 +48,10 @@ class _FakeHomologyEngine:
             "hits": [],
             "relaxed_hits": [hit],
             "errors": {},
+            "error_kinds": {},
+            "search_provenance": [],
+            "status": "ok",
+            "timed_out": False,
         }
 
 
@@ -73,6 +93,9 @@ class _FakeAlignmentController:
 
 
 class _FakeNoHitHomologyEngine:
+    def __init__(self) -> None:
+        self.controller = _FakeBlastController()
+
     def search_plan(self, plan, relaxed_policy) -> dict[str, object]:
         return {
             "plan": plan,
@@ -81,10 +104,17 @@ class _FakeNoHitHomologyEngine:
             "hits": [],
             "relaxed_hits": [],
             "errors": {},
+            "error_kinds": {},
+            "search_provenance": [],
+            "status": "ok",
+            "timed_out": False,
         }
 
 
 class _FakeSmokeTestHomologyEngine:
+    def __init__(self) -> None:
+        self.controller = _FakeBlastController()
+
     def search_plan(self, plan, relaxed_policy) -> dict[str, object]:
         hit = BlastHit(
             accession="TEST_NT_001",
@@ -103,6 +133,10 @@ class _FakeSmokeTestHomologyEngine:
             "hits": [hit],
             "relaxed_hits": [hit],
             "errors": {},
+            "error_kinds": {},
+            "search_provenance": [],
+            "status": "ok",
+            "timed_out": False,
         }
 
 
@@ -131,6 +165,28 @@ class _StubHermesInferenceClient:
 
 
 class ControllerWorkflowTests(unittest.TestCase):
+    def test_alignment_query_accepts_diamond_source_program_for_protein_hits(self) -> None:
+        pipeline = AutonomousBioPipeline(Settings())
+        record = SequenceRecord("query", "MKTAYIAKQ", SequenceType.PROTEIN)
+        hit = BlastHit(
+            accession="sp|P0DTC8|NS8_SARS2",
+            description="Non-structural protein 8",
+            organism="unknown",
+            identity=99.1,
+            coverage=98.0,
+            evalue=2e-70,
+            bitscore=240.0,
+            source_program="diamond_blastp",
+            annotations={"execution_backend": "diamond_local", "program": "diamond_blastp"},
+        )
+
+        identifier, sequence, query_mode, hits = pipeline._build_alignment_query(record, {}, [hit])
+
+        self.assertEqual(identifier, "query")
+        self.assertEqual(sequence, "MKTAYIAKQ")
+        self.assertEqual(query_mode, "protein")
+        self.assertEqual(hits, [hit])
+
     def test_read_source_returns_preview_metadata_for_html(self) -> None:
         pipeline = AutonomousBioPipeline(Settings())
 

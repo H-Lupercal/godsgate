@@ -26,6 +26,9 @@ def write_report(
     inference_quality: dict[str, object] | None = None,
     convergence_status: str | None = None,
     stop_reason: str | None = None,
+    provenance: dict[str, object] | None = None,
+    readiness_tiers: dict[str, object] | None = None,
+    novelty_annotation: dict[str, object] | None = None,
     formats: list[str] | None = None,
 ) -> dict[str, str]:
     output_dir = Path(state.output_dir)
@@ -47,6 +50,9 @@ def write_report(
         "contradictions": to_jsonable(contradictions or []),
         "validation_findings": to_jsonable(validation_findings or []),
         "inference_quality": to_jsonable(inference_quality or {}),
+        "provenance": to_jsonable(provenance or {}),
+        "readiness_tiers": to_jsonable(readiness_tiers or {}),
+        "novelty_annotation": to_jsonable(novelty_annotation or {}),
         "convergence_status": convergence_status,
         "stop_reason": stop_reason,
         "state": to_jsonable(state),
@@ -75,6 +81,9 @@ def write_report(
         inference_quality=inference_quality,
         convergence_status=convergence_status,
         stop_reason=stop_reason,
+        provenance=provenance,
+        readiness_tiers=readiness_tiers,
+        novelty_annotation=novelty_annotation,
     )
     if "json" in requested:
         json_path = output_dir / "report.json"
@@ -123,6 +132,9 @@ def _render_markdown(
     inference_quality: dict[str, object] | None = None,
     convergence_status: str | None = None,
     stop_reason: str | None = None,
+    provenance: dict[str, object] | None = None,
+    readiness_tiers: dict[str, object] | None = None,
+    novelty_annotation: dict[str, object] | None = None,
 ) -> str:
     hit_lines = []
     for hit in analysis.get("ranked_hits", [])[:10]:
@@ -143,6 +155,7 @@ def _render_markdown(
             reliability_lines.append(f"- {message}")
     quality = evidence_quality or {}
     inference_quality_payload = inference_quality or {}
+    provenance_payload = provenance or {}
     if quality:
         reliability_lines.append(
             "- Evidence quality: "
@@ -153,6 +166,12 @@ def _render_markdown(
     if inference_quality_payload.get("summary_downgraded"):
         reliability_lines.append(
             "- Inference specificity was intentionally reduced because the sequence/evidence profile was too weak for a reliable named-function call."
+        )
+    if inference_quality_payload.get("search_space_limited"):
+        scope = provenance_payload.get("database_scope") if isinstance(provenance_payload, dict) else {}
+        reliability_lines.append(
+            "- Homology search scope was limited to a non-publication-grade local database "
+            f"({_database_scope_label(scope if isinstance(scope, dict) else {})}); identity may be confident but homology breadth is not exhaustive."
         )
     normalization = (record.metadata or {}).get("normalization", {}) if isinstance(record.metadata, dict) else {}
     if isinstance(normalization, dict) and normalization:
@@ -207,7 +226,9 @@ def _render_markdown(
         reasons = ", ".join(str(item).replace("_", " ") for item in inference_quality_payload.get("downgrade_reasons", []) or [])
         if reasons:
             validation_lines.append(f"- Summary downgraded due to: {reasons}.")
-    return (
+    provenance_lines = _provenance_lines(provenance_payload)
+    readiness_section = _readiness_markdown(readiness_tiers or {}, novelty_annotation or {})
+    report = (
         "# Bioinformatics Function Report\n\n"
         "## Sequence Summary\n"
         f"- Identifier: `{record.identifier}`\n"
@@ -227,7 +248,8 @@ def _render_markdown(
         "## Functional Hypothesis\n"
         f"- Summary: {inference.summary}\n"
         f"- Confidence: `{inference.confidence}`\n"
-        f"- Source: `{inference.source}`\n\n"
+        + ("\n".join(provenance_lines) if provenance_lines else f"- Function inference source: `{inference.source}`")
+        + "\n\n"
         "## Validation\n"
         + ("\n".join(validation_lines) if validation_lines else "- No validation findings recorded.")
         + "\n\n## Contradictions\n"
@@ -245,6 +267,83 @@ def _render_markdown(
         + ("\n".join(step_lines) if step_lines else "- No next steps suggested.")
         + "\n"
     )
+    if readiness_section:
+        report += "\n" + readiness_section + "\n"
+    return report
+
+
+def _provenance_lines(provenance: dict[str, object]) -> list[str]:
+    function_inference = provenance.get("function_inference") if isinstance(provenance, dict) else {}
+    report_synthesis = provenance.get("report_synthesis") if isinstance(provenance, dict) else {}
+    homology_backend = provenance.get("homology_backend") if isinstance(provenance, dict) else []
+    database_scope = provenance.get("database_scope") if isinstance(provenance, dict) else {}
+    if not any([function_inference, report_synthesis, homology_backend, database_scope]):
+        return []
+    backend_values = homology_backend if isinstance(homology_backend, list) else [homology_backend]
+    backend_label = ", ".join(f"`{item}`" for item in backend_values if item) or "`unknown`"
+    return [
+        f"- Function inference source: `{_source_value(function_inference)}`",
+        f"- Report synthesis source: `{_source_value(report_synthesis)}`",
+        f"- Homology backend: {backend_label}",
+        f"- Database scope: `{_database_scope_label(database_scope if isinstance(database_scope, dict) else {})}`",
+    ]
+
+
+def _readiness_markdown(readiness_tiers: dict[str, object], novelty_annotation: dict[str, object]) -> str:
+    if not readiness_tiers and not novelty_annotation:
+        return ""
+    lines = ["## Readiness & Novelty"]
+    if readiness_tiers:
+        if "answer_ready" in readiness_tiers:
+            lines.append(f"- Answer ready: `{_bool_label(readiness_tiers.get('answer_ready'))}`")
+        if "publication_grade" in readiness_tiers:
+            lines.append(f"- Publication grade: `{_bool_label(readiness_tiers.get('publication_grade'))}`")
+        novelty = readiness_tiers.get("novelty_assessed")
+        if novelty is not None:
+            lines.append(f"- Novelty: `{novelty}`")
+        publication_reasons = [str(item) for item in readiness_tiers.get("publication_blocking_reasons", []) or [] if str(item)]
+        if publication_reasons:
+            lines.append("- Publication-grade gaps: " + ", ".join(publication_reasons))
+        novelty_reasons = [str(item) for item in readiness_tiers.get("novelty_blocking_reasons", []) or [] if str(item)]
+        if novelty_reasons:
+            lines.append("- Novelty gaps: " + ", ".join(novelty_reasons))
+        novelty_requirements = [str(item) for item in readiness_tiers.get("novelty_requirements_to_establish", []) or [] if str(item)]
+        if novelty_requirements:
+            lines.append("- To establish publication-grade novelty: " + "; ".join(novelty_requirements))
+    if novelty_annotation:
+        status = str(novelty_annotation.get("status") or "not_recorded")
+        lines.append(f"- Candidate novelty annotation: `{status}`")
+        scope = str(novelty_annotation.get("scope") or "").strip()
+        if scope:
+            lines.append(f"- Novelty scope: {scope}")
+        note = str(novelty_annotation.get("note") or "").strip()
+        if note:
+            lines.append(f"- Novelty note: {note}")
+        annotation_requirements = [str(item) for item in novelty_annotation.get("requirements_to_establish", []) or [] if str(item)]
+        if annotation_requirements:
+            lines.append("- Novelty requirements: " + "; ".join(annotation_requirements))
+    return "\n".join(lines)
+
+
+def _source_value(value: object) -> str:
+    if isinstance(value, dict):
+        return str(value.get("source") or "unknown")
+    return str(value or "unknown")
+
+
+def _database_scope_label(scope: dict[str, object]) -> str:
+    if scope.get("label"):
+        return str(scope["label"])
+    quality = str(scope.get("scientific_quality") or "unknown")
+    record_count = int(scope.get("record_count") or 0)
+    publication_ready = bool(scope.get("publication_ready"))
+    plural = "" if record_count == 1 else "s"
+    readiness = "publication-ready" if publication_ready else "not publication-ready"
+    return f"{quality} ({record_count} record{plural}, {readiness})"
+
+
+def _bool_label(value: object) -> str:
+    return "true" if bool(value) else "false"
 
 
 def _render_html(markdown_text: str, report_payload: dict[str, object]) -> str:
