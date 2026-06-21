@@ -19,6 +19,7 @@ dependencies:
   # Export and smoke-check helpers.
   - pandoc
   - curl
+  - pytest
 
   # Install Godsgate itself plus Python dependencies declared in pyproject.toml.
   - pip:
