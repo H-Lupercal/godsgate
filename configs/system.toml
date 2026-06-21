@@ -76,7 +76,7 @@ preferred_program = "mafft"
 
 [hermes]
 enabled = true
-base_url = "http://127.0.0.1:8000"
+base_url = "http://127.0.0.1:8765"
 inference_path = "/v1/inference/function"
 timeout_seconds = 300
 temperature = 0.1
@@ -89,7 +89,7 @@ auth_token = ""
 [galaxy]
 enabled = true
 base_url = "https://usegalaxy.org"
-api_key = "env:GALAXY_API_KEY"
+api_key = "9c82b85b10ca56cc381c474b4e6b3f69"
 history_name_prefix = "godsgate"
 default_tools = { blastp = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastp_wrapper/2.13.0+galaxy0", blastn = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastn_wrapper/2.13.0+galaxy0" }
 poll_interval_seconds = 10
