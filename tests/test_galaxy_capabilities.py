@@ -115,7 +115,45 @@ class GalaxyCapabilityTests(unittest.TestCase):
         self.assertTrue(plan.auto_run_eligible)
         self.assertEqual(plan.input_bindings, {"count_matrix": "0", "sample_sheet": "1"})
 
-    def test_planner_uses_deseq2_tool_when_no_workflow_can_auto_run(self) -> None:
+    def test_planner_blocks_provenance_workflow_when_validation_required_for_result_roles(self) -> None:
+        candidate = GalaxyCapabilityCandidate.from_workflow(
+            workflow_id="trusted-wf",
+            name="Trusted bulk RNA-seq workflow",
+            source="registry",
+            input_steps=[{"id": "0", "label": "count matrix"}, {"id": "1", "label": "sample sheet"}],
+            metadata={
+                "selection_mode": "registry_trusted",
+                "trust_tier": "provenance",
+                "input_role_mapping": {"count_matrix": "0", "sample_sheet": "1"},
+                "output_role_mapping": {"differential_expression": "de_results"},
+                "inputs_by": "step_id",
+            },
+        )
+
+        default_plan = plan_galaxy_execution(
+            analysis_subtype="bulk_rnaseq_count_matrix",
+            contract={"input_files": {"count_matrix": "/tmp/counts.tsv", "sample_sheet": "/tmp/samples.tsv"}},
+            candidates=[candidate],
+            policy={"allow_high_confidence_tools": True},
+        )
+        gated_plan = plan_galaxy_execution(
+            analysis_subtype="bulk_rnaseq_count_matrix",
+            contract={"input_files": {"count_matrix": "/tmp/counts.tsv", "sample_sheet": "/tmp/samples.tsv"}},
+            candidates=[candidate],
+            policy={
+                "allow_high_confidence_tools": True,
+                "require_validation_for_result_roles": True,
+                "result_bearing_output_roles": ["differential_expression"],
+            },
+        )
+
+        self.assertEqual(default_plan.execution_kind, "workflow")
+        self.assertTrue(default_plan.auto_run_eligible)
+        self.assertEqual(gated_plan.execution_kind, "workflow_review_required")
+        self.assertEqual(gated_plan.blocking_issues, ["workflow_validation_required"])
+        self.assertTrue(gated_plan.review_required)
+
+    def test_planner_requires_review_for_discovered_untrusted_tool(self) -> None:
         plan = plan_galaxy_execution(
             analysis_subtype="bulk_rnaseq_count_matrix",
             contract={
@@ -144,11 +182,109 @@ class GalaxyCapabilityTests(unittest.TestCase):
             policy={"allow_high_confidence_tools": True},
         )
 
+        self.assertEqual(plan.execution_kind, "tool_review_required")
+        self.assertEqual(plan.capability_id, "toolshed.g2.bx.psu.edu/repos/iuc/deseq2/deseq2/2.11.40.8")
+        self.assertTrue(plan.review_required)
+        self.assertFalse(plan.auto_run_eligible)
+        self.assertIn("tool_review_required", plan.blocking_issues)
+
+    def test_planner_auto_runs_trusted_registry_tool_from_registry_bindings(self) -> None:
+        plan = plan_galaxy_execution(
+            analysis_subtype="bulk_rnaseq_count_matrix",
+            contract={
+                "input_files": {"count_matrix": "/tmp/counts.tsv", "sample_sheet": "/tmp/samples.tsv"},
+                "contrasts": [{"condition_a": "control", "condition_b": "stress", "name": "stress_vs_control"}],
+            },
+            candidates=[
+                GalaxyCapabilityCandidate.from_tool(
+                    tool_id="toolshed.g2.bx.psu.edu/repos/iuc/deseq2/deseq2/2.11.40.8",
+                    name="DESeq2",
+                    section="RNA Analysis",
+                    description="Differential expression from count matrix",
+                    inputs={},
+                    source="tool_registry",
+                    metadata={
+                        "trust_tier": "provenance",
+                        "registry_id": "iuc_deseq2",
+                        "source_id": "iuc_deseq2",
+                        "input_role_mapping": {"count_matrix": "count_matrix", "sample_sheet": "sample_sheet"},
+                        "output_role_mapping": {"differential_expression": "differential_expression"},
+                    },
+                ),
+            ],
+            policy={"allow_high_confidence_tools": True},
+        )
+
         self.assertEqual(plan.execution_kind, "tool")
         self.assertEqual(plan.capability_id, "toolshed.g2.bx.psu.edu/repos/iuc/deseq2/deseq2/2.11.40.8")
         self.assertTrue(plan.auto_run_eligible)
         self.assertEqual(plan.input_bindings, {"count_matrix": "count_matrix", "sample_sheet": "sample_sheet"})
         self.assertEqual(plan.parameter_bindings["contrast"], "stress_vs_control")
+        self.assertEqual(plan.metadata["trust_tier"], "provenance")
+        self.assertEqual(plan.metadata["binding_drift"], [])
+
+    def test_planner_records_binding_drift_without_blocking_trusted_tool(self) -> None:
+        plan = plan_galaxy_execution(
+            analysis_subtype="bulk_rnaseq_count_matrix",
+            contract={"input_files": {"count_matrix": "/tmp/counts.tsv", "sample_sheet": "/tmp/samples.tsv"}},
+            candidates=[
+                GalaxyCapabilityCandidate.from_tool(
+                    tool_id="deseq2",
+                    name="DESeq2",
+                    inputs={"other_input": {"type": "data"}},
+                    source="tool_registry",
+                    metadata={
+                        "trust_tier": "provenance",
+                        "registry_id": "iuc_deseq2",
+                        "input_role_mapping": {"count_matrix": "count_matrix", "sample_sheet": "sample_sheet"},
+                    },
+                )
+            ],
+            policy={"allow_high_confidence_tools": True},
+        )
+
+        self.assertEqual(plan.execution_kind, "tool")
+        self.assertEqual(plan.metadata["binding_drift"], ["count_matrix", "sample_sheet"])
+
+    def test_planner_validation_gate_blocks_provenance_when_required(self) -> None:
+        common = {
+            "analysis_subtype": "bulk_rnaseq_count_matrix",
+            "contract": {"input_files": {"count_matrix": "/tmp/counts.tsv", "sample_sheet": "/tmp/samples.tsv"}},
+            "policy": {
+                "allow_high_confidence_tools": True,
+                "require_validation_for_result_roles": True,
+                "result_bearing_output_roles": ["differential_expression"],
+            },
+        }
+        provenance = GalaxyCapabilityCandidate.from_tool(
+            tool_id="deseq2",
+            name="DESeq2",
+            inputs={},
+            source="tool_registry",
+            metadata={
+                "trust_tier": "provenance",
+                "input_role_mapping": {"count_matrix": "count_matrix", "sample_sheet": "sample_sheet"},
+                "output_role_mapping": {"differential_expression": "differential_expression"},
+            },
+        )
+        validated = GalaxyCapabilityCandidate.from_tool(
+            tool_id="deseq2",
+            name="DESeq2",
+            inputs={},
+            source="tool_registry",
+            metadata={
+                "trust_tier": "validated",
+                "input_role_mapping": {"count_matrix": "count_matrix", "sample_sheet": "sample_sheet"},
+                "output_role_mapping": {"differential_expression": "differential_expression"},
+            },
+        )
+
+        blocked = plan_galaxy_execution(candidates=[provenance], **common)
+        allowed = plan_galaxy_execution(candidates=[validated], **common)
+
+        self.assertEqual(blocked.execution_kind, "tool_review_required")
+        self.assertIn("tool_validation_required", blocked.blocking_issues)
+        self.assertEqual(allowed.execution_kind, "tool")
 
     def test_planner_blocks_false_positive_tool_without_supported_template(self) -> None:
         plan = plan_galaxy_execution(

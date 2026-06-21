@@ -148,6 +148,27 @@ class GalaxyWorkflowRegistrySettings:
 
 
 @dataclass
+class GalaxyToolRegistrySettings:
+    tool_registry_path: str = "configs/galaxy_tools.toml"
+    trusted_sources_path: str = "configs/galaxy_trusted_sources.toml"
+    proposed_sources_path: str = "configs/galaxy_trusted_sources.proposed.toml"
+    review_required_for_untrusted: bool = True
+    require_validation_for_result_roles: bool = False
+    result_bearing_output_roles: list[str] = field(
+        default_factory=lambda: [
+            "differential_expression",
+            "enrichment",
+            "clusters",
+            "marker_genes",
+            "taxonomic_profile",
+            "abundance_summary",
+            "annotation",
+            "segmentation",
+        ]
+    )
+
+
+@dataclass
 class NoveltySettings:
     mode: str = "synthesis"  # synthesis | sequence | off
 
@@ -209,7 +230,7 @@ class AlignmentSettings:
 @dataclass
 class HermesSettings:
     enabled: bool = True
-    base_url: str = "http://127.0.0.1:8000"
+    base_url: str = "http://127.0.0.1:8765"
     inference_path: str = "/v1/inference/function"
     timeout_seconds: int = 90
     temperature: float = 0.1
@@ -402,6 +423,7 @@ class Settings:
     databases: DatabaseSettings = field(default_factory=DatabaseSettings)
     dataset_acquisition: DatasetAcquisitionSettings = field(default_factory=DatasetAcquisitionSettings)
     galaxy_workflow_registry: GalaxyWorkflowRegistrySettings = field(default_factory=GalaxyWorkflowRegistrySettings)
+    galaxy_tool_registry: GalaxyToolRegistrySettings = field(default_factory=GalaxyToolRegistrySettings)
     novelty: NoveltySettings = field(default_factory=NoveltySettings)
     blast: BlastSettings = field(default_factory=BlastSettings)
     diamond: DiamondSettings = field(default_factory=DiamondSettings)
@@ -427,6 +449,7 @@ class Settings:
             databases=DatabaseSettings(**_filter_known_keys(DatabaseSettings, raw.get("databases", {}))),
             dataset_acquisition=DatasetAcquisitionSettings(**_filter_known_keys(DatasetAcquisitionSettings, raw.get("dataset_acquisition", {}))),
             galaxy_workflow_registry=GalaxyWorkflowRegistrySettings(**_filter_known_keys(GalaxyWorkflowRegistrySettings, raw.get("galaxy_workflow_registry", {}))),
+            galaxy_tool_registry=GalaxyToolRegistrySettings(**_filter_known_keys(GalaxyToolRegistrySettings, raw.get("galaxy_tool_registry", {}))),
             novelty=NoveltySettings(**_filter_known_keys(NoveltySettings, raw.get("novelty", {}))),
             blast=BlastSettings(**_filter_known_keys(BlastSettings, raw.get("blast", {}))),
             diamond=DiamondSettings(**_filter_known_keys(DiamondSettings, raw.get("diamond", {}))),
@@ -448,6 +471,7 @@ def settings_to_toml(settings: Settings) -> str:
         "databases": settings.databases.__dict__,
         "dataset_acquisition": settings.dataset_acquisition.__dict__,
         "galaxy_workflow_registry": settings.galaxy_workflow_registry.__dict__,
+        "galaxy_tool_registry": settings.galaxy_tool_registry.__dict__,
         "novelty": settings.novelty.__dict__,
         "blast": settings.blast.__dict__,
         "diamond": settings.diamond.__dict__,

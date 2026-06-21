@@ -285,6 +285,46 @@ def build_tool_registry(pipeline: "AutonomousBioPipeline") -> ToolRegistry:
     )
     registry.register(
         ToolSpec(
+            name="list_galaxy_tools",
+            description="List trusted Galaxy tool registry entries for a server or analysis subtype.",
+            parameters={"analysis_subtype": "str|None", "galaxy_server": "str|None"},
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "analysis_subtype": {"type": ["string", "null"]},
+                    "galaxy_server": {"type": ["string", "null"]},
+                },
+                "additionalProperties": False,
+            },
+            output_schema={"type": "object"},
+            handler=lambda analysis_subtype=None, galaxy_server=None: pipeline.list_galaxy_tools(
+                analysis_subtype=analysis_subtype,
+                galaxy_server=galaxy_server,
+            ),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="validate_galaxy_tool_registry",
+            description="Validate trusted Galaxy tool registry entries against the configured Galaxy server.",
+            parameters={"analysis_subtype": "str|None", "galaxy_server": "str|None"},
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "analysis_subtype": {"type": ["string", "null"]},
+                    "galaxy_server": {"type": ["string", "null"]},
+                },
+                "additionalProperties": False,
+            },
+            output_schema={"type": "object"},
+            handler=lambda analysis_subtype=None, galaxy_server=None: pipeline.validate_galaxy_tool_registry(
+                analysis_subtype=analysis_subtype,
+                galaxy_server=galaxy_server,
+            ),
+        )
+    )
+    registry.register(
+        ToolSpec(
             name="read_source",
             description="Read and summarize a captured research URL.",
             parameters={"url": "str"},

@@ -8,7 +8,7 @@ import json
 
 from bioagent.integrations.alignment import AlignmentUnavailableError
 from bioagent.integrations.blast import BlastPrerequisiteError
-from bioagent.integrations.galaxy import GalaxyIntegrationError, GalaxyWorkflowReviewRequired
+from bioagent.integrations.galaxy import GalaxyIntegrationError, GalaxyToolReviewRequired, GalaxyWorkflowReviewRequired
 from bioagent.integrations.http_client import is_placeholder_email
 from bioagent.export.repo_packager import package_repo_export
 from bioagent.figures.evidence_summary import generate_evidence_summary_figure
@@ -76,6 +76,12 @@ from bioagent.research.intent_contract import (
     required_gates_for_contract,
 )
 from bioagent.research.novelty import assess_novelty, _is_publication_grade_hit
+from bioagent.research.post_run_verification import (
+    build_post_run_verification_plan,
+    collect_inputs_from_context,
+    render_verification_plan_section,
+    write_post_run_verification_outputs,
+)
 from bioagent.research.source_relevance import apply_source_relevance
 from bioagent.research.validators import (
     build_finish_validation_report,
@@ -1251,6 +1257,68 @@ class WorkflowExecutor:
         context.state_store.set_context("analysis_pipeline_summary", summary)
         return {"skipped": False, "mode": "workflow_review_required", "branch": branch, "event_name": "workflow_review_required"}
 
+    def _write_tool_review_required_pipeline_state(
+        self,
+        context: WorkflowContext,
+        branch: str,
+        review_payload: dict[str, object],
+    ) -> dict[str, object]:
+        analysis_dir = Path(context.state_store.ensure_subdir("analysis"))
+        tool_dir = analysis_dir / "galaxy_tools"
+        tool_dir.mkdir(parents=True, exist_ok=True)
+        review_path = tool_dir / "tool_review_required.json"
+        if not review_path.is_file():
+            review_path.write_text(json.dumps(review_payload, indent=2), encoding="utf-8")
+        decision = dict(context.execution_decision or {})
+        decision.update(
+            {
+                "execution_mode": "blocked",
+                "executable": False,
+                "needs_pipeline": True,
+                "branch": branch,
+                "route": decision.get("route") or "galaxy_pipeline",
+                "required_prerequisites": ["Galaxy tool review is required before auto-run."],
+                "blocking_issues": ["tool_review_required"],
+                "result_mode": "tool_review_required",
+                "execution_contract_status": "review_required",
+                "violated_execution_contracts": ["trusted_tool_or_promoted_review"],
+            }
+        )
+        context.execution_decision = decision
+        context.pipeline_decision = decision
+        summary = {
+            "skipped": False,
+            "mode": "tool_review_required",
+            "branch": branch,
+            "route": decision.get("route"),
+            "scientific_goal": decision.get("scientific_goal"),
+            "analysis_subtype": decision.get("analysis_subtype"),
+            "required_prerequisites": decision["required_prerequisites"],
+            "blocking_issues": decision["blocking_issues"],
+            "execution_contract_status": "review_required",
+            "violated_execution_contracts": ["trusted_tool_or_promoted_review"],
+            "tool_review": review_payload,
+        }
+        (analysis_dir / "pipeline_state.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        (analysis_dir / "report.md").write_text(
+            "# Tool Review Required\n\n"
+            f"- Branch: {branch}\n"
+            "- Mode: tool_review_required\n"
+            f"- Promotion command: {review_payload.get('promotion_command', 'not recorded')}\n",
+            encoding="utf-8",
+        )
+        write_execution_artifacts(
+            context.state_store.state.output_dir,
+            execution_decision=decision,
+            capability_status=context.capability_status,
+            galaxy_jobs=context.galaxy_jobs,
+        )
+        context.analysis = summary
+        context.state_store.set_context("pipeline_decision", decision)
+        context.state_store.set_context("execution_decision", decision)
+        context.state_store.set_context("analysis_pipeline_summary", summary)
+        return {"skipped": False, "mode": "tool_review_required", "branch": branch, "event_name": "tool_review_required"}
+
     def _attempt_local_bulk_rnaseq(self, context: WorkflowContext, branch: str, fallback_reason: str) -> dict[str, object] | None:
         analysis_subtype = str((context.execution_decision or {}).get("analysis_subtype") or "")
         if analysis_subtype != "bulk_rnaseq_count_matrix":
@@ -1523,6 +1591,17 @@ class WorkflowExecutor:
             context.execution_decision["blocking_issues"] = ["workflow_review_required"]
             context.execution_decision["result_mode"] = "workflow_review_required"
             return self._write_workflow_review_required_pipeline_state(context, branch, exc.review_payload)
+        except GalaxyToolReviewRequired as exc:
+            fallback = self._attempt_local_bulk_rnaseq(context, branch, "tool_review_required")
+            if fallback is not None:
+                return fallback
+            context.execution_decision = dict(context.execution_decision or {})
+            context.execution_decision["execution_mode"] = "blocked"
+            context.execution_decision["executable"] = False
+            context.execution_decision["required_prerequisites"] = ["Galaxy tool review is required before auto-run."]
+            context.execution_decision["blocking_issues"] = ["tool_review_required"]
+            context.execution_decision["result_mode"] = "tool_review_required"
+            return self._write_tool_review_required_pipeline_state(context, branch, exc.review_payload)
         except GalaxyIntegrationError as exc:
             required_prerequisites = [str(exc)]
             context.execution_decision = dict(context.execution_decision or {})
@@ -1781,6 +1860,14 @@ class WorkflowExecutor:
             sections = _blocked_readiness_sections(context)
         elif context.validation_report is not None:
             sections = [*context.section_drafts, _readiness_and_novelty_section(context, run_status)]
+        verification_plan = None
+        try:
+            verification_plan = build_post_run_verification_plan(collect_inputs_from_context(context))
+            section_md = render_verification_plan_section(verification_plan)
+            if section_md and context.validation_report is not None:
+                sections = [*sections, SectionDraft(section_name="Verification plan", content=section_md)]
+        except Exception:
+            verification_plan = None
         status_banner = _pipeline_status_banner(run_status, context.execution_decision or {})
         outputs = compile_manuscript(
             context.state_store.state.output_dir,
@@ -1856,6 +1943,17 @@ class WorkflowExecutor:
             )
             context.state_store.set_context("evidence_check", evidence_check)
             context.state_store.set_context("novelty_check", context.novelty_check)
+        if verification_plan is None:
+            try:
+                verification_plan = build_post_run_verification_plan(collect_inputs_from_context(context))
+            except Exception:
+                verification_plan = None
+        if verification_plan is not None:
+            try:
+                write_post_run_verification_outputs(context.state_store.state.output_dir, verification_plan)
+                context.state_store.set_context("post_run_verification", verification_plan)
+            except Exception:
+                pass
         context.paper_outputs.update(outputs)
         context.paper_outputs["submission_ready"] = bool(context.validation_report.passed) if context.validation_report else False
         context.paper_outputs["execution_mode"] = str((context.execution_decision or {}).get("execution_mode", "literature_only"))

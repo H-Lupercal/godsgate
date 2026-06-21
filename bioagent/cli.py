@@ -14,6 +14,11 @@ from bioagent.models import to_jsonable
 from bioagent.onboarding import doctor_report, initialize_workspace, quickstart_guide
 from bioagent.pipeline.retrieval import InvalidIdentifierError, OrganismHintRequiredError
 from bioagent.provenance import build_cli_launch_context
+from bioagent.research.post_run_verification import (
+    build_post_run_verification_plan,
+    collect_inputs_from_run_dir,
+    write_post_run_verification_outputs,
+)
 from bioagent.tools.registry import build_tool_registry, configure_default_pipeline
 from bioagent.datasets.blast import blast_dataset_status, bootstrap_blast_database, build_curated_blast_database, list_blast_databases
 from bioagent.datasets.diamond import build_diamond_database, diamond_dataset_status, list_diamond_databases
@@ -27,6 +32,7 @@ KNOWN_COMMANDS = {
     "package-run",
     "inspect-run",
     "validate-run",
+    "verify-run",
     "serve",
     "serve-hermes",
     "init",
@@ -37,6 +43,8 @@ KNOWN_COMMANDS = {
     "show-tools",
     "datasets",
     "galaxy-workflows",
+    "galaxy-tools",
+    "galaxy-sources",
 }
 
 
@@ -84,6 +92,10 @@ def build_parser() -> argparse.ArgumentParser:
     validate_parser.add_argument("run_path", help="Path to an existing run directory or state.json.")
     validate_parser.add_argument("--json", action="store_true", help="Print the result as JSON.")
 
+    verify_parser = subparsers.add_parser("verify-run", help="Generate a post-run verification plan for an existing run directory.")
+    verify_parser.add_argument("run_path", help="Path to an existing run directory or state.json.")
+    verify_parser.add_argument("--json", action="store_true", help="Print the plan as JSON.")
+
     serve_parser = subparsers.add_parser("serve", help="Start the Godsgate research-paper API and frontend.")
     serve_parser.add_argument("--host", default="127.0.0.1")
     serve_parser.add_argument("--port", type=int, default=8080)
@@ -127,9 +139,45 @@ def build_parser() -> argparse.ArgumentParser:
     galaxy_workflows_discover.add_argument("--analysis-subtype", required=True)
     galaxy_workflows_discover.add_argument("--topic", default=None)
     galaxy_workflows_promote = galaxy_workflows_sub.add_parser("promote", help="Promote a discovered workflow candidate into the trusted registry.")
-    galaxy_workflows_promote.add_argument("--candidate-id", required=True)
+    galaxy_workflows_promote.add_argument("--candidate-id", default=None)
+    galaxy_workflows_promote.add_argument("--source-id", default=None)
+    galaxy_workflows_promote.add_argument("--workflow-id", default=None)
     galaxy_workflows_promote.add_argument("--analysis-subtype", required=True)
     galaxy_workflows_promote.add_argument("--registry-id", default=None)
+    galaxy_workflows_promote.add_argument("--validated", action="store_true")
+    galaxy_workflows_promote.add_argument("--evidence", default=None)
+
+    galaxy_tools_parser = subparsers.add_parser("galaxy-tools", help="Inspect and curate the trusted Galaxy tool registry.")
+    _add_runtime_arguments(galaxy_tools_parser, include_agent=False, include_workflow=False)
+    galaxy_tools_sub = galaxy_tools_parser.add_subparsers(dest="galaxy_tools_command")
+    galaxy_tools_list = galaxy_tools_sub.add_parser("list", help="List trusted Galaxy tool registry entries.")
+    galaxy_tools_list.add_argument("--analysis-subtype", default=None)
+    galaxy_tools_validate = galaxy_tools_sub.add_parser("validate", help="Validate tool registry entries against Galaxy tool metadata.")
+    galaxy_tools_validate.add_argument("--analysis-subtype", default=None)
+    galaxy_tools_sources = galaxy_tools_sub.add_parser("sources", help="List the committed trusted-source catalog.")
+    galaxy_tools_sources.add_argument("--kind", choices=["tool", "workflow"], default=None)
+    galaxy_tools_sources.add_argument("--analysis-subtype", default=None)
+    galaxy_tools_promote = galaxy_tools_sub.add_parser("promote", help="Promote a trusted-source tool entry into the tool registry.")
+    galaxy_tools_promote.add_argument("--source-id", required=True)
+    galaxy_tools_promote.add_argument("--analysis-subtype", default=None)
+    galaxy_tools_promote.add_argument("--registry-id", default=None)
+    galaxy_tools_promote.add_argument("--validated", action="store_true")
+    galaxy_tools_promote.add_argument("--evidence", default=None)
+    galaxy_tools_disable = galaxy_tools_sub.add_parser("disable", help="Disable a trusted tool registry entry by registry id.")
+    galaxy_tools_disable.add_argument("--registry-id", required=True)
+
+    galaxy_sources_parser = subparsers.add_parser("galaxy-sources", help="Refresh and apply proposed Galaxy trusted-source catalogs.")
+    _add_runtime_arguments(galaxy_sources_parser, include_agent=False, include_workflow=False)
+    galaxy_sources_sub = galaxy_sources_parser.add_subparsers(dest="galaxy_sources_command")
+    galaxy_sources_list = galaxy_sources_sub.add_parser("list", help="List the committed trusted-source catalog.")
+    galaxy_sources_list.add_argument("--kind", choices=["tool", "workflow"], default=None)
+    galaxy_sources_list.add_argument("--analysis-subtype", default=None)
+    galaxy_sources_refresh = galaxy_sources_sub.add_parser("refresh", help="Online refresh of source refs and content hashes into a proposal file.")
+    galaxy_sources_refresh.add_argument("--source-id", action="append", default=[])
+    galaxy_sources_refresh.add_argument("--ref", default=None)
+    galaxy_sources_refresh.add_argument("--branch", default="main")
+    galaxy_sources_sub.add_parser("diff", help="Diff the committed trusted-source catalog against the proposal.")
+    galaxy_sources_sub.add_parser("apply", help="Apply the proposed trusted-source catalog offline.")
 
     datasets_parser = subparsers.add_parser("datasets", help="Bootstrap and inspect local datasets (BLAST, Pfam).")
     datasets_sub = datasets_parser.add_subparsers(dest="dataset_command")
@@ -296,19 +344,81 @@ def main() -> None:
             print(json.dumps(pipeline.discover_galaxy_workflows(args.analysis_subtype, topic=args.topic, galaxy_server=args.galaxy_server), indent=2))
             return
         if args.galaxy_workflows_command == "promote":
+            if bool(args.candidate_id) == bool(args.source_id):
+                parser.error("galaxy-workflows promote requires exactly one of --candidate-id or --source-id")
             print(
                 json.dumps(
                     pipeline.promote_galaxy_workflow_candidate(
-                        args.candidate_id,
-                        args.analysis_subtype,
+                        candidate_id=args.candidate_id,
+                        analysis_subtype=args.analysis_subtype,
                         galaxy_server=args.galaxy_server,
                         registry_id=args.registry_id,
+                        source_id=args.source_id,
+                        workflow_id=args.workflow_id,
+                        validated=bool(args.validated),
+                        evidence=args.evidence,
                     ),
                     indent=2,
                 )
             )
             return
         parser.error("galaxy-workflows requires a subcommand (list|validate|discover|promote)")
+
+    if args.command == "galaxy-tools":
+        assert pipeline is not None
+        if args.galaxy_tools_command == "list":
+            print(json.dumps(pipeline.list_galaxy_tools(analysis_subtype=args.analysis_subtype, galaxy_server=args.galaxy_server), indent=2))
+            return
+        if args.galaxy_tools_command == "validate":
+            print(json.dumps(pipeline.validate_galaxy_tool_registry(analysis_subtype=args.analysis_subtype, galaxy_server=args.galaxy_server), indent=2))
+            return
+        if args.galaxy_tools_command == "sources":
+            print(json.dumps(pipeline.list_galaxy_trusted_sources(kind=args.kind, analysis_subtype=args.analysis_subtype), indent=2))
+            return
+        if args.galaxy_tools_command == "promote":
+            print(
+                json.dumps(
+                    pipeline.promote_galaxy_tool_candidate(
+                        args.source_id,
+                        analysis_subtype=args.analysis_subtype,
+                        galaxy_server=args.galaxy_server,
+                        registry_id=args.registry_id,
+                        validated=bool(args.validated),
+                        evidence=args.evidence,
+                    ),
+                    indent=2,
+                )
+            )
+            return
+        if args.galaxy_tools_command == "disable":
+            print(json.dumps(pipeline.disable_galaxy_tool(args.registry_id, galaxy_server=args.galaxy_server), indent=2))
+            return
+        parser.error("galaxy-tools requires a subcommand (list|validate|sources|promote|disable)")
+
+    if args.command == "galaxy-sources":
+        assert pipeline is not None
+        if args.galaxy_sources_command == "list":
+            print(json.dumps(pipeline.list_galaxy_trusted_sources(kind=args.kind, analysis_subtype=args.analysis_subtype), indent=2))
+            return
+        if args.galaxy_sources_command == "refresh":
+            print(
+                json.dumps(
+                    pipeline.refresh_galaxy_trusted_sources(
+                        source_ids=args.source_id or None,
+                        ref=args.ref,
+                        branch=args.branch,
+                    ),
+                    indent=2,
+                )
+            )
+            return
+        if args.galaxy_sources_command == "diff":
+            print(json.dumps(pipeline.diff_galaxy_trusted_sources(), indent=2))
+            return
+        if args.galaxy_sources_command == "apply":
+            print(json.dumps(pipeline.apply_galaxy_trusted_sources_proposal(), indent=2))
+            return
+        parser.error("galaxy-sources requires a subcommand (list|refresh|diff|apply)")
 
     if args.command == "package-run":
         result = package_repo_export(args.run_dir, include_repo_export=bool(args.include_repo_export), commands_used=["bioagent package-run"])
@@ -346,6 +456,11 @@ def main() -> None:
             print(json.dumps(to_jsonable(result), indent=2))
             return
         print(json.dumps(result, indent=2))
+        return
+
+    if args.command == "verify-run":
+        result = _verify_run(args.run_path)
+        print(json.dumps(to_jsonable(result), indent=2) if args.json else result["summary"])
         return
 
     if args.command != "run":
@@ -545,7 +660,11 @@ def _normalize_argv(argv: list[str]) -> list[str]:
     if not argv:
         return ["quickstart"]
     if argv[0] == "galaxy-workflows":
-        return _normalize_galaxy_workflows_argv(argv)
+        return _normalize_galaxy_subcommand_argv(argv, "galaxy-workflows", {"list", "validate", "discover", "promote"})
+    if argv[0] == "galaxy-tools":
+        return _normalize_galaxy_subcommand_argv(argv, "galaxy-tools", {"list", "validate", "sources", "promote", "disable"})
+    if argv[0] == "galaxy-sources":
+        return _normalize_galaxy_subcommand_argv(argv, "galaxy-sources", {"list", "refresh", "diff", "apply"})
     if argv[0] in KNOWN_COMMANDS:
         return argv
     if "--show-tools" in argv:
@@ -559,8 +678,7 @@ def _normalize_argv(argv: list[str]) -> list[str]:
     return ["run", *argv]
 
 
-def _normalize_galaxy_workflows_argv(argv: list[str]) -> list[str]:
-    subcommands = {"list", "validate", "discover", "promote"}
+def _normalize_galaxy_subcommand_argv(argv: list[str], command: str, subcommands: set[str]) -> list[str]:
     subcommand_index = next((index for index, item in enumerate(argv[1:], start=1) if item in subcommands), None)
     if subcommand_index is None:
         return argv
@@ -582,12 +700,16 @@ def _normalize_galaxy_workflows_argv(argv: list[str]) -> list[str]:
         remaining_subcommand_args.append(item)
         index += 1
     return [
-        "galaxy-workflows",
+        command,
         *before_subcommand,
         *moved_runtime_args,
         argv[subcommand_index],
         *remaining_subcommand_args,
     ]
+
+
+def _normalize_galaxy_workflows_argv(argv: list[str]) -> list[str]:
+    return _normalize_galaxy_subcommand_argv(argv, "galaxy-workflows", {"list", "validate", "discover", "promote"})
 
 
 def _ensure_config_exists(config_path: str, agent_name: str) -> None:
@@ -723,6 +845,20 @@ def _validate_run(run_path: str) -> dict[str, object]:
         "reproducibility_check": str(run_dir / "quality_checks" / "reproducibility_check.json") if (run_dir / "quality_checks" / "reproducibility_check.json").exists() else None,
         "submission_readiness": str(run_dir / "quality_checks" / "submission_readiness.json") if (run_dir / "quality_checks" / "submission_readiness.json").exists() else None,
     }
+
+
+def _verify_run(run_path: str) -> dict[str, object]:
+    path = Path(run_path)
+    run_dir = path.parent if path.name == "state.json" else path
+    inputs = collect_inputs_from_run_dir(run_dir)
+    plan = build_post_run_verification_plan(inputs)
+    paths = write_post_run_verification_outputs(run_dir, plan)
+    summary = (
+        f"Wrote {paths['plan_md']} ({plan['current_status']}; "
+        f"{len(list(plan['feasible_next_checks']))} feasible, "
+        f"{len(list(plan['blocked_checks']))} blocked checks)."
+    )
+    return {"run_dir": str(run_dir), "plan": plan, "artifacts": paths, "summary": summary}
 
 
 if __name__ == "__main__":

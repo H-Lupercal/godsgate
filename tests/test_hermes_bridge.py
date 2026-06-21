@@ -150,7 +150,7 @@ class HermesBridgeTests(unittest.TestCase):
             config_path.write_text(
                 "[hermes]\n"
                 "enabled = true\n"
-                "base_url = \"http://127.0.0.1:8000\"\n"
+                "base_url = \"http://127.0.0.1:8765\"\n"
                 "auth_token = \"\"\n",
                 encoding="utf-8",
             )
@@ -168,7 +168,7 @@ class HermesBridgeTests(unittest.TestCase):
 
     def test_non_loopback_serve_requires_auth_token(self) -> None:
         with patch("bioagent.agent.hermes_bridge.Settings.load") as load:
-            load.return_value = SimpleNamespace(hermes=HermesSettings(base_url="http://0.0.0.0:8000", auth_token=""))
+            load.return_value = SimpleNamespace(hermes=HermesSettings(base_url="http://0.0.0.0:8765", auth_token=""))
             with self.assertRaises(SystemExit) as raised:
                 serve_hermes_main(["--host", "0.0.0.0", "--config", "configs/system.toml"])
 

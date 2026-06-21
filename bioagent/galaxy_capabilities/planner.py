@@ -18,7 +18,7 @@ def plan_galaxy_execution(
 ) -> GalaxyExecutionPlan:
     policy = dict(policy or {})
     if analysis_subtype not in SUPPORTED_TOOL_TEMPLATES:
-        workflow_plan = _plan_workflow(contract, candidates, workflow_resolution)
+        workflow_plan = _plan_workflow(contract, candidates, workflow_resolution, policy)
         if workflow_plan.auto_run_eligible or workflow_plan.review_required:
             return workflow_plan
         return GalaxyExecutionPlan(
@@ -27,12 +27,12 @@ def plan_galaxy_execution(
             blocking_issues=["unsupported_analysis_subtype"],
         )
 
-    workflow_plan = _plan_workflow(contract, candidates, workflow_resolution)
+    workflow_plan = _plan_workflow(contract, candidates, workflow_resolution, policy)
     if workflow_plan.auto_run_eligible:
         return workflow_plan
 
     if bool(policy.get("allow_high_confidence_tools", True)):
-        tool_plan = _plan_supported_tool(analysis_subtype, contract, candidates)
+        tool_plan = _plan_supported_tool(analysis_subtype, contract, candidates, policy)
         if tool_plan.auto_run_eligible:
             return tool_plan
         if tool_plan.review_required:
@@ -64,6 +64,7 @@ def _plan_workflow(
     contract: dict[str, Any],
     candidates: list[GalaxyCapabilityCandidate],
     workflow_resolution: dict[str, Any] | None,
+    policy: dict[str, Any],
 ) -> GalaxyExecutionPlan:
     resolution = dict(workflow_resolution or {})
     if resolution:
@@ -82,6 +83,20 @@ def _plan_workflow(
         if not _has_required_bindings(contract, input_mapping):
             continue
         if selection_mode == "registry_trusted" or candidate.source == "registry":
+            output_expectations = dict(metadata.get("output_role_mapping", {}) or {})
+            trust_tier = str(metadata.get("trust_tier") or "").strip()
+            if _validation_required_for_outputs(output_expectations, trust_tier, policy):
+                return GalaxyExecutionPlan(
+                    execution_kind="workflow_review_required",
+                    capability_id=candidate.capability_id,
+                    confidence=float(metadata.get("workflow_selection_confidence", metadata.get("confidence", 1.0)) or 1.0),
+                    reason="Trusted workflow is provenance-backed but produces result-bearing outputs; record a successful run to reach trusted_validated, or set require_validation_for_result_roles=false.",
+                    input_bindings=input_mapping,
+                    output_expectations=output_expectations,
+                    review_required=True,
+                    blocking_issues=["workflow_validation_required"],
+                    metadata={"workflow_resolution": metadata, "candidate": candidate.to_dict()},
+                )
             return GalaxyExecutionPlan(
                 execution_kind="workflow",
                 capability_id=candidate.capability_id,
@@ -89,7 +104,7 @@ def _plan_workflow(
                 reason=str(metadata.get("workflow_selection_reason") or "Trusted Galaxy workflow matched the input contract."),
                 input_bindings=input_mapping,
                 parameter_bindings=dict(metadata.get("parameters", {}) or {}),
-                output_expectations=dict(metadata.get("output_role_mapping", {}) or {}),
+                output_expectations=output_expectations,
                 auto_run_eligible=True,
                 metadata={"workflow_resolution": metadata, "candidate": candidate.to_dict()},
             )
@@ -122,10 +137,20 @@ def _plan_workflow(
     return GalaxyExecutionPlan(execution_kind="blocked", reason="No workflow candidate had complete safe bindings.", blocking_issues=["no_viable_workflow"])
 
 
+def _validation_required_for_outputs(output_expectations: dict[str, Any], trust_tier: str, policy: dict[str, Any]) -> bool:
+    if not bool(policy.get("require_validation_for_result_roles")):
+        return False
+    if trust_tier == "validated":
+        return False
+    result_roles = {str(role) for role in list(policy.get("result_bearing_output_roles", []) or [])}
+    return bool(set(output_expectations.keys()) & result_roles)
+
+
 def _plan_supported_tool(
     analysis_subtype: str,
     contract: dict[str, Any],
     candidates: list[GalaxyCapabilityCandidate],
+    policy: dict[str, Any],
 ) -> GalaxyExecutionPlan:
     for candidate in candidates:
         if candidate.capability_type != "tool" or not candidate.runnable:
@@ -134,11 +159,11 @@ def _plan_supported_tool(
         if tool_key not in SUPPORTED_TOOL_TEMPLATES.get(analysis_subtype, set()):
             continue
         if tool_key == "deseq2":
-            return _plan_deseq2_tool(contract, candidate)
+            return _plan_deseq2_tool(contract, candidate, policy)
     return GalaxyExecutionPlan(execution_kind="blocked", reason="No supported Galaxy tool template matched.", blocking_issues=["no_supported_tool_template"])
 
 
-def _plan_deseq2_tool(contract: dict[str, Any], candidate: GalaxyCapabilityCandidate) -> GalaxyExecutionPlan:
+def _plan_deseq2_tool(contract: dict[str, Any], candidate: GalaxyCapabilityCandidate, policy: dict[str, Any]) -> GalaxyExecutionPlan:
     input_files = dict(contract.get("input_files", {}) or {})
     if "count_matrix" not in input_files or "sample_sheet" not in input_files:
         return GalaxyExecutionPlan(
@@ -147,28 +172,60 @@ def _plan_deseq2_tool(contract: dict[str, Any], candidate: GalaxyCapabilityCandi
             reason="DESeq2 execution requires count_matrix and sample_sheet inputs.",
             blocking_issues=["incomplete_input_binding"],
         )
-    tool_inputs = dict(candidate.tool_inputs or {})
-    count_input = _find_tool_input(tool_inputs, ("count_matrix", "counts", "count table", "count_table"))
-    sample_input = _find_tool_input(tool_inputs, ("sample_sheet", "samples", "sample table", "sample_table", "factor"))
-    if not count_input or not sample_input:
+    trust_tier = str(candidate.metadata.get("trust_tier") or "").strip()
+    is_trusted = candidate.source == "tool_registry" and trust_tier in {"provenance", "validated"}
+    if not is_trusted:
         return GalaxyExecutionPlan(
             execution_kind="tool_review_required",
             capability_id=candidate.capability_id,
-            reason="DESeq2 was plausible, but tool input metadata did not expose count matrix and sample sheet bindings.",
+            reason="Discovered DESeq2 Galaxy tool is not in the trusted tool registry; promote it before auto-run.",
             review_required=True,
             blocking_issues=["tool_review_required"],
             metadata={"candidate": candidate.to_dict()},
         )
+    if bool(policy.get("require_validation_for_result_roles")) and trust_tier != "validated":
+        result_roles = {str(role) for role in list(policy.get("result_bearing_output_roles", []) or [])}
+        if {"differential_expression"} & result_roles:
+            return GalaxyExecutionPlan(
+                execution_kind="tool_review_required",
+                capability_id=candidate.capability_id,
+                reason="DESeq2 is provenance-trusted but produces result-bearing outputs; record a successful run to reach trusted_validated, or set require_validation_for_result_roles=false.",
+                review_required=True,
+                blocking_issues=["tool_validation_required"],
+                metadata={"candidate": candidate.to_dict()},
+            )
+    registry_input_map = dict(candidate.metadata.get("input_role_mapping", {}) or {})
+    input_bindings = {
+        role: str(registry_input_map.get(role, role)).strip() or role
+        for role in ("count_matrix", "sample_sheet")
+    }
+    binding_drift: list[str] = []
+    tool_inputs = dict(candidate.tool_inputs or {})
+    if tool_inputs:
+        for role, remote_name in input_bindings.items():
+            if not _find_tool_input(tool_inputs, (remote_name,)):
+                binding_drift.append(role)
+    output_expectations = dict(candidate.metadata.get("output_role_mapping", {}) or {"differential_expression": "differential_expression"})
+    parameter_bindings = {**_deseq2_parameters(contract), **dict(candidate.metadata.get("parameters", {}) or {})}
+    parameter_bindings.update(_deseq2_parameters(contract))
     return GalaxyExecutionPlan(
         execution_kind="tool",
         capability_id=candidate.capability_id,
         confidence=0.9,
         reason="Supported DESeq2 count-matrix template matched complete runtime inputs.",
-        input_bindings={"count_matrix": count_input, "sample_sheet": sample_input},
-        parameter_bindings=_deseq2_parameters(contract),
-        output_expectations={"differential_expression": "differential_expression"},
+        input_bindings=input_bindings,
+        parameter_bindings=parameter_bindings,
+        output_expectations=output_expectations,
         auto_run_eligible=True,
-        metadata={"candidate": candidate.to_dict(), "tool_template": "deseq2"},
+        metadata={
+            "candidate": candidate.to_dict(),
+            "tool_template": "deseq2",
+            "trust_tier": trust_tier,
+            "registry_id": candidate.metadata.get("registry_id"),
+            "source_id": candidate.metadata.get("source_id"),
+            "version_drift": bool(candidate.metadata.get("version_drift")),
+            "binding_drift": binding_drift,
+        },
     )
 
 

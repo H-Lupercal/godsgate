@@ -207,6 +207,47 @@ class WorkflowSelectorTests(unittest.TestCase):
         self.assertEqual(result["selected_candidate"]["registry_id"], "trusted_bulk")
         self.assertEqual(result["inputs_by"], "step_id")
 
+    def test_selector_accepts_tiered_trusted_registry_entry_and_reports_trust_tier(self) -> None:
+        hermes = HermesInferenceClient(HermesSettings(enabled=True))
+        hermes.readiness_probe = lambda: {"ok": True}  # type: ignore[method-assign]
+        hermes.select_workflow = lambda **kwargs: None  # type: ignore[method-assign]
+        hermes.match_workflow_inputs = lambda **kwargs: None  # type: ignore[method-assign]
+        hermes.interpret_workflow_outputs = lambda **kwargs: None  # type: ignore[method-assign]
+
+        result = select_galaxy_workflow(
+            topic="bulk RNA-seq differential expression",
+            server_name="base",
+            scientific_goal="general_genomics",
+            workflow_mapping={"workflow_id": "", "minimum_selection_confidence": 0.7},
+            contract={
+                "analysis_subtype": "bulk_rnaseq_count_matrix",
+                "scientific_goal": "general_genomics",
+                "input_files": {"count_matrix": "/tmp/counts.tsv", "sample_sheet": "/tmp/samples.tsv"},
+                "expected_output_roles": ["differential_expression"],
+            },
+            discovered_candidates=[],
+            registry_entries=[
+                {
+                    "registry_id": "trusted_bulk",
+                    "workflow_id": "trusted-wf",
+                    "server_name": "base",
+                    "status": "trusted_provenance",
+                    "trust_tier": "provenance",
+                    "source_type": "account",
+                    "analysis_subtypes": ["bulk_rnaseq_count_matrix"],
+                    "input_role_mapping": {"count_matrix": "0", "sample_sheet": "1"},
+                    "output_role_mapping": {"differential_expression": "de_results"},
+                    "inputs_by": "step_id",
+                }
+            ],
+            hermes=hermes,
+        )
+
+        self.assertEqual(result["selection_mode"], "registry_trusted")
+        self.assertEqual(result["selected_workflow_id"], "trusted-wf")
+        self.assertEqual(result["trust_tier"], "provenance")
+        self.assertEqual(result["selected_candidate"]["trust_tier"], "provenance")
+
     def test_selector_returns_review_required_for_plausible_untrusted_candidate(self) -> None:
         hermes = HermesInferenceClient(HermesSettings(enabled=True))
         hermes.readiness_probe = lambda: {"ok": False}  # type: ignore[method-assign]

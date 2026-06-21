@@ -21,7 +21,7 @@ class AgentManifestTests(unittest.TestCase):
         prompt_file = Path("prompts/hermes_system_prompt.txt").read_text(encoding="utf-8")
         for prompt_text in (hermes_prompt, prompt_file):
             self.assertIn("Before anything else, when Godsgate is run", prompt_text)
-            self.assertIn("make Hermes available at http://127.0.0.1:8000", prompt_text)
+            self.assertIn("make Hermes available at http://127.0.0.1:8765", prompt_text)
             self.assertIn("/v1/inference/function", prompt_text)
             self.assertIn("novelty_required defaults false", prompt_text)
             self.assertIn("Preprint, paper, manuscript, or research-paper format requests are not novelty opt-ins", prompt_text)
@@ -33,6 +33,8 @@ class AgentManifestTests(unittest.TestCase):
         self.assertIn("discover_galaxy_capabilities", tool_names)
         self.assertIn("plan_galaxy_execution", tool_names)
         self.assertIn("validate_galaxy_capability_plan", tool_names)
+        self.assertIn("list_galaxy_tools", tool_names)
+        self.assertIn("validate_galaxy_tool_registry", tool_names)
 
 
 if __name__ == "__main__":

@@ -143,7 +143,7 @@ class OnboardingTests(unittest.TestCase):
             args = parser.parse_args(["run", "TP53"])
 
             self.assertEqual(settings.pipeline.default_agent, "hermes")
-            self.assertEqual(settings.hermes.base_url, "http://127.0.0.1:8000")
+            self.assertEqual(settings.hermes.base_url, "http://127.0.0.1:8765")
             self.assertFalse(settings.databases.seed_fallback)
             self.assertTrue(settings.alignment.enabled)
             self.assertEqual(settings.galaxy.base_url, "https://usegalaxy.org")

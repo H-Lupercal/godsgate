@@ -8,7 +8,8 @@ import tomllib
 
 
 VALID_SOURCES = {"account", "published", "imported"}
-VALID_STATUSES = {"trusted", "candidate", "disabled"}
+VALID_STATUSES = {"trusted_validated", "trusted_provenance", "trusted", "candidate", "disabled"}
+TRUSTED_WORKFLOW_STATUSES = {"trusted", "trusted_provenance", "trusted_validated"}
 VALID_INPUTS_BY = {"step_id", "step_index", "name"}
 
 
@@ -28,6 +29,8 @@ class GalaxyWorkflowRegistryEntry:
     last_verified_ok: bool = False
     last_verification: str = ""
     provenance: dict[str, Any] = field(default_factory=dict)
+    source_id: str = ""
+    validation: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, registry_id: str, payload: dict[str, Any]) -> "GalaxyWorkflowRegistryEntry":
@@ -45,12 +48,26 @@ class GalaxyWorkflowRegistryEntry:
             description=str(payload.get("description") or "").strip(),
             last_verified_ok=bool(payload.get("last_verified_ok", False)),
             last_verification=str(payload.get("last_verification") or "").strip(),
-            provenance=dict(payload.get("provenance") or {}) if isinstance(payload.get("provenance"), dict) else {},
+            provenance=_plain_dict(payload.get("provenance")),
+            source_id=str(payload.get("source_id") or "").strip(),
+            validation=_plain_dict(payload.get("validation")),
         )
 
     @property
     def trusted(self) -> bool:
-        return self.status == "trusted" and self.has_valid_workflow_id()
+        return self.status in TRUSTED_WORKFLOW_STATUSES and self.has_valid_workflow_id()
+
+    @property
+    def validated(self) -> bool:
+        return self.status == "trusted_validated" and self.has_valid_workflow_id()
+
+    @property
+    def trust_tier(self) -> str:
+        if self.status == "trusted_validated":
+            return "validated"
+        if self.status in {"trusted", "trusted_provenance"}:
+            return "provenance"
+        return ""
 
     @property
     def enabled(self) -> bool:
@@ -78,6 +95,8 @@ class GalaxyWorkflowRegistryEntry:
             "last_verified_ok": bool(self.last_verified_ok),
             "last_verification": self.last_verification,
             "provenance": dict(self.provenance),
+            "source_id": self.source_id,
+            "validation": dict(self.validation),
         }
 
     def to_selector_candidate(self) -> dict[str, Any]:
@@ -92,6 +111,8 @@ class GalaxyWorkflowRegistryEntry:
             "source": self.source_type,
             "source_type": self.source_type,
             "status": self.status,
+            "trust_tier": self.trust_tier,
+            "source_id": self.source_id,
             "analysis_subtypes": list(self.analysis_subtypes),
             "input_role_mapping": dict(self.input_roles),
             "output_role_mapping": dict(self.output_roles),
@@ -183,7 +204,7 @@ class GalaxyWorkflowRegistry:
             server_name=str(server_name or "base").strip() or "base",
             workflow_id=workflow_id,
             source_type=source_type,
-            status="trusted",
+            status="trusted_provenance",
             analysis_subtypes=[str(analysis_subtype).strip()],
             inputs_by=_normalize_choice(candidate.get("inputs_by"), VALID_INPUTS_BY, default="step_id"),
             input_roles=input_roles,
@@ -196,6 +217,54 @@ class GalaxyWorkflowRegistry:
                 "published": bool(candidate.get("published")),
                 "importable": bool(candidate.get("importable")),
             },
+        )
+        return self.add_entry(entry)
+
+    def promote_from_source(
+        self,
+        source: Any,
+        *,
+        workflow_id: str,
+        server_name: str = "base",
+        registry_id: str | None = None,
+        status: str = "trusted_provenance",
+        validation: dict[str, Any] | None = None,
+        analysis_subtype: str | None = None,
+    ) -> GalaxyWorkflowRegistryEntry:
+        if status not in {"trusted_provenance", "trusted_validated"}:
+            raise ValueError("Galaxy workflow promotion status must be trusted_provenance or trusted_validated.")
+        if getattr(source, "kind", "") != "workflow":
+            raise ValueError("Trusted source is not a Galaxy workflow entry.")
+        bound_workflow_id = str(workflow_id or "").strip()
+        if not bound_workflow_id:
+            raise ValueError("A server-bound workflow_id is required to promote a trusted workflow source.")
+        candidate_id = registry_id or _safe_identifier(str(getattr(source, "source_id", "")))
+        source_subtypes = list(getattr(source, "analysis_subtypes", []) or [])
+        entry = GalaxyWorkflowRegistryEntry(
+            registry_id=_dedupe_registry_id(candidate_id, {item.registry_id for item in self.entries}),
+            server_name=str(server_name or "base").strip() or "base",
+            workflow_id=bound_workflow_id,
+            source_type="account",
+            status=status,
+            analysis_subtypes=[str(analysis_subtype).strip()] if analysis_subtype else source_subtypes,
+            inputs_by=_normalize_choice(getattr(source, "inputs_by", None), VALID_INPUTS_BY, default="step_id"),
+            input_roles=dict(getattr(source, "input_roles", {}) or {}),
+            output_roles=dict(getattr(source, "output_roles", {}) or {}),
+            selection_keywords=list(getattr(source, "selection_keywords", []) or []),
+            description=str(getattr(source, "description", "") or getattr(source, "source_id", "") or bound_workflow_id).strip(),
+            source_id=str(getattr(source, "source_id", "") or "").strip(),
+            provenance={
+                "provider": str(getattr(source, "provider", "") or ""),
+                "source_repo": str(getattr(source, "source_repo", "") or ""),
+                "source_path": str(getattr(source, "source_path", "") or ""),
+                "source_ref": str(getattr(source, "source_ref", "") or ""),
+                "source_url": str(getattr(source, "source_url", "") or ""),
+                "content_sha256": str(getattr(source, "content_sha256", "") or ""),
+                "content_pinned": bool(getattr(source, "content_pinned", False)),
+                "workflow_trs_id": str(getattr(source, "workflow_trs_id", "") or ""),
+                "promoted_from_source": str(getattr(source, "source_id", "") or ""),
+            },
+            validation=dict(validation or {}),
         )
         return self.add_entry(entry)
 
@@ -233,7 +302,7 @@ class GalaxyWorkflowRegistry:
                     server_name=server_name,
                     workflow_id=workflow_id,
                     source_type="account",
-                    status="trusted",
+                    status="trusted_provenance",
                     analysis_subtypes=[str(analysis_subtype)],
                     inputs_by=str(mapping.get("inputs_by") or "step_id"),
                     input_roles=_string_dict(mapping.get("input_roles")),
@@ -248,7 +317,7 @@ class GalaxyWorkflowRegistry:
 
 def validate_registry_entry(entry: GalaxyWorkflowRegistryEntry, *, client: Any | None = None) -> dict[str, Any]:
     issues: list[str] = []
-    details: dict[str, Any] = {}
+    details: dict[str, Any] = {"trust_tier": entry.trust_tier}
     if not entry.has_valid_workflow_id():
         issues.append("invalid_or_placeholder_workflow_id")
     if entry.status == "disabled":
@@ -366,6 +435,10 @@ def _string_dict(value: object) -> dict[str, str]:
     if not isinstance(value, dict):
         return {}
     return {str(key).strip(): str(item).strip() for key, item in value.items() if str(key).strip() and str(item).strip()}
+
+
+def _plain_dict(value: object) -> dict[str, Any]:
+    return dict(value or {}) if isinstance(value, dict) else {}
 
 
 def _toml_value(value: object) -> str:

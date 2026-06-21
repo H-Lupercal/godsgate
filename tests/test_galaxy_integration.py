@@ -9,8 +9,10 @@ from unittest.mock import patch
 
 from bioagent.config import GalaxyServerSettings, GalaxySettings, Settings
 from bioagent.controller import AutonomousBioPipeline
+from bioagent.galaxy_tools import GalaxyToolRegistry, GalaxyToolRegistryEntry
 from bioagent.integrations.galaxy import GalaxyJobHandle
 from bioagent.integrations.galaxy import GalaxyClient, GalaxyIntegrationError, GalaxyService
+from bioagent.integrations.galaxy import GalaxyToolReviewRequired
 
 
 class GalaxyIntegrationTests(unittest.TestCase):
@@ -117,6 +119,22 @@ class GalaxyIntegrationTests(unittest.TestCase):
             settings.galaxy_servers["base"].enabled = True
             settings.galaxy_servers["base"].api_key = "token"
             pipeline = AutonomousBioPipeline(settings)
+            pipeline.tool_registry = GalaxyToolRegistry(
+                root / "galaxy_tools.toml",
+                entries=[
+                    GalaxyToolRegistryEntry(
+                        registry_id="iuc_deseq2",
+                        server_name="base",
+                        tool_id="toolshed.g2.bx.psu.edu/repos/iuc/deseq2/deseq2/2.11.40.8",
+                        tool_version="2.11.40.8",
+                        status="trusted_provenance",
+                        analysis_subtypes=["bulk_rnaseq_count_matrix"],
+                        input_roles={"count_matrix": "count_matrix", "sample_sheet": "sample_sheet"},
+                        output_roles={"differential_expression": "differential_expression"},
+                        source_id="iuc_deseq2",
+                    )
+                ],
+            )
 
             class _FakeClient:
                 def __init__(self) -> None:
@@ -189,6 +207,65 @@ class GalaxyIntegrationTests(unittest.TestCase):
             self.assertEqual(result["capability_plan"]["execution_kind"], "tool")
             self.assertEqual(fake_client.submitted_tool["input_bindings"], {"count_matrix": "count_matrix", "sample_sheet": "sample_sheet"})
             self.assertTrue((root / "analysis" / "galaxy_capabilities" / "selected_plan.json").is_file())
+
+    def test_dynamic_galaxy_analysis_blocks_discovered_untrusted_tool(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            root = Path(tempdir)
+            count_matrix = root / "counts.tsv"
+            sample_sheet = root / "samples.tsv"
+            count_matrix.write_text("gene_id\tcontrol_1\tstress_1\nGeneA\t10\t20\n", encoding="utf-8")
+            sample_sheet.write_text("sample_id\tcondition\ncontrol_1\tcontrol\nstress_1\tstress\n", encoding="utf-8")
+            settings = Settings()
+            settings.pipeline.output_root = tempdir
+            settings.galaxy_servers["base"].enabled = True
+            settings.galaxy_servers["base"].api_key = "token"
+            pipeline = AutonomousBioPipeline(settings)
+            pipeline.tool_registry = GalaxyToolRegistry(root / "galaxy_tools.toml")
+
+            class _FakeClient:
+                def __init__(self) -> None:
+                    self.settings = settings.galaxy_servers["base"]
+
+                def discover_workflow_candidates(self, analysis_type: str) -> list[dict[str, object]]:
+                    return []
+
+                def discover_tool_candidates(self, analysis_type: str) -> list[dict[str, object]]:
+                    return [
+                        {
+                            "id": "toolshed.g2.bx.psu.edu/repos/iuc/deseq2/deseq2/2.11.40.8",
+                            "name": "DESeq2",
+                            "section": "RNA Analysis",
+                            "description": "Differential expression from count matrix",
+                            "inputs": {},
+                        }
+                    ]
+
+                def workflow_exists(self, workflow_id: str) -> bool:
+                    return False
+
+                def show_workflow(self, workflow_id: str) -> dict[str, object]:
+                    return {}
+
+            contract = {
+                "analysis_subtype": "bulk_rnaseq_count_matrix",
+                "scientific_goal": "general_genomics",
+                "input_files": {"count_matrix": str(count_matrix), "sample_sheet": str(sample_sheet)},
+                "contrasts": [{"condition_a": "control", "condition_b": "stress", "name": "stress_vs_control"}],
+                "expected_output_roles": ["differential_expression"],
+            }
+
+            with patch.object(pipeline.galaxy, "client_for", return_value=("base", _FakeClient())):
+                with self.assertRaises(GalaxyToolReviewRequired):
+                    pipeline.run_dynamic_galaxy_analysis(
+                        topic="bulk RNA-seq differential expression",
+                        contract=contract,
+                        output_dir=str(root / "analysis" / "galaxy"),
+                        history_name="godsgate-test",
+                    )
+
+            self.assertTrue((root / "analysis" / "galaxy_tools" / "tool_review_required.json").is_file())
+            review = json.loads((root / "analysis" / "galaxy_tools" / "tool_review_required.json").read_text(encoding="utf-8"))
+            self.assertIn("galaxy-tools promote", review["promotion_command"])
 
     def test_service_rejects_non_base_requested_profile(self) -> None:
         settings = Settings()

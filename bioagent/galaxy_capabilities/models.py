@@ -64,13 +64,14 @@ class GalaxyCapabilityCandidate:
         section: str = "",
         description: str = "",
         inputs: dict[str, Any] | None = None,
+        source: str = "galaxy_tool",
         metadata: dict[str, Any] | None = None,
     ) -> "GalaxyCapabilityCandidate":
         return cls(
             capability_type="tool",
             capability_id=str(tool_id).strip(),
             name=str(name).strip(),
-            source="galaxy_tool",
+            source=str(source).strip() or "galaxy_tool",
             section=str(section).strip(),
             description=str(description).strip(),
             tool_inputs=dict(inputs or {}),

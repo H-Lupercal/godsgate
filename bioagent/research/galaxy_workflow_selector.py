@@ -233,7 +233,7 @@ def _select_registry_entry(
         workflow_id = str(entry.get("workflow_id") or entry.get("id") or entry.get("candidate_id") or "").strip()
         analysis_subtypes = [str(item).strip() for item in list(entry.get("analysis_subtypes", []) or []) if str(item).strip()]
         status = str(entry.get("status") or "").strip().lower()
-        if status != "trusted":
+        if status not in {"trusted", "trusted_provenance", "trusted_validated"}:
             continue
         if is_placeholder_workflow_id(workflow_id, analysis_subtypes or [analysis_subtype]):
             continue
@@ -271,6 +271,10 @@ def _select_registry_entry(
     if float(selected["score"]) < minimum_confidence:
         return None
     entry = dict(selected["entry"])
+    status = str(entry.get("status") or "trusted").strip().lower()
+    trust_tier = str(entry.get("trust_tier") or "").strip().lower()
+    if not trust_tier:
+        trust_tier = "validated" if status == "trusted_validated" else "provenance"
     selected_candidate = {
         "registry_id": str(entry.get("registry_id") or ""),
         "candidate_id": selected["workflow_id"],
@@ -279,7 +283,9 @@ def _select_registry_entry(
         "annotation": selected["annotation"],
         "source": str(entry.get("source_type") or entry.get("source") or "account"),
         "source_type": str(entry.get("source_type") or entry.get("source") or "account"),
-        "status": "trusted",
+        "status": status,
+        "trust_tier": trust_tier,
+        "source_id": str(entry.get("source_id") or ""),
         "analysis_subtypes": list(entry.get("analysis_subtypes", []) or []),
         "input_role_mapping": dict(selected["input_mapping"]),
         "output_role_mapping": dict(selected["output_mapping"]),
@@ -299,6 +305,7 @@ def _select_registry_entry(
         "input_role_mapping": dict(selected["input_mapping"]),
         "output_role_mapping": dict(selected["output_mapping"]),
         "inputs_by": str(entry.get("inputs_by") or "step_id"),
+        "trust_tier": trust_tier,
         "hermes_selection": None,
     }
 

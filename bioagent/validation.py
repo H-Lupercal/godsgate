@@ -5,6 +5,8 @@ import shutil
 
 from bioagent.agent.hermes_inference import HermesInferenceClient
 from bioagent.config import Settings
+from bioagent.galaxy_capabilities.planner import SUPPORTED_TOOL_TEMPLATES
+from bioagent.galaxy_tools import GalaxyToolRegistry
 from bioagent.galaxy_workflows import GalaxyWorkflowRegistry, is_placeholder_workflow_id
 from bioagent.integrations.http_client import (
     NCBI_MIN_INTERVAL_SECONDS,
@@ -30,7 +32,7 @@ def validate_environment(settings: Settings, workflow_path: str | Path | None = 
     checks.append(_check_hermes_inference(settings))
     checks.append(_check_pandoc())
     checks.extend(_check_galaxy(settings))
-    checks.extend(_check_galaxy_trusted_workflows(settings))
+    checks.extend(_check_galaxy_trusted_execution(settings))
     if workflow_path is not None:
         checks.append(_check_workflow_file(workflow_path))
 
@@ -397,17 +399,20 @@ def _check_galaxy(settings: Settings) -> list[EnvironmentCheck]:
             probe = client.readiness_probe()
             catalog_probe = client.workflow_catalog_probe()
             discovery = _classify_galaxy_probe(probe, catalog_probe)
+            status = _galaxy_check_status(server_settings.enabled, discovery)
             checks.append(
                 EnvironmentCheck(
                     name=f"galaxy.{server_name}",
-                    status="ok" if probe["ok"] else ("skipped" if not server_settings.enabled else "warning"),
+                    status=status,
                     required=False,
-                    detail=str(probe["detail"]) + (f" {catalog_probe['detail']}" if probe["ok"] else ""),
+                    detail=_galaxy_check_detail(probe, catalog_probe, discovery),
                     metadata={
                         "server_name": server_name,
                         "url": server_settings.url,
                         "domains": list(server_settings.domains),
                         "dynamic_workflow_discovery": bool(server_settings.dynamic_workflow_discovery),
+                        "service_reachable": bool(discovery.get("reachable")),
+                        "authenticated": bool(discovery.get("auth_ok")),
                         "workflow_catalog_ok": bool(catalog_probe.get("ok")),
                         "workflow_count": int(catalog_probe.get("workflow_count", 0) or 0),
                         "account_workflow_count": int(catalog_probe.get("account_workflow_count", 0) or 0),
@@ -421,55 +426,107 @@ def _check_galaxy(settings: Settings) -> list[EnvironmentCheck]:
             )
         return checks
     probe = GalaxyClient(settings.galaxy, server_name="legacy").readiness_probe()
-    catalog_probe: dict[str, object] = {}
+    catalog_probe = GalaxyClient(settings.galaxy, server_name="legacy").workflow_catalog_probe() if probe.get("ok") else {}
+    discovery = _classify_galaxy_probe(probe, catalog_probe)
     checks.append(
         EnvironmentCheck(
             name="galaxy",
-            status="ok" if probe["ok"] else ("skipped" if not settings.galaxy.enabled else "warning"),
+            status=_galaxy_check_status(settings.galaxy.enabled, discovery),
             required=False,
-            detail=str(probe["detail"]),
-            metadata={"discovery": _classify_galaxy_probe(probe, catalog_probe)},
+            detail=_galaxy_check_detail(probe, catalog_probe, discovery),
+            metadata={
+                "service_reachable": bool(discovery.get("reachable")),
+                "authenticated": bool(discovery.get("auth_ok")),
+                "discovery": discovery,
+            },
         )
     )
     return checks
 
 
-def _check_galaxy_trusted_workflows(settings: Settings) -> list[EnvironmentCheck]:
-    """Warn when enabled Galaxy servers have mapped analysis subtypes but no trusted workflow."""
+def _galaxy_check_status(enabled: bool, discovery: dict[str, object]) -> str:
+    if not enabled:
+        return "skipped"
+    if discovery.get("reachable") and discovery.get("auth_ok") and discovery.get("catalog_ok"):
+        return "ok"
+    return "warning"
+
+
+def _galaxy_check_detail(probe: dict[str, object], catalog_probe: dict[str, object], discovery: dict[str, object]) -> str:
+    category = str(discovery.get("failure_category") or "")
+    if category == "auth":
+        return "Galaxy endpoint responded but authentication failed (HTTP 401/403); no Galaxy work is possible until a valid API key is configured."
+    if not discovery.get("reachable"):
+        return str(probe.get("detail") or discovery.get("failure_detail") or "Galaxy API probe failed.")
+    if discovery.get("empty_catalog"):
+        return str(catalog_probe.get("detail") or "Workflow catalog contains 0 workflows.")
+    if category in {"catalog", "http"}:
+        return str(catalog_probe.get("detail") or discovery.get("failure_detail") or "Workflow catalog probe failed.")
+    return " ".join(str(item) for item in (probe.get("detail"), catalog_probe.get("detail")) if item).strip()
+
+
+def _check_galaxy_trusted_execution(settings: Settings) -> list[EnvironmentCheck]:
+    """Warn when enabled Galaxy servers lack trusted workflow or tool coverage."""
 
     if not any(server.enabled for server in settings.galaxy_servers.values()) and not settings.galaxy.enabled:
         return [
             EnvironmentCheck(
-                name="galaxy.trusted_workflows",
+                name="galaxy.trusted_execution",
                 status="skipped",
                 required=False,
                 detail="Galaxy integration is disabled.",
             )
         ]
 
-    registry_path = Path(settings.galaxy_workflow_registry.workflow_registry_path)
-    if not registry_path.is_file():
+    workflow_registry_path = Path(settings.galaxy_workflow_registry.workflow_registry_path)
+    if not workflow_registry_path.is_file():
         return [
             EnvironmentCheck(
-                name="galaxy.trusted_workflows",
+                name="galaxy.trusted_execution",
                 status="warning",
                 required=False,
                 detail=(
-                    f"Galaxy workflow registry file is missing at {registry_path}; "
-                    "pipeline workflow trust cannot be evaluated."
+                    f"Galaxy workflow registry file is missing at {workflow_registry_path}; "
+                    "pipeline execution trust cannot be evaluated."
+                ),
+            )
+        ]
+
+    tool_registry_path = Path(settings.galaxy_tool_registry.tool_registry_path)
+    if not tool_registry_path.is_file():
+        return [
+            EnvironmentCheck(
+                name="galaxy.trusted_execution",
+                status="warning",
+                required=False,
+                detail=(
+                    f"Galaxy tool registry file is missing at {tool_registry_path}; "
+                    "pipeline execution trust cannot be evaluated."
                 ),
             )
         ]
 
     try:
-        registry = GalaxyWorkflowRegistry.load(registry_path)
+        workflow_registry = GalaxyWorkflowRegistry.load(workflow_registry_path)
     except Exception as exc:
         return [
             EnvironmentCheck(
-                name="galaxy.trusted_workflows",
+                name="galaxy.trusted_execution",
                 status="warning",
                 required=False,
-                detail=f"Galaxy workflow registry could not be loaded from {registry_path}: {exc}",
+                detail=f"Galaxy workflow registry could not be loaded from {workflow_registry_path}: {exc}",
+            )
+        ]
+
+    try:
+        tool_registry = GalaxyToolRegistry.load(tool_registry_path)
+    except Exception as exc:
+        return [
+            EnvironmentCheck(
+                name="galaxy.trusted_execution",
+                status="warning",
+                required=False,
+                detail=f"Galaxy tool registry could not be loaded from {tool_registry_path}: {exc}",
             )
         ]
 
@@ -483,54 +540,80 @@ def _check_galaxy_trusted_workflows(settings: Settings) -> list[EnvironmentCheck
 
     checks: list[EnvironmentCheck] = []
     for server_name, enabled, workflow_mappings in server_items:
-        subtypes = sorted(str(item) for item in workflow_mappings.keys())
+        subtypes = sorted({str(item) for item in workflow_mappings.keys()} | set(SUPPORTED_TOOL_TEMPLATES.keys()))
         legacy_entries = GalaxyWorkflowRegistry.legacy_entries(server_name, workflow_mappings)
+        subtype_tiers: dict[str, str] = {}
 
-        def configured(analysis_subtype: str) -> bool:
-            trusted_registry = registry.entries_for(
+        def coverage_for(analysis_subtype: str) -> str:
+            trusted_workflow_entries = workflow_registry.entries_for(
                 server_name=server_name,
                 analysis_subtype=analysis_subtype,
                 include_candidates=False,
             )
             legacy = [entry for entry in legacy_entries if entry.supports(analysis_subtype) and entry.trusted]
-            return bool(trusted_registry or legacy)
+            trusted_tool_entries = tool_registry.entries_for(
+                server_name=server_name,
+                analysis_subtype=analysis_subtype,
+                include_candidates=False,
+            )
+            has_workflow = bool(trusted_workflow_entries or legacy)
+            has_tool = bool(trusted_tool_entries)
+            workflow_entry = next(iter(trusted_workflow_entries or legacy), None)
+            if workflow_entry is not None and workflow_entry.trust_tier:
+                subtype_tiers[analysis_subtype] = workflow_entry.trust_tier
+            if has_workflow and has_tool:
+                return "workflow+tool"
+            if has_workflow:
+                return "workflow"
+            if has_tool:
+                return "tool"
+            return ""
 
-        configured_subtypes = [subtype for subtype in subtypes if configured(subtype)]
-        unconfigured_subtypes = [subtype for subtype in subtypes if subtype not in set(configured_subtypes)]
+        coverage_sources = {subtype: coverage_for(subtype) for subtype in subtypes}
+        covered_subtypes = [subtype for subtype, source in coverage_sources.items() if source]
+        uncovered_subtypes = [subtype for subtype, source in coverage_sources.items() if not source]
         if not enabled:
             status = "skipped"
-            detail = f"Galaxy server '{server_name}' is disabled; trusted-workflow check skipped."
+            detail = f"Galaxy server '{server_name}' is disabled; trusted-execution check skipped."
         elif not subtypes:
             status = "warning"
-            detail = f"Galaxy server '{server_name}' has no workflow mappings configured."
-        elif configured_subtypes and unconfigured_subtypes:
+            detail = f"Galaxy server '{server_name}' has no trusted execution subtypes configured."
+        elif covered_subtypes and uncovered_subtypes:
             status = "warning"
             detail = (
-                f"Galaxy server '{server_name}' has trusted workflows for: {', '.join(configured_subtypes)}. "
-                f"No trusted workflow for: {', '.join(unconfigured_subtypes)}."
+                f"Galaxy server '{server_name}' has trusted execution coverage for: {', '.join(covered_subtypes)}. "
+                f"No trusted workflow or tool for: {', '.join(uncovered_subtypes)}. "
+                "Promote a trusted workflow with `python3 -m bioagent.cli galaxy-workflows promote --candidate-id <workflow-id> "
+                "--analysis-subtype <subtype>` or a trusted tool with `python3 -m bioagent.cli galaxy-tools promote "
+                "--source-id <source-id> --analysis-subtype <subtype>`."
             )
-        elif configured_subtypes:
+        elif covered_subtypes:
             status = "ok"
-            detail = f"Galaxy server '{server_name}' has trusted workflows for: {', '.join(configured_subtypes)}."
+            detail = f"Galaxy server '{server_name}' has trusted execution coverage for: {', '.join(covered_subtypes)}."
         else:
             status = "warning"
             detail = (
-                f"No trusted Galaxy workflow is configured for server '{server_name}'; "
+                f"No trusted Galaxy workflow or tool is configured for server '{server_name}'; "
                 f"pipeline execution for [{', '.join(subtypes)}] will block. Promote one with: "
                 "python3 -m bioagent.cli galaxy-workflows promote --candidate-id <workflow-id> "
-                "--analysis-subtype <subtype>."
+                "--analysis-subtype <subtype> or python3 -m bioagent.cli galaxy-tools promote "
+                "--source-id <source-id> --analysis-subtype <subtype>."
             )
         checks.append(
             EnvironmentCheck(
-                name=f"galaxy.{server_name}.trusted_workflows",
+                name=f"galaxy.{server_name}.trusted_execution",
                 status=status,
                 required=False,
                 detail=detail,
                 metadata={
                     "server_name": server_name,
-                    "registry_path": str(settings.galaxy_workflow_registry.workflow_registry_path),
-                    "configured_subtypes": configured_subtypes,
-                    "unconfigured_subtypes": unconfigured_subtypes,
+                    "workflow_registry_path": str(settings.galaxy_workflow_registry.workflow_registry_path),
+                    "tool_registry_path": str(settings.galaxy_tool_registry.tool_registry_path),
+                    "covered_subtypes": covered_subtypes,
+                    "uncovered_subtypes": uncovered_subtypes,
+                    "supported_tool_subtypes": sorted(SUPPORTED_TOOL_TEMPLATES.keys()),
+                    "coverage_sources": coverage_sources,
+                    "subtype_tiers": subtype_tiers,
                     "mapped_subtype_count": len(subtypes),
                 },
             )

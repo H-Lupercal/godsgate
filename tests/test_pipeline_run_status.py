@@ -10,7 +10,12 @@ class PipelineRunStatusTests(unittest.TestCase):
         cases = [
             (
                 {"execution_mode": "galaxy_pipeline", "executable": True},
-                [{"id": "j1"}],
+                [{"id": "j1", "state": "queued"}],
+                "PIPELINE_SKIPPED",
+            ),
+            (
+                {"execution_mode": "galaxy_pipeline", "executable": True},
+                [{"id": "j1", "state": "ok", "downloaded_outputs": {"result": "/tmp/result.tsv"}}],
                 "PIPELINE_EXECUTED",
             ),
             (

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -19,13 +20,22 @@ except ImportError:  # pragma: no cover - optional dependency at test time
 
 
 class GalaxyIntegrationError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class GalaxyWorkflowReviewRequired(GalaxyIntegrationError):
     def __init__(self, review_payload: dict[str, Any]) -> None:
         self.review_payload = dict(review_payload or {})
         message = str(self.review_payload.get("message") or "Galaxy workflow review is required before auto-run.")
+        super().__init__(message)
+
+
+class GalaxyToolReviewRequired(GalaxyIntegrationError):
+    def __init__(self, review_payload: dict[str, Any]) -> None:
+        self.review_payload = dict(review_payload or {})
+        message = str(self.review_payload.get("message") or "Galaxy tool review is required before auto-run.")
         super().__init__(message)
 
 
@@ -87,6 +97,89 @@ class GalaxyClient:
             "provider": "galaxy",
             "detail": f"Galaxy API reachable at {self.settings.url} (version {version}).",
             "server_name": self.server_name,
+        }
+
+    def authenticated_probe(self, *, timeout: float = 10.0) -> dict[str, Any]:
+        if not self.settings.enabled:
+            return {
+                "server_name": self.server_name,
+                "service_reachable": False,
+                "authenticated": False,
+                "status_code": None,
+                "blocker": "galaxy_disabled",
+                "detail": "Galaxy integration is disabled.",
+            }
+        try:
+            try:
+                self._backend.version(timeout=timeout)
+            except TypeError:
+                self._backend.version()
+        except Exception as exc:
+            return {
+                "server_name": self.server_name,
+                "service_reachable": False,
+                "authenticated": False,
+                "status_code": _http_status_from_exception(exc),
+                "blocker": "service_unreachable",
+                "detail": f"Galaxy API probe failed: {exc}",
+            }
+
+        if not self.settings.api_key.strip():
+            return {
+                "server_name": self.server_name,
+                "service_reachable": True,
+                "authenticated": False,
+                "status_code": None,
+                "blocker": "api_key_missing",
+                "detail": "Galaxy API key is not configured.",
+            }
+
+        try:
+            try:
+                identity = dict(self._backend.whoami(timeout=timeout) or {})
+            except TypeError:
+                identity = dict(self._backend.whoami() or {})
+        except Exception as exc:
+            code = _http_status_from_exception(exc)
+            if code in {401, 403}:
+                blocker = f"auth_required_{code}"
+            else:
+                blocker = "auth_probe_failed"
+            return {
+                "server_name": self.server_name,
+                "service_reachable": True,
+                "authenticated": False,
+                "status_code": code,
+                "blocker": blocker,
+                "detail": str(exc),
+            }
+
+        identity_label = str(identity.get("username") or identity.get("email") or identity.get("id") or "").strip()
+        if identity_label:
+            if identity.get("active") is False:
+                return {
+                    "server_name": self.server_name,
+                    "service_reachable": True,
+                    "authenticated": True,
+                    "status_code": 403,
+                    "blocker": "account_activation_required_403",
+                    "detail": "Galaxy account is authenticated but not activated.",
+                }
+            return {
+                "server_name": self.server_name,
+                "service_reachable": True,
+                "authenticated": True,
+                "status_code": None,
+                "blocker": None,
+                "detail": f"Authenticated as {identity_label}.",
+            }
+        return {
+            "server_name": self.server_name,
+            "service_reachable": True,
+            "authenticated": False,
+            "status_code": None,
+            "blocker": "auth_required_401",
+            "detail": "Galaxy /api/whoami returned no identity (anonymous).",
         }
 
     def inspect_histories(self) -> list[dict[str, Any]]:
@@ -550,8 +643,15 @@ class _BioBlendBackend:
         self.settings = settings
         self.instance = GalaxyInstance(url=settings.url, key=settings.api_key)
 
-    def version(self) -> dict[str, Any]:
+    def version(self, timeout: float = 60.0) -> dict[str, Any]:
+        # BioBlend manages its own transport; the timeout parameter is accepted for a common backend API.
         return dict(self.instance.config.get_version())
+
+    def whoami(self) -> dict[str, Any]:
+        try:
+            return dict(self.instance.users.get_current_user() or {})
+        except Exception as exc:
+            raise GalaxyIntegrationError(f"Galaxy whoami failed: {exc}", status_code=_http_status_from_exception(exc)) from exc
 
     def list_histories(self) -> list[dict[str, Any]]:
         return list(self.instance.histories.get_histories())
@@ -668,8 +768,11 @@ class _HttpGalaxyBackend:
     def __init__(self, settings: GalaxyServerSettings) -> None:
         self.settings = settings
 
-    def version(self) -> dict[str, Any]:
-        return dict(self._request_json("/api/version"))
+    def version(self, timeout: float = 60.0) -> dict[str, Any]:
+        return dict(self._request_json("/api/version", timeout=timeout))
+
+    def whoami(self, *, timeout: float = 60.0) -> dict[str, Any]:
+        return dict(self._request_json("/api/whoami", timeout=timeout) or {})
 
     def list_histories(self) -> list[dict[str, Any]]:
         payload = self._request_json("/api/histories")
@@ -777,7 +880,7 @@ class _HttpGalaxyBackend:
     def _build_url(self, path: str) -> str:
         return f"{self.settings.url.rstrip('/')}/{path.lstrip('/')}"
 
-    def _request_json(self, path: str, *, method: str = "GET", payload: dict[str, Any] | None = None) -> Any:
+    def _request_json(self, path: str, *, method: str = "GET", payload: dict[str, Any] | None = None, timeout: float = 60.0) -> Any:
         data = None
         headers = self._headers()
         if payload is not None:
@@ -785,16 +888,113 @@ class _HttpGalaxyBackend:
             headers["Content-Type"] = "application/json"
         request = urllib.request.Request(self._build_url(path), data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 raw = response.read().decode("utf-8")
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="ignore")
-            raise GalaxyIntegrationError(f"Galaxy request failed ({exc.code}): {detail or exc.reason}") from exc
+            raise GalaxyIntegrationError(f"Galaxy request failed ({exc.code}): {detail or exc.reason}", status_code=exc.code) from exc
         except urllib.error.URLError as exc:
             raise GalaxyIntegrationError(f"Galaxy request failed: {exc.reason}") from exc
         if not raw:
             return {}
         return json.loads(raw)
+
+
+GALAXY_TERMINAL_OK = {"ok"}
+
+
+def _http_status_from_exception(exc: Exception) -> int | None:
+    code = getattr(exc, "status_code", None)
+    if isinstance(code, int):
+        return code
+    match = re.search(r"\b(40\d|41\d|5\d\d)\b", str(exc))
+    return int(match.group(1)) if match else None
+
+
+def galaxy_work_executed(galaxy_jobs: list[dict] | None) -> bool:
+    """Return true only for completed Galaxy work with downloaded outputs."""
+
+    for raw_job in list(galaxy_jobs or []):
+        job = dict(raw_job or {})
+        metadata = dict(job.get("metadata", {}) or {})
+        state = str(job.get("state") or metadata.get("state") or "").strip().lower()
+        downloaded = job.get("downloaded_outputs", metadata.get("downloaded_outputs"))
+        if state in GALAXY_TERMINAL_OK and bool(downloaded):
+            return True
+    return False
+
+
+def classify_galaxy_execution_status(probe: dict | None, galaxy_jobs: list[dict] | None) -> dict[str, object]:
+    payload = dict(probe or {})
+    work_executed = galaxy_work_executed(galaxy_jobs)
+    has_probe_keys = any(key in payload for key in ("service_reachable", "reachable", "authenticated"))
+    service_reachable = bool(payload.get("service_reachable", payload.get("reachable")))
+    authenticated = bool(payload.get("authenticated"))
+    blocker = payload.get("blocker")
+    detail = str(payload.get("detail") or "")
+    status_code = payload.get("status_code")
+
+    if not has_probe_keys:
+        if work_executed:
+            service_reachable = True
+            authenticated = True
+            status = "completed"
+            blocker = None
+        else:
+            status = "blocked"
+            blocker = blocker or "galaxy_status_unknown"
+    elif not service_reachable:
+        status = "blocked"
+        blocker = blocker or "service_unreachable"
+    elif blocker and not work_executed:
+        status = "blocked"
+    elif not authenticated:
+        status = "blocked"
+        if blocker is None:
+            blocker = "auth_required_403" if status_code == 403 else "auth_required_401"
+    elif work_executed:
+        status = "completed"
+        blocker = None
+    else:
+        status = "ready"
+        blocker = None
+
+    status_obj = {
+        "service_reachable": service_reachable,
+        "authenticated": authenticated,
+        "work_executed": work_executed,
+        "status": status,
+        "blocker": blocker,
+        "detail": detail,
+        "status_code": status_code,
+    }
+    status_obj["message"] = galaxy_status_message(status_obj)
+    return status_obj
+
+
+def galaxy_status_message(status_obj: dict) -> str:
+    status = str(status_obj.get("status") or "unknown")
+    blocker = str(status_obj.get("blocker") or "")
+    detail = str(status_obj.get("detail") or "")
+    if blocker == "auth_required_401":
+        return "Galaxy service was reachable, but no Galaxy work was performed because authentication failed with HTTP 401."
+    if blocker == "auth_required_403":
+        return "Galaxy service was reachable, but no Galaxy work was performed because authentication failed with HTTP 403."
+    if blocker == "api_key_missing":
+        return "Galaxy service was reachable, but no Galaxy work was performed because no API key is configured."
+    if blocker == "account_activation_required_403":
+        return "Galaxy service was reachable and the API key identified an account, but no Galaxy work can run because the account must be activated."
+    if blocker == "service_unreachable":
+        return f"Galaxy service was not reachable: {detail}".rstrip(": ")
+    if blocker == "galaxy_disabled":
+        return "Galaxy integration is disabled."
+    if blocker == "galaxy_status_unknown":
+        return "Galaxy status could not be determined from recorded artifacts; treating it as not executed."
+    if status == "ready":
+        return "Galaxy is reachable and authenticated, but no Galaxy work has been executed yet."
+    if status == "completed":
+        return "Galaxy executed at least one job to completion and produced downloaded outputs."
+    return f"Galaxy status: {status}."
 
 
 def _runtime_server(runtime_options: dict[str, object] | None) -> str | None:

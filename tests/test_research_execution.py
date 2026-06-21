@@ -6,6 +6,7 @@ import unittest
 
 from bioagent.agent.hermes_inference import HermesInferenceClient
 from bioagent.config import BlastSettings, Settings
+from bioagent.integrations.galaxy import GalaxyClient
 from bioagent.research.execution import build_capability_status, build_intent_profile, decide_execution_mode
 from bioagent.research.planning import build_research_plan
 
@@ -74,6 +75,35 @@ class ResearchExecutionTests(unittest.TestCase):
         self.assertFalse(base["workflow_availability"]["generic_galaxy_workflow"]["configured"])
         self.assertFalse(base["workflow_availability"]["singlecell_count_matrix"]["configured"])
         self.assertEqual(base["workflow_availability"]["singlecell_count_matrix"]["selection_mode"], "unconfigured")
+
+    def test_build_capability_status_keeps_legacy_ready_but_reports_401_blocked(self) -> None:
+        settings = Settings()
+        settings.galaxy_servers["base"].enabled = True
+        settings.galaxy_servers["base"].api_key = "bad-token"
+        original = GalaxyClient.authenticated_probe
+        try:
+            GalaxyClient.authenticated_probe = lambda self, timeout=10.0: {  # type: ignore[method-assign]
+                "server_name": "base",
+                "service_reachable": True,
+                "authenticated": False,
+                "status_code": 401,
+                "blocker": "auth_required_401",
+                "detail": "Galaxy whoami failed: HTTP 401 Unauthorized",
+            }
+            status = build_capability_status(settings)
+        finally:
+            GalaxyClient.authenticated_probe = original  # type: ignore[method-assign]
+
+        galaxy = status["galaxy"]
+        base = galaxy["servers"]["base"]
+        self.assertTrue(galaxy["ready"])
+        self.assertFalse(galaxy["authenticated"])
+        self.assertEqual(galaxy["status"], "blocked")
+        self.assertEqual(galaxy["blocker"], "auth_required_401")
+        self.assertTrue(base["ready"])
+        self.assertTrue(base["service_reachable"])
+        self.assertFalse(base["authenticated"])
+        self.assertEqual(base["blocker"], "auth_required_401")
 
     def test_build_capability_status_reports_remote_blast_fallback(self) -> None:
         settings = Settings()

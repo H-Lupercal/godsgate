@@ -16,10 +16,12 @@ from bioagent.galaxy_capabilities import (
     plan_galaxy_execution as build_galaxy_execution_plan,
     validate_galaxy_capability_plan as validate_galaxy_capability_plan_payload,
 )
+from bioagent.galaxy_sources import TrustedSourceCatalog, diff_catalogs, refresh_catalog
+from bioagent.galaxy_tools import GalaxyToolRegistry, apply_tool_registry_trust
 from bioagent.galaxy_workflows import GalaxyWorkflowRegistry
 from bioagent.integrations.alignment import AlignmentController
 from bioagent.integrations.blast import BlastPrerequisiteError
-from bioagent.integrations.galaxy import GalaxyIntegrationError, GalaxyJobHandle, GalaxyService, GalaxyWorkflowReviewRequired
+from bioagent.integrations.galaxy import GalaxyIntegrationError, GalaxyJobHandle, GalaxyService, GalaxyToolReviewRequired, GalaxyWorkflowReviewRequired
 from bioagent.models import BlastHit, DomainAnnotation, FunctionHypothesis, SequenceRecord, SequenceType
 from bioagent.pipeline.galaxy_contracts import contract_summary, load_dynamic_galaxy_contract
 from bioagent.pipeline.galaxy_outputs import normalize_dynamic_galaxy_outputs
@@ -58,6 +60,7 @@ class AutonomousBioPipeline:
         self.galaxy = GalaxyService(self.settings)
         self.data_acquisition = PublicDatasetAcquisitionService(self.settings)
         self.workflow_registry = GalaxyWorkflowRegistry.load(self.settings.galaxy_workflow_registry.workflow_registry_path)
+        self.tool_registry = GalaxyToolRegistry.load(self.settings.galaxy_tool_registry.tool_registry_path)
 
     @classmethod
     def from_config(cls, config_path: str | None = None) -> "AutonomousBioPipeline":
@@ -264,11 +267,21 @@ class AutonomousBioPipeline:
                 },
             }
         candidates = discover_galaxy_capability_candidates(client, analysis_subtype)
+        candidates = apply_tool_registry_trust(
+            candidates,
+            self.tool_registry,
+            server_name=server_name,
+            analysis_subtype=analysis_subtype,
+        )
         plan = build_galaxy_execution_plan(
             analysis_subtype=analysis_subtype,
             contract=contract,
             candidates=candidates,
-            policy={"allow_high_confidence_tools": True},
+            policy={
+                "allow_high_confidence_tools": True,
+                "require_validation_for_result_roles": bool(self.settings.galaxy_tool_registry.require_validation_for_result_roles),
+                "result_bearing_output_roles": list(self.settings.galaxy_tool_registry.result_bearing_output_roles),
+            },
         )
         return {
             "server_name": server_name,
@@ -286,14 +299,161 @@ class AutonomousBioPipeline:
         server_name, client = self.galaxy.client_for(requested=galaxy_server)
         return self.workflow_registry.validate(client=client, server_name=server_name, analysis_subtype=analysis_subtype)
 
-    def promote_galaxy_workflow_candidate(
+    def list_galaxy_tools(self, analysis_subtype: str | None = None, galaxy_server: str | None = None) -> dict[str, object]:
+        server_name, _client = self.galaxy.client_for(requested=galaxy_server)
+        entries = (
+            [
+                entry.to_dict()
+                for entry in self.tool_registry.entries_for(
+                    server_name=server_name,
+                    analysis_subtype=analysis_subtype,
+                    include_candidates=True,
+                )
+            ]
+            if analysis_subtype
+            else [entry.to_dict() for entry in self.tool_registry.entries if entry.server_name == server_name]
+        )
+        return {
+            "server_name": server_name,
+            "registry_path": str(self.tool_registry.path),
+            "entries": entries,
+        }
+
+    def validate_galaxy_tool_registry(self, analysis_subtype: str | None = None, galaxy_server: str | None = None) -> dict[str, object]:
+        server_name, client = self.galaxy.client_for(requested=galaxy_server)
+        return self.tool_registry.validate(client=client, server_name=server_name, analysis_subtype=analysis_subtype)
+
+    def list_galaxy_trusted_sources(self, kind: str | None = None, analysis_subtype: str | None = None) -> dict[str, object]:
+        catalog = TrustedSourceCatalog.load(self.settings.galaxy_tool_registry.trusted_sources_path)
+        return {
+            "path": str(catalog.path),
+            "entries": [entry.to_dict() for entry in catalog.entries_for(kind=kind, analysis_subtype=analysis_subtype)],
+        }
+
+    def refresh_galaxy_trusted_sources(
         self,
-        candidate_id: str,
-        analysis_subtype: str,
+        source_ids: list[str] | None = None,
+        ref: str | None = None,
+        branch: str = "main",
+    ) -> dict[str, object]:
+        catalog = TrustedSourceCatalog.load(self.settings.galaxy_tool_registry.trusted_sources_path)
+        proposed, results = refresh_catalog(catalog, only_source_ids=source_ids, ref=ref, branch=branch)
+        proposed.path = Path(self.settings.galaxy_tool_registry.proposed_sources_path)
+        proposed.save()
+        return {
+            "proposed_path": str(proposed.path),
+            "results": [result.__dict__ for result in results],
+            "diff": diff_catalogs(catalog, proposed),
+        }
+
+    def diff_galaxy_trusted_sources(self) -> dict[str, object]:
+        current = TrustedSourceCatalog.load(self.settings.galaxy_tool_registry.trusted_sources_path)
+        proposed = TrustedSourceCatalog.load(self.settings.galaxy_tool_registry.proposed_sources_path)
+        return {
+            "current_path": str(current.path),
+            "proposed_path": str(proposed.path),
+            "diff": diff_catalogs(current, proposed),
+        }
+
+    def apply_galaxy_trusted_sources_proposal(self) -> dict[str, object]:
+        proposed = TrustedSourceCatalog.load(self.settings.galaxy_tool_registry.proposed_sources_path)
+        if not proposed.entries:
+            raise LookupError("No proposed trusted-source catalog to apply.")
+        proposed.path = Path(self.settings.galaxy_tool_registry.trusted_sources_path)
+        proposed.save()
+        return {"applied_path": str(proposed.path), "entry_count": len(proposed.entries)}
+
+    def promote_galaxy_tool_candidate(
+        self,
+        source_id: str,
+        analysis_subtype: str | None = None,
         galaxy_server: str | None = None,
         registry_id: str | None = None,
+        validated: bool = False,
+        evidence: str | None = None,
+    ) -> dict[str, object]:
+        server_name, _client = self.galaxy.client_for(requested=galaxy_server)
+        catalog = TrustedSourceCatalog.load(self.settings.galaxy_tool_registry.trusted_sources_path)
+        source = catalog.get(source_id)
+        if source is None or source.kind != "tool":
+            raise LookupError(f"Trusted source '{source_id}' was not found as a tool entry in {catalog.path}.")
+        if analysis_subtype and not source.supports(analysis_subtype):
+            raise ValueError(f"Trusted source '{source_id}' does not support analysis subtype '{analysis_subtype}'.")
+        status = "trusted_provenance"
+        validation_payload: dict[str, object] = {}
+        if validated:
+            if not evidence:
+                raise ValueError("Promotion to trusted_validated requires --evidence pointing at a successful run artifact.")
+            status = "trusted_validated"
+            validation_payload = {"evidence_path": str(evidence), "recorded_by": "galaxy-tools promote --validated"}
+        entry = self.tool_registry.promote_from_source(
+            source,
+            server_name=server_name,
+            registry_id=registry_id,
+            status=status,
+            validation=validation_payload,
+            analysis_subtype=analysis_subtype,
+        )
+        self.tool_registry.save()
+        return {"ok": True, "registry_path": str(self.tool_registry.path), "entry": entry.to_dict()}
+
+    def disable_galaxy_tool(self, registry_id: str, galaxy_server: str | None = None) -> dict[str, object]:
+        server_name, _client = self.galaxy.client_for(requested=galaxy_server)
+        entry = next(
+            (item for item in self.tool_registry.entries if item.registry_id == registry_id and item.server_name == server_name),
+            None,
+        )
+        if entry is None:
+            raise LookupError(f"Galaxy tool registry entry '{registry_id}' was not found for server '{server_name}'.")
+        entry.status = "disabled"
+        self.tool_registry.save()
+        return {"ok": True, "registry_path": str(self.tool_registry.path), "entry": entry.to_dict()}
+
+    def promote_galaxy_workflow_candidate(
+        self,
+        candidate_id: str | None = None,
+        analysis_subtype: str | None = None,
+        galaxy_server: str | None = None,
+        registry_id: str | None = None,
+        source_id: str | None = None,
+        workflow_id: str | None = None,
+        validated: bool = False,
+        evidence: str | None = None,
     ) -> dict[str, object]:
         server_name, client = self.galaxy.client_for(requested=galaxy_server)
+        status = "trusted_provenance"
+        validation_payload: dict[str, object] = {}
+        if validated:
+            if not evidence:
+                raise ValueError("Promotion to trusted_validated requires --evidence pointing at a successful run artifact.")
+            status = "trusted_validated"
+            validation_payload = {"evidence_path": str(evidence), "recorded_by": "galaxy-workflows promote --validated"}
+        if source_id:
+            catalog = TrustedSourceCatalog.load(self.settings.galaxy_tool_registry.trusted_sources_path)
+            source = catalog.get(source_id)
+            if source is None or source.kind != "workflow":
+                raise LookupError(f"Trusted source '{source_id}' was not found as a workflow entry in {catalog.path}.")
+            resolved_subtype = str(analysis_subtype or (source.analysis_subtypes[0] if source.analysis_subtypes else "")).strip()
+            if not resolved_subtype:
+                raise ValueError("Workflow source promotion requires --analysis-subtype when the source has no analysis_subtypes.")
+            if not source.supports(resolved_subtype):
+                raise ValueError(f"Trusted source '{source_id}' does not support analysis subtype '{resolved_subtype}'.")
+            bound_workflow_id = str(workflow_id or candidate_id or "").strip()
+            if not bound_workflow_id:
+                bound_workflow_id = self._resolve_workflow_source_candidate_id(client, source, resolved_subtype)
+            entry = self.workflow_registry.promote_from_source(
+                source,
+                workflow_id=bound_workflow_id,
+                server_name=server_name,
+                registry_id=registry_id,
+                status=status,
+                validation=validation_payload,
+                analysis_subtype=resolved_subtype,
+            )
+            self.workflow_registry.save()
+            return {"ok": True, "registry_path": str(self.workflow_registry.path), "entry": entry.to_dict()}
+        if not candidate_id or not analysis_subtype:
+            raise ValueError("Galaxy workflow promotion requires candidate_id and analysis_subtype, or source_id with workflow_id.")
         candidates = client.discover_workflow_candidates(analysis_subtype)
         candidate = next((item for item in candidates if str(item.get("id") or item.get("candidate_id")) == candidate_id), None)
         if candidate is None:
@@ -321,8 +481,27 @@ class AutonomousBioPipeline:
             server_name=server_name,
             registry_id=registry_id,
         )
+        if validated:
+            entry.status = "trusted_validated"
+            entry.validation = dict(validation_payload)
         self.workflow_registry.save()
         return {"ok": True, "registry_path": str(self.workflow_registry.path), "entry": entry.to_dict()}
+
+    def _resolve_workflow_source_candidate_id(self, client: object, source: object, analysis_subtype: str) -> str:
+        candidates = client.discover_workflow_candidates(analysis_subtype)  # type: ignore[attr-defined]
+        keywords = [str(item).strip().lower() for item in list(getattr(source, "selection_keywords", []) or []) if str(item).strip()]
+        for candidate in candidates:
+            haystack = " ".join(
+                str(candidate.get(field, "")).lower()
+                for field in ("id", "name", "annotation", "description")
+                if isinstance(candidate, dict)
+            )
+            if any(keyword in haystack for keyword in keywords):
+                return str(candidate.get("id") or candidate.get("candidate_id") or "").strip()
+        raise LookupError(
+            f"No discovered workflow candidate matched trusted source '{getattr(source, 'source_id', '')}' for analysis subtype '{analysis_subtype}'. "
+            "Pass --workflow-id to bind the source explicitly."
+        )
 
     def read_source(self, url: str) -> dict[str, object]:
         text = safe_http_call(http_get_text, url, timeout=self.settings.retrieval.timeout_seconds)
@@ -467,6 +646,7 @@ class AutonomousBioPipeline:
         workflow_mapping = dict(client.settings.workflow_mappings.get(analysis_subtype, {}) or {})
         workflow_artifact_dir = Path(output_dir).parent / "galaxy_workflows"
         capability_artifact_dir = Path(output_dir).parent / "galaxy_capabilities"
+        tool_artifact_dir = Path(output_dir).parent / "galaxy_tools"
         discovered_candidates: list[dict[str, object]] = []
         registry_validation: dict[str, object] = {}
         try:
@@ -540,11 +720,21 @@ class AutonomousBioPipeline:
             capability_candidates = discover_galaxy_capability_candidates(client, analysis_subtype)
         except Exception:
             capability_candidates = []
+        capability_candidates = apply_tool_registry_trust(
+            capability_candidates,
+            self.tool_registry,
+            server_name=server_name,
+            analysis_subtype=analysis_subtype,
+        )
         capability_plan = build_galaxy_execution_plan(
             analysis_subtype=analysis_subtype,
             contract=contract,
             candidates=capability_candidates,
-            policy={"allow_high_confidence_tools": True},
+            policy={
+                "allow_high_confidence_tools": True,
+                "require_validation_for_result_roles": bool(self.settings.galaxy_tool_registry.require_validation_for_result_roles),
+                "result_bearing_output_roles": list(self.settings.galaxy_tool_registry.result_bearing_output_roles),
+            },
             workflow_resolution=workflow_resolution,
         )
         _write_galaxy_capability_artifacts(
@@ -554,12 +744,18 @@ class AutonomousBioPipeline:
         )
 
         if capability_plan.review_required:
+            is_workflow_review = "workflow_review_required" in capability_plan.blocking_issues
+            review_config_path = (
+                self.settings.galaxy_workflow_registry.workflow_registry_path
+                if is_workflow_review
+                else self.settings.galaxy_tool_registry.tool_registry_path
+            )
             review_payload = _capability_review_payload(
                 capability_plan.to_dict(),
                 workflow_resolution,
                 server_name=server_name,
                 analysis_subtype=analysis_subtype,
-                config_path=self.settings.galaxy_workflow_registry.workflow_registry_path,
+                config_path=review_config_path,
             )
             _write_galaxy_capability_artifacts(
                 capability_artifact_dir,
@@ -567,7 +763,7 @@ class AutonomousBioPipeline:
                 selected_plan=capability_plan.to_dict(),
                 review_required=review_payload,
             )
-            if "workflow_review_required" in capability_plan.blocking_issues:
+            if is_workflow_review:
                 _write_galaxy_workflow_artifacts(
                     workflow_artifact_dir,
                     candidates=discovered_candidates,
@@ -575,7 +771,21 @@ class AutonomousBioPipeline:
                     registry_validation=registry_validation,
                     review_required=review_payload,
                 )
-            raise GalaxyWorkflowReviewRequired(review_payload)
+                raise GalaxyWorkflowReviewRequired(review_payload)
+            tool_review_payload = _tool_review_payload(
+                capability_plan.to_dict(),
+                server_name=server_name,
+                analysis_subtype=analysis_subtype,
+                tool_registry_path=self.settings.galaxy_tool_registry.tool_registry_path,
+                trusted_sources_path=self.settings.galaxy_tool_registry.trusted_sources_path,
+            )
+            _write_galaxy_tool_artifacts(
+                tool_artifact_dir,
+                candidates=[candidate.to_dict() for candidate in capability_candidates],
+                selected_plan=capability_plan.to_dict(),
+                review_required=tool_review_payload,
+            )
+            raise GalaxyToolReviewRequired(tool_review_payload)
         if not capability_plan.auto_run_eligible:
             _write_galaxy_capability_artifacts(
                 capability_artifact_dir,
@@ -826,6 +1036,25 @@ def _write_galaxy_capability_artifacts(
         (artifact_dir / "blocking_issues.json").write_text(json.dumps(blocking_payload, indent=2), encoding="utf-8")
 
 
+def _write_galaxy_tool_artifacts(
+    artifact_dir: Path,
+    *,
+    candidates: list[dict[str, object]],
+    selected_plan: dict[str, object],
+    review_required: dict[str, object] | None = None,
+    blocking_payload: dict[str, object] | None = None,
+) -> None:
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    (artifact_dir / "candidates.json").write_text(json.dumps(candidates, indent=2), encoding="utf-8")
+    (artifact_dir / "selected_plan.json").write_text(json.dumps(selected_plan, indent=2), encoding="utf-8")
+    (artifact_dir / "input_bindings.json").write_text(json.dumps(dict(selected_plan.get("input_bindings", {}) or {}), indent=2), encoding="utf-8")
+    (artifact_dir / "parameter_bindings.json").write_text(json.dumps(dict(selected_plan.get("parameter_bindings", {}) or {}), indent=2), encoding="utf-8")
+    if review_required is not None:
+        (artifact_dir / "tool_review_required.json").write_text(json.dumps(review_required, indent=2), encoding="utf-8")
+    if blocking_payload is not None:
+        (artifact_dir / "tool_blocking_issues.json").write_text(json.dumps(blocking_payload, indent=2), encoding="utf-8")
+
+
 def _workflow_review_payload(
     workflow_resolution: dict[str, object],
     *,
@@ -872,6 +1101,35 @@ def _capability_review_payload(
         "analysis_subtype": analysis_subtype,
         "registry_path": config_path,
         "selected_plan": capability_plan,
+        "blocking_issue": "tool_review_required",
+    }
+
+
+def _tool_review_payload(
+    capability_plan: dict[str, object],
+    *,
+    server_name: str,
+    analysis_subtype: str,
+    tool_registry_path: str,
+    trusted_sources_path: str,
+) -> dict[str, object]:
+    candidate = dict(dict(capability_plan.get("metadata", {}) or {}).get("candidate", {}) or {})
+    tool_id = str(candidate.get("capability_id") or capability_plan.get("capability_id") or "").strip()
+    promotion_command = (
+        "python3 -m bioagent.cli galaxy-tools promote "
+        "--source-id <source-id-from-configs/galaxy_trusted_sources.toml> "
+        f"--analysis-subtype {analysis_subtype}"
+    )
+    return {
+        "message": "Galaxy tool review is required before auto-run.",
+        "server_name": server_name,
+        "analysis_subtype": analysis_subtype,
+        "tool_registry_path": tool_registry_path,
+        "trusted_sources_path": trusted_sources_path,
+        "discovered_tool_id": tool_id,
+        "selected_plan": capability_plan,
+        "blocking_issues": list(capability_plan.get("blocking_issues", []) or []),
+        "promotion_command": promotion_command,
         "blocking_issue": "tool_review_required",
     }
 

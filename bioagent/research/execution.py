@@ -6,7 +6,7 @@ import re
 
 from bioagent.config import Settings
 from bioagent.integrations.blast import inspect_blast_database, remote_blast_available
-from bioagent.integrations.galaxy import resolve_galaxy_server
+from bioagent.integrations.galaxy import GalaxyClient, classify_galaxy_execution_status, galaxy_work_executed, resolve_galaxy_server
 from bioagent.models import ResearchPlan
 from bioagent.pipeline.galaxy_contracts import can_load_dynamic_galaxy_contract
 from bioagent.pipeline.input_parser import looks_like_sequence, parse_input
@@ -78,10 +78,10 @@ def derive_pipeline_run_status(
     needs_pipeline = bool(decision.get("needs_pipeline"))
     executable = bool(decision.get("executable"))
     contract_status = str(decision.get("execution_contract_status") or "")
-    jobs_ran = isinstance(galaxy_jobs, list) and len(galaxy_jobs) > 0
+    jobs_ran = galaxy_work_executed(galaxy_jobs)
 
     executed = jobs_ran or (
-        execution_mode in {"galaxy_pipeline", "local_pipeline"}
+        execution_mode == "local_pipeline"
         and executable
         and contract_status != "not_executable"
     )
@@ -389,6 +389,13 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
     if remote_mode not in {"never", "fallback", "always"}:
         remote_mode = "fallback"
     remote_ready = remote_blast_available(settings.blast)
+    galaxy_server_statuses = _galaxy_server_statuses(settings)
+    galaxy_legacy_ready = any(server.enabled and bool(server.api_key.strip()) for server in settings.galaxy_servers.values()) or bool(settings.galaxy.api_key.strip())
+    galaxy_authenticated = any(bool(dict(payload).get("authenticated")) for payload in galaxy_server_statuses.values())
+    galaxy_reachable = any(bool(dict(payload).get("service_reachable")) for payload in galaxy_server_statuses.values())
+    galaxy_execution_ready = any(str(dict(payload).get("status") or "") in {"ready", "completed"} for payload in galaxy_server_statuses.values())
+    galaxy_blocker = next((str(dict(payload).get("blocker")) for payload in galaxy_server_statuses.values() if dict(payload).get("blocker")), None)
+    galaxy_detail = next((str(dict(payload).get("detail")) for payload in galaxy_server_statuses.values() if dict(payload).get("detail")), "")
     statuses = {
         "blast_nt": {
             "configured": settings.blast.enabled,
@@ -414,25 +421,73 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
         "hermes_inference": {"configured": settings.hermes.enabled, "ready": bool(hermes_probe.get("ok"))},
         "galaxy": {
             "configured": any(server.enabled for server in settings.galaxy_servers.values()) or settings.galaxy.enabled,
-            "ready": any(server.enabled and bool(server.api_key.strip()) for server in settings.galaxy_servers.values()) or bool(settings.galaxy.api_key.strip()),
+            "ready": galaxy_legacy_ready,
+            "service_reachable": galaxy_reachable,
+            "authenticated": galaxy_authenticated,
+            "work_executed": False,
+            "status": "ready" if galaxy_execution_ready else "blocked",
+            "blocker": None if galaxy_execution_ready else galaxy_blocker,
+            "detail": galaxy_detail,
             "default_server": settings.default_galaxy_server,
-            "servers": {
-                name: {
-                    "configured": server.enabled,
-                    "ready": bool(server.enabled and server.api_key.strip()),
-                    "url": server.url,
-                    "domains": list(server.domains),
-                    "workflow_mappings": sorted(list(server.workflow_mappings)),
-                    "workflow_availability": _workflow_availability_payload(server.workflow_mappings),
-                    "dynamic_workflow_discovery": bool(server.dynamic_workflow_discovery),
-                    "minimum_workflow_metadata_score": float(server.minimum_workflow_metadata_score),
-                    "minimum_workflow_confidence": float(server.minimum_workflow_confidence),
-                }
-                for name, server in settings.galaxy_servers.items()
-            },
+            "servers": galaxy_server_statuses,
         },
     }
     return statuses
+
+
+def _galaxy_server_statuses(settings: Settings) -> dict[str, dict[str, object]]:
+    server_items = list(settings.galaxy_servers.items())
+    if not server_items:
+        server_items = [("legacy", settings.galaxy)]
+    statuses: dict[str, dict[str, object]] = {}
+    for name, server in server_items:
+        legacy_ready = bool(server.enabled and server.api_key.strip())
+        if server.enabled:
+            probe = _galaxy_authenticated_probe(server, name)
+        else:
+            probe = {
+                "server_name": name,
+                "service_reachable": False,
+                "authenticated": False,
+                "status_code": None,
+                "blocker": "galaxy_disabled",
+                "detail": "Galaxy integration is disabled.",
+            }
+        honest = classify_galaxy_execution_status(probe, [])
+        statuses[name] = {
+            "configured": bool(server.enabled),
+            "ready": legacy_ready,
+            "service_reachable": bool(honest.get("service_reachable")),
+            "authenticated": bool(honest.get("authenticated")),
+            "work_executed": bool(honest.get("work_executed")),
+            "status": str(honest.get("status") or "blocked"),
+            "blocker": honest.get("blocker"),
+            "detail": str(honest.get("detail") or ""),
+            "message": str(honest.get("message") or ""),
+            "status_code": honest.get("status_code"),
+            "url": server.url if hasattr(server, "url") else server.base_url,
+            "domains": list(getattr(server, "domains", []) or []),
+            "workflow_mappings": sorted(list(getattr(server, "workflow_mappings", {}) or {})),
+            "workflow_availability": _workflow_availability_payload(getattr(server, "workflow_mappings", {}) or {}),
+            "dynamic_workflow_discovery": bool(getattr(server, "dynamic_workflow_discovery", False)),
+            "minimum_workflow_metadata_score": float(getattr(server, "minimum_workflow_metadata_score", 0.0)),
+            "minimum_workflow_confidence": float(getattr(server, "minimum_workflow_confidence", 0.0)),
+        }
+    return statuses
+
+
+def _galaxy_authenticated_probe(server: object, name: str) -> dict[str, object]:
+    try:
+        return GalaxyClient(server, server_name=name).authenticated_probe(timeout=10.0)
+    except Exception as exc:
+        return {
+            "server_name": name,
+            "service_reachable": False,
+            "authenticated": False,
+            "status_code": None,
+            "blocker": "probe_error",
+            "detail": f"Galaxy probe error: {exc}",
+        }
 
 
 def write_execution_artifacts(

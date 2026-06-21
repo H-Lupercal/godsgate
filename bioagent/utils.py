@@ -19,6 +19,12 @@ def http_get_text(url: str, timeout: int = 30, headers: dict[str, str] | None = 
         return response.read().decode("utf-8")
 
 
+def http_get_bytes(url: str, timeout: int = 30, headers: dict[str, str] | None = None) -> bytes:
+    request = urllib.request.Request(url, headers=headers or {})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return response.read()
+
+
 def normalize_sequence(sequence: str) -> str:
     return re.sub(r"\s+", "", sequence).upper()
 

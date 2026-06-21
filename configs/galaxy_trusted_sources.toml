@@ -1,0 +1,46 @@
+[catalog]
+version = 1
+
+[sources.iuc_deseq2]
+kind = "tool"
+provider = "iuc"
+analysis_subtypes = ["bulk_rnaseq_count_matrix"]
+tool_id = "toolshed.g2.bx.psu.edu/repos/iuc/deseq2/deseq2/2.11.40.8"
+tool_version = "2.11.40.8"
+workflow_trs_id = ""
+source_repo = "https://github.com/galaxyproject/tools-iuc"
+source_path = "tools/deseq2"
+content_path = "tools/deseq2/deseq2.xml"
+source_ref = ""
+source_url = "https://github.com/galaxyproject/tools-iuc/tree/main/tools/deseq2"
+content_sha256 = ""
+input_roles = { count_matrix = "count_matrix", sample_sheet = "sample_sheet" }
+inputs_by = "step_id"
+output_roles = { differential_expression = "differential_expression" }
+parameters = {}
+selection_keywords = ["deseq2", "differential expression", "count matrix", "bulk rna-seq"]
+description = "IUC DESeq2: differential expression from a count matrix and sample sheet."
+homepage = "https://bioconductor.org/packages/DESeq2/"
+license = "MIT"
+
+[sources.iwc_rnaseq_de]
+kind = "workflow"
+provider = "iwc"
+analysis_subtypes = ["bulk_rnaseq_two_condition_counts"]
+tool_id = ""
+tool_version = ""
+workflow_trs_id = ""
+source_repo = "https://github.com/galaxyproject/iwc"
+source_path = "workflows/transcriptomics/rnaseq-de"
+content_path = "workflows/transcriptomics/rnaseq-de/rnaseq-de-filtering-plotting.ga"
+source_ref = ""
+source_url = "https://github.com/galaxyproject/iwc/tree/main/workflows/transcriptomics/rnaseq-de"
+content_sha256 = ""
+input_roles = { changed_condition_counts = "0", reference_condition_counts = "1", gtf_annotation = "2" }
+inputs_by = "step_id"
+output_roles = { differential_expression = "de_results", normalized_counts = "normalized_counts" }
+parameters = {}
+selection_keywords = ["bulk rna-seq", "two condition", "deseq", "differential expression"]
+description = "IWC transcriptomics rnaseq-de workflow for two-condition count files and GTF annotation."
+homepage = "https://workflowhub.eu/"
+license = "MIT"
