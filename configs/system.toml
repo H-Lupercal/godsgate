@@ -49,7 +49,7 @@ short_query_word_size = 4
 remote_fallback = true
 remote_mode = "always" # never | fallback | always
 remote_timeout_seconds = 900
-homology_remote_timeout_seconds = 480
+homology_remote_timeout_seconds = 900
 
 [diamond]
 enabled = true
@@ -89,7 +89,7 @@ auth_token = ""
 [galaxy]
 enabled = true
 base_url = "https://usegalaxy.org"
-api_key = "9c82b85b10ca56cc381c474b4e6b3f69"
+api_key = ""
 history_name_prefix = "godsgate"
 default_tools = { blastp = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastp_wrapper/2.13.0+galaxy0", blastn = "toolshed.g2.bx.psu.edu/repos/devteam/ncbi_blast_plus/ncbi_blastn_wrapper/2.13.0+galaxy0" }
 poll_interval_seconds = 10
