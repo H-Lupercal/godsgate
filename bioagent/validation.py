@@ -13,19 +13,19 @@ from bioagent.integrations.http_client import (
     NCBI_MIN_INTERVAL_SECONDS_WITH_KEY,
     is_placeholder_email,
 )
-from bioagent.integrations.blast import inspect_blast_database, remote_blast_available
+from bioagent.integrations.blast import inspect_blast_database, probe_remote_blast_database, remote_blast_available
 from bioagent.integrations.diamond import inspect_diamond_database
 from bioagent.integrations.galaxy import GalaxyClient
 from bioagent.models import EnvironmentCheck, to_jsonable
 from bioagent.workflow import load_workflow
 
 
-def validate_environment(settings: Settings, workflow_path: str | Path | None = None) -> dict[str, object]:
+def validate_environment(settings: Settings, workflow_path: str | Path | None = None, *, deep_blast: bool = False) -> dict[str, object]:
     checks: list[EnvironmentCheck] = []
 
     checks.append(_check_local_mirror(settings))
     checks.append(_check_ncbi_identity(settings))
-    checks.extend(_check_blast(settings))
+    checks.extend(_check_blast(settings, deep_blast=deep_blast))
     checks.extend(_check_diamond(settings))
     checks.extend(_check_domains(settings))
     checks.extend(_check_alignment(settings))
@@ -119,7 +119,7 @@ def _check_ncbi_identity(settings: Settings) -> EnvironmentCheck:
     )
 
 
-def _check_blast(settings: Settings) -> list[EnvironmentCheck]:
+def _check_blast(settings: Settings, *, deep_blast: bool = False) -> list[EnvironmentCheck]:
     if not settings.blast.enabled:
         return [EnvironmentCheck(name="blast", status="skipped", required=False, detail="BLAST integration is disabled.")]
 
@@ -146,6 +146,8 @@ def _check_blast(settings: Settings) -> list[EnvironmentCheck]:
             metadata = inspect_blast_database(str(blast_root), db_name) if present else None
             metadata_payload = _blast_metadata_payload(metadata, db_name, blast_root)
             metadata_payload["remote_fallback_ready"] = remote_ready
+            metadata_payload["remote_blast_configured"] = _remote_blast_configured(settings)
+            metadata_payload["remote_live_probe_verified"] = None
             status = "ok"
             detail = f"Detected BLAST database files for '{db_name}' under {blast_root}; local BLAST is query-ready."
             if metadata_payload.get("scientific_quality") == "seed":
@@ -216,35 +218,71 @@ def _check_blast(settings: Settings) -> list[EnvironmentCheck]:
             )
         )
     checks.append(_check_remote_blast(settings))
+    if deep_blast:
+        checks.extend(_check_remote_blast_probes(settings))
     return checks
 
 
 def _check_remote_blast(settings: Settings) -> EnvironmentCheck:
     mode = str(getattr(settings.blast, "remote_mode", "fallback") or "fallback").strip().lower()
-    configured = bool(settings.blast.enabled and getattr(settings.blast, "remote_fallback", True) and mode != "never")
+    configured = _remote_blast_configured(settings)
     if not configured:
         return EnvironmentCheck(
             name="blast.remote",
             status="skipped",
             required=False,
             detail="NCBI remote BLAST fallback is disabled.",
-            metadata={"mode": mode},
+            metadata={"mode": mode, "configured": False, "provider": "NCBI BLAST", "live_probe": False},
         )
     if remote_blast_available(settings.blast):
         return EnvironmentCheck(
             name="blast.remote",
             status="ok",
             required=False,
-            detail="NCBI remote BLAST fallback is available through BLAST+ -remote.",
-            metadata={"mode": mode, "provider": "NCBI BLAST"},
+            detail=(
+                "NCBI remote BLAST fallback is configured and BLAST+ -remote binaries are available. "
+                "Live nt/nr reachability is not verified in the default doctor run; use --deep-blast for live probes."
+            ),
+            metadata={"mode": mode, "configured": True, "provider": "NCBI BLAST", "live_probe": False, "verified": None},
         )
     return EnvironmentCheck(
         name="blast.remote",
         status="warning",
         required=False,
         detail="NCBI remote BLAST fallback is configured, but one or more BLAST+ binaries are unavailable.",
-        metadata={"mode": mode, "provider": "NCBI BLAST"},
+        metadata={"mode": mode, "configured": True, "provider": "NCBI BLAST", "live_probe": False, "verified": None},
     )
+
+
+def _check_remote_blast_probes(settings: Settings) -> list[EnvironmentCheck]:
+    checks: list[EnvironmentCheck] = []
+    for program, db_name in (("blastp", settings.blast.nr_database), ("blastn", settings.blast.nt_database)):
+        result = probe_remote_blast_database(settings.blast, program, db_name)
+        if result.get("verified"):
+            status = "ok"
+        elif not result.get("configured"):
+            status = "skipped"
+        else:
+            status = "warning"
+        checks.append(
+            EnvironmentCheck(
+                name=f"blast.remote.{db_name}",
+                status=status,
+                required=False,
+                detail=str(result.get("detail") or f"Remote BLAST probe for {db_name} with {program} did not complete."),
+                metadata=result,
+            )
+        )
+    return checks
+
+
+def _remote_blast_configured(settings: Settings) -> bool:
+    mode = str(getattr(settings.blast, "remote_mode", "fallback") or "fallback").strip().lower()
+    if mode not in {"never", "fallback", "always"}:
+        mode = "fallback"
+    if not bool(getattr(settings.blast, "remote_fallback", True)) and mode == "fallback":
+        mode = "never"
+    return bool(settings.blast.enabled and mode != "never")
 
 
 def _check_diamond(settings: Settings) -> list[EnvironmentCheck]:
@@ -746,9 +784,24 @@ def _blast_metadata_payload(metadata: dict[str, object] | None, db_name: str, ro
     payload.setdefault("looks_like_smoke_test", False)
     payload.setdefault("is_tiny", False)
     payload["publication_ready"] = _blast_publication_ready(payload)
+    payload["publication_ready_mirror"] = bool(payload["publication_ready"])
+    payload["seed_or_tiny"] = bool(payload.get("looks_like_smoke_test") or payload.get("is_tiny"))
+    payload["local_database_kind"] = _blast_database_kind(payload)
     payload["install_command"] = f"bioagent datasets blast --database {db_name} --install --force"
     payload["configured_path"] = str(root / db_name)
     return payload
+
+
+def _blast_database_kind(metadata: dict[str, object]) -> str:
+    if metadata.get("publication_ready"):
+        return "publication_ready_mirror"
+    if metadata.get("looks_like_smoke_test"):
+        return "seed_smoke_test"
+    if metadata.get("is_tiny"):
+        return "tiny_local_database"
+    if metadata.get("query_ready"):
+        return "local_database_unknown_quality"
+    return "missing"
 
 
 def _blast_publication_ready(metadata: dict[str, object]) -> bool:

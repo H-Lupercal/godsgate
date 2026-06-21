@@ -1,18 +1,17 @@
 [registry]
 version = 1
 
-# Trusted Galaxy tools are added here by:
-# python3 -m bioagent.cli galaxy-tools promote --source-id <source-id> --analysis-subtype bulk_rnaseq_count_matrix
-#
-# Source identifiers come from configs/galaxy_trusted_sources.toml.
-#
-# Example shape:
-# [tools.iuc_deseq2]
-# server_name = "base"
-# tool_id = "toolshed.g2.bx.psu.edu/repos/iuc/deseq2/deseq2/2.11.40.8"
-# tool_version = "2.11.40.8"
-# status = "trusted_provenance"
-# analysis_subtypes = ["bulk_rnaseq_count_matrix"]
-# input_roles = { count_matrix = "count_matrix", sample_sheet = "sample_sheet" }
-# output_roles = { differential_expression = "differential_expression" }
-# source_id = "iuc_deseq2"
+[tools.iuc_deseq2]
+server_name = "base"
+tool_id = "toolshed.g2.bx.psu.edu/repos/iuc/deseq2/deseq2/2.11.40.8"
+tool_version = "2.11.40.8"
+status = "trusted_validated"
+analysis_subtypes = ["bulk_rnaseq_count_matrix"]
+input_roles = { count_matrix = "count_matrix", sample_sheet = "sample_sheet" }
+output_roles = { differential_expression = "differential_expression" }
+parameters = {  }
+selection_keywords = ["deseq2", "differential expression", "count matrix", "bulk rna-seq"]
+description = "IUC DESeq2: differential expression from a count matrix and sample sheet."
+source_id = "iuc_deseq2"
+provenance = { provider = "iuc", source_repo = "https://github.com/galaxyproject/tools-iuc", source_path = "tools/deseq2", source_ref = "", source_url = "https://github.com/galaxyproject/tools-iuc/tree/main/tools/deseq2", content_sha256 = "", content_pinned = false, tool_version = "2.11.40.8", promoted_from_source = "iuc_deseq2" }
+validation = { evidence_path = "/tmp/godsgate_galaxy_sources_after_install.json", recorded_by = "galaxy-tools promote --validated" }

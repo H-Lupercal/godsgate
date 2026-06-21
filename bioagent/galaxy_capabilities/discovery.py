@@ -43,11 +43,41 @@ def discover_galaxy_capabilities(client: Any, analysis_subtype: str) -> list[Gal
                 name=str(item.get("name") or tool_id),
                 section=str(item.get("section") or item.get("panel_section_name") or ""),
                 description=str(item.get("description") or item.get("help") or ""),
-                inputs=dict(item.get("inputs", {}) or {}),
+                inputs=_normalize_tool_inputs(item.get("inputs")),
                 metadata=item,
             )
         )
     return candidates
+
+
+def _normalize_tool_inputs(raw_inputs: Any) -> dict[str, Any]:
+    """Return Galaxy tool inputs keyed by input name.
+
+    BioBlend can expose ``show_tool(...)["inputs"]`` as either a mapping or a
+    list of parameter dictionaries.  The planner expects a mapping so it can
+    check whether trusted registry bindings still resemble the live tool form.
+    """
+
+    if isinstance(raw_inputs, dict):
+        return dict(raw_inputs)
+    normalized: dict[str, Any] = {}
+    for item in list(raw_inputs or []):
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if name:
+            normalized[name] = item
+        for nested_key in ("inputs", "cases"):
+            nested = item.get(nested_key)
+            if nested_key == "cases":
+                nested_items = []
+                for case in list(nested or []):
+                    if isinstance(case, dict):
+                        nested_items.extend(list(case.get("inputs", []) or []))
+                normalized.update(_normalize_tool_inputs(nested_items))
+            else:
+                normalized.update(_normalize_tool_inputs(nested))
+    return normalized
 
 
 def _tool_is_plausible_for_subtype(item: dict[str, Any], analysis_subtype: str) -> bool:

@@ -9,7 +9,7 @@ import unittest
 
 from bioagent.config import BlastSettings
 import bioagent.integrations.blast as blast_module
-from bioagent.integrations.blast import BlastController, inspect_blast_database
+from bioagent.integrations.blast import BlastController, inspect_blast_database, probe_remote_blast_database
 from bioagent.models import BlastHit
 from bioagent.pipeline.homology import HomologySearchEngine
 from bioagent.workflow.schema import RelaxedHitPolicy
@@ -192,6 +192,59 @@ class BlastIntegrationTests(unittest.TestCase):
         self.assertEqual(hits[0].annotations["execution_backend"], "ncbi_remote_blast")
         self.assertEqual(hits[0].annotations["database"], "nt")
         self.assertTrue(hits[0].annotations["remote"])
+
+    def test_remote_probe_reports_success_without_requiring_hits(self) -> None:
+        settings = BlastSettings(remote_mode="always", homology_remote_timeout_seconds=17)
+        original_which = blast_module.shutil.which
+        original_run = blast_module.subprocess.run
+        try:
+            blast_module.shutil.which = lambda binary: f"/tmp/{binary}" if binary == "blastp" else None  # type: ignore[assignment]
+
+            def fake_run(command, *, capture_output, text, timeout=None):
+                self.assertEqual(timeout, 17)
+                self.assertIn("-remote", command)
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            blast_module.subprocess.run = fake_run  # type: ignore[assignment]
+
+            result = probe_remote_blast_database(settings, "blastp", "nr")
+        finally:
+            blast_module.shutil.which = original_which  # type: ignore[assignment]
+            blast_module.subprocess.run = original_run  # type: ignore[assignment]
+
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["probe_status"], "ok")
+        self.assertEqual(result["hit_count"], 0)
+
+    def test_remote_probe_reports_timeout_rpc_error_and_missing_binary(self) -> None:
+        settings = BlastSettings(remote_mode="always", homology_remote_timeout_seconds=3)
+        original_which = blast_module.shutil.which
+        original_run = blast_module.subprocess.run
+        try:
+            blast_module.shutil.which = lambda binary: f"/tmp/{binary}" if binary == "blastn" else None  # type: ignore[assignment]
+
+            def timeout_run(command, *, capture_output, text, timeout=None):
+                raise subprocess.TimeoutExpired(command, timeout)
+
+            blast_module.subprocess.run = timeout_run  # type: ignore[assignment]
+            timeout_result = probe_remote_blast_database(settings, "blastn", "nt")
+
+            def rpc_run(command, *, capture_output, text, timeout=None):
+                return SimpleNamespace(returncode=255, stdout="", stderr="Connection stream is in bad state (Blast4-request)")
+
+            blast_module.subprocess.run = rpc_run  # type: ignore[assignment]
+            rpc_result = probe_remote_blast_database(settings, "blastn", "nt")
+
+            missing_binary_result = probe_remote_blast_database(settings, "blastp", "nr")
+        finally:
+            blast_module.shutil.which = original_which  # type: ignore[assignment]
+            blast_module.subprocess.run = original_run  # type: ignore[assignment]
+
+        self.assertEqual(timeout_result["probe_status"], "timeout")
+        self.assertEqual(timeout_result["failure_category"], "timeout")
+        self.assertEqual(rpc_result["probe_status"], "failed")
+        self.assertEqual(rpc_result["failure_category"], "rpc_error")
+        self.assertEqual(missing_binary_result["probe_status"], "missing_binary")
 
     def test_search_plan_records_search_level_provenance(self) -> None:
         engine = HomologySearchEngine(BlastSettings(parallel_variants=False, remote_mode="always"))

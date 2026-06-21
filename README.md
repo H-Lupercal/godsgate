@@ -128,7 +128,7 @@ Each research-paper run now centers on these local artifacts:
 
 ## What You Need To Wire Locally
 
-- BLAST+ binaries for sequence-search capabilities. Publication-grade local `nt` and `nr` databases are preferred when disk is available, but the default `[blast] remote_mode = "fallback"` uses NCBI remote BLAST for now when local databases are missing, seed-only, or tiny.
+- BLAST+ binaries for sequence-search capabilities. Publication-grade local `nt` and `nr` mirrors are optional and very large; when you intentionally do not keep local mirrors, set `[blast] remote_mode = "always"` and use NCBI remote BLAST for `nt`/`nr`. The default `[blast] remote_mode = "fallback"` uses remote BLAST when local databases are missing, seed-only, or tiny.
 - `hmmscan` + `Pfam-A.hmm` for domain annotation features
 - `mafft` or `clustalo` for alignment follow-up
 - a reachable Hermes inference service configured in `[hermes]`; paper-producing workflows require Hermes manuscript intent classification, while low-level sequence function inference can still degrade to explicitly labeled heuristics
@@ -153,3 +153,11 @@ Each research-paper run now centers on these local artifacts:
 The orchestration, reasoning, state management, and tool execution are local. The frontend is primarily a review/dashboard layer over the local Godsgate API, while database retrieval wrappers are included for public sources and can prefer local mirrors or persist remote results into a local cache tree for lower-network or zero-network workflows.
 
 Remote BLAST fallback is not fully local: it sends sequence queries to NCBI BLAST through the installed BLAST+ `-remote` mode and records `execution_backend: ncbi_remote_blast` in hit provenance.
+
+The normal doctor command is intentionally fast and checks only that remote BLAST is configured and BLAST+ binaries are available. To prove that online `nt`/`nr` searches currently complete from this machine, run:
+
+```bash
+python3 -m bioagent.cli doctor --config configs/system.toml --deep-blast
+```
+
+Tiny or seed-style files under `data/blast/nt*` or `data/blast/nr*` are treated as smoke-test fixtures, not publication-ready mirrors. Tests create tiny BLAST databases in temporary directories instead of relying on committed runtime seed databases.

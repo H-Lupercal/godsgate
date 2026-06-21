@@ -1,68 +1,98 @@
 # TODO
 
-## Current Handoff: Honest Preprint Gate
+## Current Priority: Evidence Connectors And Optional Executors
 
-- Status: active branch context.
-- Before changing validation, execution routing, or manuscript-generation behavior, read `docs/codex-next-steps.md`.
-- Preserve the current priority: Godsgate must not overclaim placeholder, literature-only, or partially executed workflows as fresh computational results.
+Godsgate now has trusted Galaxy execution plumbing. The next useful expansion is
+not "run every biology model"; it is a disciplined evidence layer for sequence,
+structure, function, variant, imaging, and workflow hypotheses.
 
-## Orphan Crop Climate Pangenomics Run
+Principle: model outputs are computational/theoretical evidence. Godsgate should
+capture provenance, confidence, caveats, and disagreement rather than presenting
+predictions as experimental truth.
 
-- Status: `CAN_RUN_PARTIALLY`
-- Archive: `/home/neil/godsgate_results/orphan-crop-climate-pangenomics`
-- Best report to read: `/home/neil/godsgate_results/orphan-crop-climate-pangenomics/supplemental_evidence_review.md`
-- Raw Godsgate manuscript: `/home/neil/godsgate_results/orphan-crop-climate-pangenomics/godsgate_output/final_research_paper.md`
-
-### Truth Preflight
-
-- Verified: Godsgate ran against the active local repo, the Hermes inference bridge on `127.0.0.1:8000` was up, doctor passed, and the raw output was archived.
-- Not verified: No new pangenome assembly, structural variant calling, methylome analysis, GWAS, or field phenotype analysis was executed.
-- Inference risk: The biological answer is a literature/database synthesis, not a fresh computational result.
-- Caveat: Godsgate's raw `evidence_quality.json` says `passed: false`, `result_mode: placeholder_dominated_evidence`, with blockers `source_topic_facets_missing` and `placeholder_dominated_evidence`.
-
-### Use Guidance
-
-- Treat `supplemental_evidence_review.md` as the grounded deliverable.
-- Treat the raw Godsgate manuscript as provenance plus a partial workflow artifact.
-- Do not present this run as a fresh pangenomic, structural-variant, epigenomic, GWAS, or field-phenotyping analysis.
-
-### Next Engineering Target
-
-- Improve evidence retrieval and topic decomposition so future runs reduce `source_topic_facets_missing`.
-- Reduce placeholder-dominated evidence before treating raw Godsgate manuscripts as adequate final outputs.
-
-## AI Biology Executor Roadmap
-
-### Product Principle
+## Product Principle
 
 - Do not turn Godsgate into a giant ML repository.
-- Add AlphaFold, ESM, GigaTIME, BioNeMo, Parabricks, and BioClaw-style systems as optional scientific executors that Hermes can call through Godsgate's tool registry.
-- Every executor must produce normalized Godsgate artifacts: provenance, confidence, limitations, evidence claims, output paths, and validation caveats.
-- Godsgate's job is to route the task, run the right tool, capture provenance, score evidence quality, detect unsupported claims, build the evidence graph, write the report, and package the run.
-- The product is not the raw model output. The product is the ranked, evidence-backed biological explanation.
+- Add AlphaFold, ESM, GigaTIME, BioNeMo, Parabricks, BioClaw-style systems, and
+  related tools as optional scientific executors that Godsgate can call through
+  the tool registry.
+- Every executor must produce normalized Godsgate artifacts: provenance,
+  confidence, limitations, evidence claims, output paths, and validation caveats.
+- Godsgate's job is to route the task, run the right tool, capture provenance,
+  score evidence quality, detect unsupported claims, build the evidence graph,
+  write the report, and package the run.
+- The product is not the raw model output. The product is the ranked,
+  evidence-backed biological explanation.
 
-### Shared Evidence Contract
+## Evidence Quality Backlog
 
-- Add a shared `foundation_model_evidence` artifact format for model outputs.
-- Required fields:
-  - `tool_name`
-  - `tool_version`
-  - `input_type`
-  - `input_identifier`
-  - `input_hash`
-  - `parameters`
-  - `outputs`
-  - `confidence`
-  - `evidence_claims`
-  - `provenance`
-  - `limitations`
-- Treat all model outputs as computational/theoretical evidence unless supported by experimental data.
-- Make these artifacts consumable by existing sources, claims, citations, diagnostics, evidence graph, validation, reproducibility, manuscript, supplement, and packaging flows.
+- Improve evidence retrieval and topic decomposition so future runs reduce
+  `source_topic_facets_missing`.
+- Reduce placeholder-dominated evidence before treating raw Godsgate manuscripts
+  as adequate final outputs.
+- Preserve the core truth standard: Godsgate must not overclaim placeholder,
+  literature-only, model-only, or partially executed workflows as fresh
+  computational results.
+- Before changing validation, execution routing, or manuscript-generation
+  behavior, follow `AGENTS.md` and read `docs/codex-next-steps.md`.
 
-### Target Biological Question
+## Build Order
 
-- Test whether Godsgate can turn an unknown DNA, RNA, or protein input into a ranked, evidence-backed biological hypothesis.
-- Target chain:
+1. Add low-risk read-only evidence connectors.
+2. Add Biohub ESMC as the first model-backed executor.
+3. Add structure comparison and ranked hypothesis generation.
+4. Add optional structure/complex predictors for cross-checking.
+5. Add AlphaFold 3 only as a terms-gated optional executor.
+6. Keep protein design, binder design, and ligand screening behind explicit
+   design-mode and safety gates.
+7. Preserve exploratory tracks for GigaTIME, Parabricks, BioNeMo, and BioClaw so
+   they can be researched and tried without being mistaken for already-supported
+   Godsgate capabilities.
+
+## Shared Evidence Contract
+
+Add a shared `foundation_model_evidence` artifact for all model-backed outputs.
+
+Required fields:
+
+- `tool_name`
+- `tool_version`
+- `provider`
+- `model_id`
+- `model_version_or_ref`
+- `source_urls`
+- `license_or_terms_url`
+- `usage_constraints`
+- `input_type`
+- `input_identifier`
+- `input_hash`
+- `parameters`
+- `outputs`
+- `confidence`
+- `evidence_claims`
+- `provenance`
+- `limitations`
+- `cache_key`
+
+Every connector must record whether its evidence is:
+
+- experimental
+- curated database evidence
+- computational prediction
+- theoretical model output
+- literature-backed
+- unvalidated
+
+Make these artifacts consumable by existing sources, claims, citations,
+diagnostics, evidence graph, validation, reproducibility, manuscript, supplement,
+and packaging flows.
+
+## Target Biological Question
+
+Test whether Godsgate can turn an unknown DNA, RNA, or protein input into a
+ranked, evidence-backed biological hypothesis.
+
+Target chain:
 
 ```text
 sequence
@@ -74,41 +104,138 @@ sequence
 -> confidence + citations + caveats
 ```
 
-- The key evaluation question is: does the model add useful evidence beyond BLAST/Pfam alone?
-- Useful signals: remote homology, confident folded domains, conserved pockets, mutation-sensitive residues, interaction confidence, model agreement, and model disagreement.
+The key evaluation question is: does model evidence add useful signal beyond
+BLAST/Pfam/curated database evidence alone?
 
-## Phase 1: ESM Protein Foundation Modeling
+Useful signals:
 
-- Goal: improve unknown-protein interpretation inside the existing sequence-function workflow.
-- Build first because it is the easiest high-value integration and does not require the full AlphaFold 3, GigaTIME, or NVIDIA runtime burden.
+- remote homology.
+- confident folded domains.
+- conserved pockets.
+- mutation-sensitive residues.
+- interaction confidence.
+- model agreement.
+- model disagreement.
 
-### Scope
+## Phase 1: Read-Only Evidence Connectors
 
-- Add `bioagent/integrations/esm.py`.
-- Add optional config in `bioagent/config.py`:
+These should be first because they are high signal, cheaper than inference, and
+reduce overclaiming.
 
-```python
-@dataclass
-class ESMSettings:
-    enabled: bool = False
-    mode: str = "local"  # local | biohub
-    model: str = "biohub/ESMC-6B"
-    api_token_env: str = "BIOHUB_API_TOKEN"
+### AlphaFold DB Lookup
+
+- Add `tool.alphafold_db.lookup`.
+- Use the AlphaFold Protein Structure Database before expensive prediction.
+- Fetch existing predicted structures by UniProt accession when available.
+- Use it to determine whether the exact UniProt target or a close homolog already
+  has structure evidence.
+- Capture whether homolog transfer is justified or whether the sequence is a
+  divergent research target.
+- Store pLDDT/PAE-style confidence fields when available.
+- Record that AlphaFold DB structures are predictions, not experimental
+  structures.
+- Source: https://alphafold.ebi.ac.uk/api-docs
+
+### RCSB PDB Evidence
+
+- Audit and extend the existing RCSB connector in `bioagent/databases/structure/pdb.py`.
+- Use RCSB Data API metadata for experimental structures, ligands, assemblies,
+  citations, methods, and validation context.
+- Prefer experimental structures over predicted structures when both are
+  relevant.
+- Source: https://data.rcsb.org/
+
+### InterPro / Pfam / GO Annotation
+
+- Add or harden an InterPro-backed domain/function connector.
+- Capture InterPro entries, Pfam domains, PANTHER/CDD/Gene3D mappings, GO terms,
+  catalytic sites, transmembrane/signal/disorder annotations where available.
+- Use these as the baseline evidence that ESMC/structure models must improve on.
+- Source: https://www.ebi.ac.uk/interpro/api/
+
+### Foldseek Structure Search
+
+- Add `tool.structure.foldseek_search`.
+- Search predicted or experimental structures against PDB, AlphaFoldDB, and
+  ESMAtlas-scale structure sets.
+- Use for remote structural homology, fold comparison, clustering, and model
+  disagreement analysis.
+- Source: https://github.com/steineggerlab/foldseek
+
+### ESM Atlas Lookup
+
+- Add read-only ESM Atlas lookup before ESMFold2 prediction.
+- Use it to find existing ESM-derived structure/context evidence.
+- Keep separate from Biohub ESMC inference.
+- Source: https://github.com/Biohub/esm
+
+### Fast Structure Prediction
+
+- Add `tool.esmfold.predict_structure` and `tool.esmfold2.predict_structure`
+  aliases if both naming styles are useful.
+- Track ESMFold or ESMFold2 as the fast single-sequence option.
+- Consider OpenFold, ColabFold, Boltz-2, Chai-1, and Protenix as optional
+  alternatives depending on the input type.
+- Capture pLDDT, low-confidence regions, repeated domains, pockets/grooves, and
+  fold-similarity evidence.
+
+## Phase 2: Biohub ESMC Integration
+
+ESMC through Biohub is the best first model-backed connector.
+
+Feasibility notes:
+
+- Biohub exposes ESMC/ESMFold2 through Biohub Platform APIs and local Hugging
+  Face usage.
+- Biohub API access uses developer-console tokens, credits, and rate limits.
+- ESMC is useful for embeddings, sequence scoring, remote similarity, novelty,
+  and functional evidence.
+- ESMFold2 is useful for fast single-sequence structure prediction, but should be
+  a separate optional structure executor.
+- Biohub documents safety guardrails for controlled pathogens/toxins; Godsgate
+  should preserve those restrictions.
+- Source: https://github.com/Biohub/esm
+- Platform: https://biohub.ai
+
+Implementation tasks:
+
+- Add `bioagent/integrations/biohub_esm.py`.
+- Keep room for a higher-level `bioagent/integrations/esm.py` wrapper if the
+  connector later supports Biohub, local Hugging Face, and other ESM-family
+  backends behind one interface.
+- Back the config with an `ESMSettings` or Biohub-specific settings dataclass in
+  `bioagent/config.py`.
+- Add config only to `bioagent/config.py` and `configs/system.example.toml`;
+  do not edit `configs/system.toml`.
+- Add settings:
+
+```toml
+[biohub]
+enabled = false
+base_url = "https://biohub.ai"
+api_token_env = "BIOHUB_API_TOKEN"
+default_esmc_model = "esmc-600m-2024-12"
+default_hf_model = "biohub/ESMC-6B"
+cache_dir = ".godsgate/cache/biohub"
 ```
 
-- Add controller methods:
+- Add tools:
+  - `tool.esmc.embed`
+  - `tool.esmc.logits`
+  - `tool.esmc.variant_score`
+  - `tool.esm_atlas.lookup`
+  - `tool.esmfold2.predict_structure`
+- Add controller methods or tool wrappers:
   - `run_esm_profile(...)`
   - `run_esm_sae_features(...)`
   - `run_esmfold2_prediction(...)`
-- Register tools:
-  - `tool.esm.embed`
-  - `tool.esm.variant_score`
-  - `run_esm_profile`
-  - `run_esm_sae_features`
-  - `run_esmfold2_prediction`
-- Store embeddings, nearest-neighbor results, mutation scores, feature summaries, and model caveats as evidence nodes.
+- Cache outputs by sequence hash, model id, and parameters.
+- Mock the network boundary in tests.
+- Add a doctor check that verifies configuration without printing tokens.
+- Store embeddings, nearest-neighbor results, mutation scores, feature summaries,
+  and model caveats as evidence nodes.
 
-### Pipeline Placement
+Pipeline placement:
 
 ```text
 fetch_ncbi_data
@@ -118,44 +245,90 @@ run_esm_profile
 summarize_function
 ```
 
-### Outputs To Capture
+Outputs to capture:
 
-- Protein embedding path.
-- Nearest known proteins or families.
-- Residue-level features.
-- Zero-shot mutation scores when requested.
-- Interpretable sparse-autoencoder feature summaries when available.
-- Functional similarity and novelty score.
-- Confidence and limitations.
+- protein embedding path.
+- nearest known proteins or families.
+- residue-level features.
+- zero-shot mutation scores when requested.
+- interpretable sparse-autoencoder feature summaries when available.
+- functional similarity and novelty score.
+- confidence and limitations.
 
-## Phase 2: Structure Evidence
+## Phase 3: Structure Comparison And Hypothesis Ranking
 
-### AlphaFold DB Lookup
+- Add `tool.structure.compare`.
+- Add `tool.hypothesis.rank`.
+- Combine BLAST, UniProt, InterPro/Pfam, RCSB, AlphaFold DB, Foldseek, ESMC,
+  ESM Atlas, and citations.
+- Output ranked hypotheses with confidence and caveats.
+- Never state "this protein is X" from one model alone.
+- Compare predicted folds to known structures.
+- Capture pLDDT, PAE, pTM, ipTM, pocket residues, conserved motifs, interface
+  confidence, and model disagreement.
+- For complexes, treat ipTM-like confidence bands carefully:
+  - high confidence interaction evidence above strong thresholds.
+  - likely failure below weak thresholds.
+  - gray zone should remain uncertain.
 
-- Add `tool.alphafold_db.lookup`.
-- Check AlphaFold DB before expensive prediction.
-- Use it to determine whether the exact UniProt target or a close homolog already has structure evidence.
-- Capture whether homolog transfer is justified or whether the sequence is a divergent research target.
+Preferred wording pattern:
 
-### Fast Structure Prediction
+```text
+The best-supported hypothesis is X because curated domains, sequence homology,
+structure search, and ESMC similarity agree. Confidence is medium because the
+substrate specificity and organism-level role remain unvalidated.
+```
 
-- Add `tool.esmfold.predict_structure`.
-- Track ESMFold or ESMFold2 as the fast single-sequence option.
-- Consider OpenFold2 or ColabFold-style execution as optional alternatives.
-- Capture pLDDT, low-confidence regions, repeated domains, pockets/grooves, and fold-similarity evidence.
+Validation benchmark:
+
+- 5 well-known proteins such as GFP, hemoglobin, insulin receptor domain,
+  lysozyme, and carbonic anhydrase.
+- 5 proteins with known structures but weaker annotations.
+- 5 unknown or hypothetical bacterial proteins.
+- 5 proteins from real Godsgate workflows.
+
+For each target, compare:
+
+- BLAST/UniProt/InterPro baseline.
+- RCSB and AlphaFold DB lookup.
+- Foldseek structure search.
+- ESMC embedding/logit evidence.
+- Optional structure prediction.
+- Final ranked hypothesis with citations and caveats.
+
+Success metric: Godsgate identifies when model evidence improves, fails to
+improve, or conflicts with baseline annotation.
+
+## Phase 4: Optional Structure And Complex Predictors
+
+These are useful, but they should be optional compute executors, not default
+read-only connectors.
 
 ### AlphaFold 3
 
-- Add `bioagent/integrations/alphafold3.py`.
-- Keep AlphaFold 3 as a separate optional executor, not a core dependency.
-- Expose:
-  - `run_alphafold3_prediction(input_json, output_dir)`
-  - `summarize_alphafold3_output(output_dir)`
-  - `extract_structure_confidence(output_dir)`
-- Register:
-  - `tool.alphafold3.predict_complex`
-  - `run_alphafold3_prediction`
-- Store:
+Recommendation: start with AlphaFold DB retrieval, not AlphaFold 3 generation.
+
+- Add `bioagent/integrations/alphafold3.py` only when terms and runtime are
+  explicitly configured.
+- Do not automate or scrape the AlphaFold Server web UI.
+- Use local AlphaFold 3 only when the user has model parameter access, compatible
+  non-commercial use, Docker/CUDA, required databases, and suitable GPU capacity.
+- Capture Google/DeepMind terms and output restrictions with every run.
+- Add explicit non-clinical and theoretical-model caveats.
+- Sources:
+  - https://github.com/google-deepmind/alphafold3
+  - https://github.com/google-deepmind/alphafold3/blob/main/WEIGHTS_TERMS_OF_USE.md
+  - https://github.com/google-deepmind/alphafold3/blob/main/OUTPUT_TERMS_OF_USE.md
+
+Potential tools:
+
+- `tool.alphafold3.predict_complex`
+- `tool.alphafold3.summarize_output`
+- `run_alphafold3_prediction(input_json, output_dir)`
+- `summarize_alphafold3_output(output_dir)`
+- `extract_structure_confidence(output_dir)`
+
+Expected output layout:
 
 ```text
 analysis/structures/alphafold3/<target>/
@@ -165,65 +338,105 @@ analysis/structures/alphafold3/<target>/
   ranking_scores.json
   provenance.json
   structure_summary.json
+  limitations.json
 ```
 
-- Use AlphaFold 3 as a gold-standard experimental reference for serious non-commercial complex experiments, especially proteins, DNA, RNA, ligands, ions, and modifications.
-- Do not make it the default local Godsgate engine because local setup can require large databases, high RAM, Docker/CUDA, and serious GPU capacity.
-- Add explicit non-clinical and theoretical-model caveats.
-- Respect model parameter and output usage restrictions, including non-commercial constraints where applicable.
+### Boltz-2
 
-### Structure Comparison
+- Use for open biomolecular complex prediction and binding-affinity evidence.
+- Stronger fit than AlphaFold 3 for commercial-compatible exploration because
+  code and weights are MIT licensed.
+- Treat affinity outputs as screening evidence, not lead-optimization truth.
+- Source: https://github.com/jwohlwend/boltz
 
-- Add `tool.structure.compare`.
-- Compare predicted folds to known structures.
-- Capture pLDDT, PAE, pTM, ipTM, pocket residues, conserved motifs, interface confidence, and model disagreement.
-- For complexes, treat ipTM-like confidence bands carefully:
-  - high confidence interaction evidence above strong thresholds.
-  - likely failure below weak thresholds.
-  - gray zone should remain uncertain.
+### Chai-1
 
-## Phase 3: Ranked Hypothesis Generation
+- Use as an AF3-like cross-check for proteins, small molecules, DNA/RNA,
+  glycosylations, and restrained prediction.
+- Apache 2.0 code and weights make licensing friendlier than AlphaFold 3.
+- Source: https://github.com/chaidiscovery/chai-lab
 
-- Add `tool.hypothesis.rank`.
-- Combine BLAST, UniProt, Pfam/HMMER, ESM, structure, conserved residues, AlphaFold DB, and citations.
-- Output ranked hypotheses with confidence and caveats.
-- Never state "this protein is X" based on one model.
-- Preferred wording pattern:
+### Protenix
 
-```text
-The best-supported hypothesis is X because BLAST, Pfam, ESM, structure,
-and conserved residues agree. Confidence is medium because substrate and
-organism-level role are still unvalidated.
-```
+- Track as a newer open AF3-style biomolecular structure predictor.
+- Apache 2.0 code and model parameters are attractive, but treat maturity as a
+  review item before default routing.
+- Source: https://github.com/bytedance/Protenix
 
-### Validation Experiment
+### ColabFold / MMseqs2
 
-- Run a 20-protein benchmark:
-  - 5 well-known proteins such as GFP, hemoglobin, insulin receptor domain, lysozyme, and carbonic anhydrase.
-  - 5 proteins with known structures but weaker annotations.
-  - 5 unknown or hypothetical bacterial proteins.
-  - 5 proteins from real Godsgate workflows.
-- For each protein:
-  - BLAST, UniProt, and Pfam baseline.
-  - ESM embedding and nearest known proteins.
-  - ESMFold/OpenFold structure.
-  - AlphaFold DB lookup.
-  - Fold comparison.
-  - Ranked hypotheses with confidence, citations, and caveats.
-- Success metric: Godsgate identifies when model evidence improves, fails to improve, or conflicts with baseline annotation.
+- Use as a practical AF2-style local folding and MSA workhorse.
+- Useful for batching, local execution, and AF3-compatible MSA JSON export.
+- Source: https://github.com/sokrypton/ColabFold
 
-## Phase 4: GigaTIME Pathology Branch
+### OpenFold
 
-- Goal: extend the existing imaging branch into H&E to virtual immune/spatial profiling research.
-- Add `bioagent/integrations/gigatime.py`.
-- Extend `imaging_segmentation` with:
+- Track as a trainable, PyTorch AlphaFold 2 reproduction and local research
+  fallback.
+- Source: https://github.com/aqlaboratory/openfold
+
+## Phase 5: Design And Ligand Tools, Gated
+
+These tools move Godsgate from interpretation into intervention/design. They
+should be explicitly opt-in.
+
+### RFdiffusion And ProteinMPNN
+
+- RFdiffusion: de novo protein, motif scaffolding, and binder design.
+- ProteinMPNN: sequence design/scoring for fixed or generated backbones.
+- Require explicit design mode, safety review, provenance capture, and clear
+  "not experimentally validated" language.
+- Sources:
+  - https://github.com/RosettaCommons/RFdiffusion
+  - https://github.com/dauparas/ProteinMPNN
+
+### Docking And Ligand Screening
+
+- DiffDock: protein-small molecule pose prediction, not direct affinity.
+- GNINA: docking with CNN scoring/optimization.
+- AutoDock Vina: fast open-source docking and virtual screening baseline.
+- Require ligand/protein input validation, scoring caveats, and no therapeutic
+  claims without external validation.
+- Sources:
+  - https://github.com/gcorso/DiffDock
+  - https://github.com/gnina/gnina
+  - https://github.com/ccsb-scripps/AutoDock-Vina
+
+### AlphaMissense
+
+- Add only for human missense variant interpretation.
+- Prefer lookup of precomputed predictions rather than attempting new inference;
+  trained model weights are not released.
+- Record that labels are computational predictions and not ACMG/AMP clinical
+  classifications.
+- Sources:
+  - https://github.com/google-deepmind/alphamissense
+  - https://alphamissense.hegelab.org/
+
+## Phase 6: Other Executors To Try
+
+These ideas are not stale. They should stay in the roadmap as exploratory
+tracks, but each one needs a focused feasibility pass before implementation.
+
+### GigaTIME Pathology Branch
+
+- Goal: extend Godsgate's imaging branch into H&E/pathology-derived immune or
+  spatial profiling research.
+- Research first:
+  - model access and license terms.
+  - expected input image formats and preprocessing.
+  - runtime requirements.
+  - whether outputs are cell-level, patch-level, slide-level, channel-like, or
+    summary-only.
+- Potential module: `bioagent/integrations/gigatime.py`.
+- Potential analysis subtypes:
   - `pathology_virtual_mif`
   - `tumor_microenvironment_modeling`
   - `virtual_spatial_proteomics`
-- Expose:
-  - `run_gigatime_virtual_mif(image_input, output_dir)`
-  - `summarize_tme_profile(gigatime_output_dir)`
-- Output:
+- Potential tools:
+  - `run_gigatime_virtual_mif`
+  - `summarize_tme_profile`
+- Expected output layout:
 
 ```text
 analysis/pathology/gigatime/
@@ -234,40 +447,49 @@ analysis/pathology/gigatime/
   limitations.json
 ```
 
-- Add settings:
+- Potential settings:
 
-```python
-@dataclass
-class GigaTIMESettings:
-    enabled: bool = False
-    env_name: str = "gigatime"
-    model_source: str = "prov-gigatime/GigaTIME"
-    hf_token_env: str = "HF_TOKEN"
-    output_root: str = "analysis/pathology/gigatime"
+```toml
+[gigatime]
+enabled = false
+env_name = "gigatime"
+model_source = "prov-gigatime/GigaTIME"
+hf_token_env = "HF_TOKEN"
+output_root = "analysis/pathology/gigatime"
 ```
 
+- Back this config with a `GigaTIMESettings` dataclass in `bioagent/config.py`
+  if the integration moves past feasibility research.
 - Add research-only and non-clinical caveats.
 - Require runtime/model-access checks before execution.
+- Do not imply clinical diagnostic validity without external validation.
 
-## Phase 5: Parabricks Variant Calling Branch
+### Parabricks Variant Calling Branch
 
-- Goal: support WGS/WES secondary analysis and variant evidence reports.
-- Add `bioagent/integrations/parabricks.py`.
-- Add analysis subtypes:
+- Goal: support GPU-accelerated WGS/WES secondary analysis and variant evidence
+  reports when NVIDIA Parabricks is available.
+- Research first:
+  - license and installation requirements.
+  - GPU/runtime requirements.
+  - whether local Docker, NGC, or cloud execution is the right path.
+  - expected FASTQ/BAM/CRAM/reference inputs.
+- Potential module: `bioagent/integrations/parabricks.py`.
+- Potential analysis subtypes:
   - `variant_calling_parabricks`
   - `genomics_secondary_analysis`
   - `wgs_wes_variant_calling`
-- Add dedicated inputs or map through current Galaxy-style inputs:
+- Potential tools:
+  - `run_parabricks_germline`
+  - `run_parabricks_deepvariant`
+  - `summarize_variant_calling_outputs`
+  - `run_parabricks_variant_calling`
+- Expected inputs:
   - `--fastq-r1`
   - `--fastq-r2`
+  - `--bam`
   - `--reference-fasta`
   - `--known-sites-vcf`
-- Expose:
-  - `run_parabricks_germline(fastq_r1, fastq_r2, reference_fasta, output_dir)`
-  - `run_parabricks_deepvariant(bam_or_fastq, reference_fasta, output_dir)`
-  - `summarize_variant_calling_outputs(vcf, qc_files)`
-- Register `run_parabricks_variant_calling`.
-- Output:
+- Expected output layout:
 
 ```text
 analysis/variant_calling/
@@ -280,12 +502,18 @@ analysis/variant_calling/
 
 - Claims must remain computational unless independently validated.
 
-## Phase 6: BioNeMo / NVIDIA NIM Model Service Layer
+### BioNeMo / NVIDIA NIM Model Service Layer
 
-- Goal: optional remote or GPU-backed service layer for AI biology and drug discovery models.
-- Add `bioagent/integrations/bionemo.py`.
+- Goal: optional remote or GPU-backed service layer for AI biology and drug
+  discovery models.
+- Research first:
+  - currently available BioNeMo/NIM models.
+  - pricing, rate limits, and account requirements.
+  - local NIM versus hosted API behavior.
+  - license and allowed-use terms for each model.
+- Potential module: `bioagent/integrations/bionemo.py`.
 - Keep disabled unless credentials and runtime are explicitly configured.
-- Add config:
+- Potential config:
 
 ```toml
 [bionemo]
@@ -296,24 +524,29 @@ api_key_env = "NVIDIA_API_KEY"
 default_model = ""
 ```
 
-- Expose:
-  - `run_bionemo_model(model_name, payload)`
-  - `run_bionemo_virtual_screening(target_structure, ligand_library)`
-  - `run_bionemo_binder_design(target_sequence_or_structure)`
+- Potential tools:
+  - `run_bionemo_model`
+  - `run_bionemo_virtual_screening`
+  - `run_bionemo_binder_design`
 - Initial test set:
-  - ESM2 embeddings.
-  - ESMFold or OpenFold2.
-  - OpenFold3 or Boltz-2 for complexes.
+  - ESM2-style embeddings.
   - MSA search.
-- Avoid binder-design workflows until Godsgate has safety rules, provenance capture, and validation gates for design/screening claims.
-- Track Boltz-2 and OpenFold3 as possible alternatives for complex modeling, with license and maturity checks before routing user work to them.
+  - ESMFold/OpenFold-style structure prediction.
+  - OpenFold3/Boltz-2-style complex prediction.
+  - virtual screening.
+- Avoid binder-design and virtual-screening workflows until Godsgate has safety
+  rules, provenance capture, and validation gates for design/screening claims.
+- Track Boltz-2, OpenFold-style, and OpenFold3-style alternatives for complex
+  modeling, with license and maturity checks before routing user work to them.
 
-## Phase 7: BioClaw-Style Skill Adapter
+### BioClaw-Style Skill Adapter
 
-- Goal: safely consume external bioinformatics skill modules without letting them bypass Godsgate's provenance and validation system.
-- Add `bioagent/integrations/skills.py`.
-- Treat BioClaw and ClawBio-style systems as skill adapters, not as a hardwired external agent.
-- Support skill layout:
+- Goal: safely consume external bioinformatics skill modules without letting
+  them bypass Godsgate's provenance, sandboxing, and validation systems.
+- Treat BioClaw and ClawBio-style systems as skill adapters, not as a hardwired
+  external agent.
+- Potential module: `bioagent/integrations/skills.py`.
+- Potential skill layout:
 
 ```text
 skills/
@@ -327,12 +560,12 @@ skills/
     runner.py
 ```
 
-- Expose:
-  - `list_installed_skills()`
-  - `inspect_skill(skill_name)`
-  - `run_skill(skill_name, payload, sandbox=True)`
-- Register:
+- Potential tools:
+  - `list_installed_skills`
   - `list_external_skills`
+  - `inspect_skill`
+  - `inspect_external_skill`
+  - `run_skill`
   - `run_external_skill`
 - Guardrails:
   - skills must be allowlisted.
@@ -342,11 +575,32 @@ skills/
   - outputs must become Godsgate artifacts.
   - untrusted skills trigger human review gates.
 
+## Implementation Locations
+
+- Read-only database connectors:
+  - `bioagent/databases/structure/`
+  - `bioagent/databases/protein/`
+- Model/API integrations:
+  - `bioagent/integrations/`
+- Tool registration:
+  - `bioagent/tools/registry.py`
+- Controller methods:
+  - `bioagent/controller.py`
+- Config:
+  - `bioagent/config.py`
+  - `configs/system.example.toml`
+- Tests:
+  - `tests/test_*`
+
+Do not store API keys in committed files. Do not print tokens in logs, doctor
+checks, or review artifacts.
+
 ## Registry, Workflow, And Routing Updates
 
 ### Integration Modules
 
-- Add:
+- Add or extend:
+  - `bioagent/integrations/biohub_esm.py`
   - `bioagent/integrations/esm.py`
   - `bioagent/integrations/alphafold3.py`
   - `bioagent/integrations/gigatime.py`
@@ -358,6 +612,8 @@ skills/
 
 - Add methods to `AutonomousBioPipeline`:
   - `run_esm_profile(...)`
+  - `run_esm_sae_features(...)`
+  - `run_esmfold2_prediction(...)`
   - `run_alphafold3_prediction(...)`
   - `run_gigatime_virtual_mif(...)`
   - `run_bionemo_model(...)`
@@ -366,19 +622,25 @@ skills/
 
 ### Tool Registry
 
-- Add `ToolSpec`s in `bioagent/tools/registry.py`:
+- Add `ToolSpec`s in `bioagent/tools/registry.py` for the new connectors and
+  optional executors.
+- Ensure all new tools appear in manifest export.
+- Suggested tool ids:
   - `run_esm_profile`
+  - `run_esm_sae_features`
+  - `run_esmfold2_prediction`
   - `run_alphafold3_prediction`
   - `run_gigatime_virtual_mif`
   - `run_bionemo_model`
   - `run_parabricks_variant_calling`
   - `list_external_skills`
   - `run_external_skill`
-- Ensure all new tools appear in manifest export.
 
 ### Hermes Workflow
 
-- Update `configs/hermes_research_paper_workflow.yaml` with optional callables:
+- Update `configs/hermes_research_paper_workflow.yaml` with optional callables
+  only after the corresponding tool is implemented and tested.
+- Example callables from the original roadmap:
 
 ```json
 {"name": "run_esm_profile", "callable": "bioagent.tools.registry:run_esm_profile"}
@@ -386,7 +648,7 @@ skills/
 {"name": "run_gigatime_virtual_mif", "callable": "bioagent.tools.registry:run_gigatime_virtual_mif"}
 ```
 
-- Add optional steps:
+- Potential optional steps:
   - `protein_foundation_modeling`
   - `structure_prediction`
   - `pathology_virtual_profiling`
@@ -394,8 +656,8 @@ skills/
 
 ### Execution Routing
 
-- Update `bioagent/research/execution.py`.
-- Add executable non-sequence branches:
+- Update `bioagent/research/execution.py` once each branch has a real executor.
+- Candidate executable non-sequence branches:
 
 ```python
 EXECUTABLE_NONSEQUENCE_BRANCHES = {
@@ -404,7 +666,7 @@ EXECUTABLE_NONSEQUENCE_BRANCHES = {
 }
 ```
 
-- Update `_classify_project()` to recognize:
+- Update project classification to recognize:
   - `alphafold`
   - `structure prediction`
   - `protein foundation model`
@@ -417,6 +679,9 @@ EXECUTABLE_NONSEQUENCE_BRANCHES = {
   - `whole genome sequencing`
 
 ## Immediate Commands To Try
+
+These are exploratory commands, not evidence that the optional executors are
+already wired.
 
 ### Research-Only Comparison
 
@@ -450,44 +715,36 @@ python3 -m bioagent.cli research-paper \
   --image-input path/to/image.tif
 ```
 
-## Build Order
-
-1. Fix current evidence retrieval and placeholder dominance issues.
-2. Add shared model-evidence artifact contract.
-3. Add ESM profile integration.
-4. Add AlphaFold DB lookup and fast structure prediction.
-5. Add ranked hypothesis generation and 20-protein benchmark.
-6. Add AlphaFold 3 optional executor.
-7. Add GigaTIME pathology branch.
-8. Add Parabricks variant-calling branch.
-9. Add BioNeMo/NIM optional model service layer.
-10. Add BioClaw-style skill adapter.
-
 ## Open Access Onboarding
 
-- Before Godsgate becomes an open access repository, add a Hermes-style onboarding process for first-time users.
-- The onboarding should feel like a guided research assistant, not a pile of commands: ask what the user is trying to study, identify the input type, explain which workflows are available, and recommend a truthful first run.
-- Add an `onboard` or `doctor --onboarding` command that checks:
+- Add an `onboard` or `doctor --onboarding` command for first-time users.
+- Detect available workflows and optional executors without implying they are
+  configured.
+- Check:
   - Python version and package install.
   - local configuration files.
   - Hermes bridge availability.
-  - optional Galaxy configuration.
-  - available credentials without printing secrets.
+  - Galaxy configuration and trusted execution coverage.
+  - optional Biohub/AlphaFold/structure executor settings without printing
+    secrets.
   - writable output/archive directories.
-  - whether heavyweight optional executors are disabled, configured, or unavailable.
-- Provide safe starter workflows:
-  - literature-only research paper.
+- Provide starter workflows:
+  - literature-only research brief.
   - sequence annotation demo.
-  - small local protein workflow.
+  - small protein evidence workflow.
   - RNA-seq/count-matrix dry run.
   - imaging input dry run.
-- Include sample data or small fixtures that run quickly and prove the system works without GPU, commercial APIs, or private datasets.
-- Make onboarding explicitly teach Godsgate's truth model:
+- Include sample data or small fixtures that run quickly and prove the system
+  works without GPU, commercial APIs, or private datasets.
+- Teach the truth model:
   - literature synthesis is not fresh computation.
   - placeholder-dominated evidence is not a final manuscript.
   - model predictions are computational/theoretical evidence.
-  - clinical, diagnostic, therapeutic, and commercial-use claims require extra gates.
-- Generate a first-run report that tells the user what is ready, what is missing, and what kind of scientific claims Godsgate can responsibly make on their machine.
+  - clinical, diagnostic, therapeutic, and commercial-use claims require extra
+    gates.
+- Generate a first-run report that tells the user what is ready, what is missing,
+  and what kind of scientific claims Godsgate can responsibly make on their
+  machine.
 - Add documentation for common paths:
   - "I only want a research brief."
   - "I have a protein sequence."
@@ -495,12 +752,21 @@ python3 -m bioagent.cli research-paper \
   - "I have images."
   - "I want to connect Galaxy."
   - "I want to enable optional AI biology executors."
-- Add tests that keep onboarding honest: no success state unless required checks actually pass, and no workflow should imply unsupported computation.
+- Add tests that keep onboarding honest: no success state unless required checks
+  actually pass, and no workflow should imply unsupported computation.
 
 ## Cross-Cutting Guardrails
 
-- Heavy ML stacks must remain optional, containerized, or API-backed.
-- Default install should stay lightweight.
-- Every executor must fail closed when credentials, model access, databases, GPU, Docker, or required inputs are missing.
-- Every manuscript section using model evidence must state whether evidence is computational, theoretical, literature-backed, experimentally validated, or unvalidated.
-- Clinical, diagnostic, therapeutic, or commercial-use claims require explicit validation and licensing review gates.
+- Default install stays lightweight.
+- Heavy ML stacks remain optional, containerized, API-backed, or external-job
+  backed.
+- Every executor fails closed when credentials, model access, databases, GPU,
+  Docker, or required inputs are missing.
+- Every model run records source, model id, model version/ref, terms, inputs,
+  parameters, output paths, confidence, and limitations.
+- Every manuscript section using model evidence states whether the evidence is
+  computational, theoretical, literature-backed, experimentally validated, or
+  unvalidated.
+- Clinical, diagnostic, therapeutic, pathogen/toxin, binder-design, ligand
+  screening, and commercial-use claims require explicit validation and licensing
+  review gates.

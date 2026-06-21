@@ -1,0 +1,282 @@
+================================================================================
+Added: 2026-06-20 18:25:36
+PROMPT:
+list all the things godsgate needs intalled to run, I'm going to give that to codex and have him create a file for things the user needs to isntall before being able to use godsgate.
+
+OUTPUT:
+Truth preflight
+- Verified: `pyproject.toml` declares only `PyYAML>=6.0` and `bioblend>=1.5.0` as Python dependencies.
+- Verified: `doctor` checks BLAST+, HMMER/Pfam, MAFFT/Clustal Omega, DIAMOND, Pandoc, Hermes bridge, Galaxy auth/tool registry, and BLAST/Pfam datasets.
+- Not verified: I did not audit every optional export or app UI dependency beyond current code/doctor surfaces.
+- Inference risk: Some items below are required only for specific Godsgate modes, not every minimal run.
+
+Here is the list I’d give Codex to turn into a prerequisite/install file.
+
+Required baseline
+
+1. Python runtime
+- Python `>=3.11`
+- Must install packages into the same interpreter used to run Godsgate.
+- On this machine Godsgate is using:
+  - `/home/neil/miniconda3/bin/python3`
+
+2. Python packages
+From `pyproject.toml`:
+- `PyYAML>=6.0`
+- `bioblend>=1.5.0`
+
+Observed transitive packages installed with BioBlend:
+- `requests-toolbelt`
+- `tinydb`
+- `tuspy`
+
+Recommended install command:
+```bash
+python3 -m pip install --upgrade "PyYAML>=6.0" "bioblend>=1.5.0"
+```
+
+3. Core local bioinformatics binaries
+Required for sequence/homology workflows:
+- `blastn`
+- `blastp`
+- `blastx`
+- `tblastn`
+- `makeblastdb`
+
+These come from NCBI BLAST+.
+
+4. Domain annotation binaries
+Required for Pfam/HMMER domain annotation:
+- `hmmscan`
+- `hmmpress`
+
+These come from HMMER.
+
+5. Alignment binaries
+Required for alignment follow-up:
+- `mafft`
+- `clustalo`
+
+MAFFT is preferred by current config. Clustal Omega is also checked.
+
+6. Document/export binaries
+Required for DOCX/PDF-style exports and packaging:
+- `pandoc`
+
+Optional or mode-specific
+
+7. DIAMOND
+Optional but useful for faster protein similarity:
+- `diamond`
+
+Current doctor reports this as warning if missing, not a hard blocker.
+
+8. Galaxy account and API key
+Required for Galaxy-backed workflows:
+- a usegalaxy.org account
+- an API key in `configs/system.toml`
+- account must be activated
+- Godsgate must authenticate as a real account, not anonymous
+
+9. BioBlend backend
+Required for Galaxy file upload execution:
+- `bioblend` installed in the same Python environment as Godsgate
+
+Without it, Godsgate can sometimes list Galaxy tools/histories but cannot upload files through its normal backend.
+
+10. Trusted Galaxy tool/workflow registry
+Required before Godsgate will auto-run Galaxy tools/workflows:
+- `configs/galaxy_tools.toml`
+- `configs/galaxy_workflows.toml`
+
+For bulk RNA-seq count-matrix smoke testing, this trusted tool entry is needed:
+- source id: `iuc_deseq2`
+- tool: `toolshed.g2.bx.psu.edu/repos/iuc/deseq2/deseq2/2.11.40.8`
+- analysis subtype: `bulk_rnaseq_count_matrix`
+
+Promotion command shape:
+```bash
+python3 -m bioagent.cli galaxy-tools promote \
+  --config configs/system.toml \
+  --source-id iuc_deseq2 \
+  --analysis-subtype bulk_rnaseq_count_matrix \
+  --validated \
+  --evidence <path-to-validation-evidence>
+```
+
+Runtime services
+
+11. Hermes inference bridge
+Required for paper-producing workflows and manuscript intent classification:
+```bash
+python3 -m bioagent.cli serve-hermes \
+  --config configs/system.toml \
+  --host 127.0.0.1 \
+  --port 8765
+```
+
+Health check:
+```bash
+curl -sS --max-time 3 http://127.0.0.1:8765/health
+```
+
+Expected:
+```json
+{"status":"ok","provider":"hermes"}
+```
+
+Datasets and indexes
+
+12. BLAST databases
+Required for meaningful local BLAST search:
+- `data/blast/nt`
+- `data/blast/nr`
+
+Current seed databases may pass query-readiness checks but are not publication-grade.
+
+Expected installation command shape:
+```bash
+python3 -m bioagent.cli datasets blast --database nt --install --force
+python3 -m bioagent.cli datasets blast --database nr --install --force
+```
+
+13. Pfam database
+Required for real Pfam domain annotation:
+- `data/domains/Pfam-A.hmm`
+- hmmpress index files:
+  - `.h3f`
+  - `.h3i`
+  - `.h3m`
+  - `.h3p`
+
+Install command shape:
+```bash
+python3 -m bioagent.cli datasets pfam --install
+```
+
+14. DIAMOND databases
+Optional:
+- `data/diamond/swissprot`
+
+Install/build command depends on local FASTA availability. Godsgate has a `datasets diamond` CLI.
+
+Configuration files Godsgate expects
+
+15. Core config/workflow files
+- `configs/system.toml`
+- `configs/hermes_workflow.yaml`
+- `configs/hermes_research_paper_workflow.yaml`
+- `configs/openclaw_workflow.yaml`
+
+16. Galaxy config/registry files
+- `configs/galaxy_tools.toml`
+- `configs/galaxy_workflows.toml`
+- `configs/galaxy_trusted_sources.toml`
+
+External network/API access
+
+17. Required/recommended network access
+- NCBI E-utilities
+- NCBI BLAST remote fallback, if local `nt`/`nr` are not publication-grade
+- UniProt
+- Ensembl
+- Europe PMC / PubMed-style literature endpoints
+- usegalaxy.org, if Galaxy workflows are enabled
+
+18. NCBI identity
+Recommended for polite NCBI usage:
+- contact email configured in `configs/system.toml`
+- optional NCBI API key
+
+Verification commands for the install file
+
+Codex should include these checks:
+
+```bash
+python3 -m pip show PyYAML bioblend
+python3 -m bioagent.cli --help
+python3 -m bioagent.cli doctor --config configs/system.toml
+python3 -m bioagent.cli show-tools --config configs/system.toml
+python3 -m bioagent.cli show-agent-manifest --agent hermes --config configs/system.toml
+python3 -m bioagent.cli galaxy-tools validate --config configs/system.toml
+python3 -m bioagent.cli galaxy-workflows validate --config configs/system.toml
+```
+
+Binary checks:
+```bash
+command -v blastn
+command -v blastp
+command -v blastx
+command -v tblastn
+command -v makeblastdb
+command -v hmmscan
+command -v hmmpress
+command -v mafft
+command -v clustalo
+command -v pandoc
+command -v diamond || true
+```
+
+Minimal categories for a user-facing prerequisite file
+
+Use these buckets:
+
+- Python:
+  - Python >=3.11
+  - PyYAML
+  - BioBlend
+
+- Local bioinformatics tools:
+  - BLAST+
+  - HMMER
+  - MAFFT
+  - Clustal Omega
+  - optional DIAMOND
+
+- Export tools:
+  - Pandoc
+
+- Local datasets:
+  - BLAST `nt`
+  - BLAST `nr`
+  - Pfam-A HMM plus hmmpress indexes
+  - optional DIAMOND SwissProt
+
+- Credentials/config:
+  - NCBI email
+  - optional NCBI API key
+  - Galaxy API key
+  - activated Galaxy account
+  - trusted Galaxy tool/workflow registry entries
+
+- Runtime services:
+  - Hermes bridge on `127.0.0.1:8765`
+
+- Verification:
+  - `doctor`
+  - CLI help
+  - Galaxy registry validation
+  - Hermes health check
+  - binary checks
+
+================================================================================
+Added: 2026-06-20 18:25:36
+PROMPT:
+currently are the nt/nr databases callable from the internet?
+
+OUTPUT:
+Truth preflight
+- Blocked access: the live remote BLAST probe command was blocked by user-denial/approval handling, so I did not verify current internet callability of `nt` or `nr`.
+- Not verified: I cannot truthfully say whether `nt`/`nr` are callable from the internet right now from this machine.
+- Previously observed but not current-proof: Godsgate `doctor` had reported NCBI remote BLAST fallback as available, but that is not the same as a fresh successful `blastn -remote -db nt` or `blastp -remote -db nr` run.
+
+I’m not sure.
+
+To verify it, the needed checks are:
+
+```bash
+blastn -remote -db nt -query /tmp/probe_nt.fa -max_target_seqs 1 -outfmt 6
+blastp -remote -db nr -query /tmp/probe_nr.fa -max_target_seqs 1 -outfmt 6
+```
+
+A real answer requires those commands, or equivalent Godsgate probes, to complete successfully against NCBI remote BLAST.

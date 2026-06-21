@@ -76,12 +76,13 @@ short_query_threshold = 30
 short_query_word_size = 4
 remote_fallback = true
 remote_mode = "fallback" # never | fallback | always
+# Use remote_mode = "always" on machines that intentionally do not keep full local nt/nr mirrors.
 remote_timeout_seconds = 900
 # Per-search remote BLAST budget for the interactive sequence `run` homology step.
-# Kept below a typical external command wrapper so the run fails fast with a structured
-# REMOTE_BLAST_TIMEOUT state instead of being killed mid-search. Raise toward
-# remote_timeout_seconds (or install full local nr/nt) for exhaustive batch searches.
-homology_remote_timeout_seconds = 480
+# Match remote_timeout_seconds by default so slow NCBI nt/nr requests can finish.
+# Lower this if interactive runs need to fail faster with a structured REMOTE_BLAST_TIMEOUT state.
+homology_remote_timeout_seconds = 900
+# Optional live reachability check: python3 -m bioagent.cli doctor --config configs/system.toml --deep-blast
 
 [diamond]
 enabled = true

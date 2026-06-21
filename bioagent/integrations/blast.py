@@ -13,6 +13,24 @@ from bioagent.models import BlastHit
 from bioagent.pipeline.input_parser import detect_sequence_type
 
 
+_REMOTE_PROBE_PROTEIN_QUERY = (
+    "MVHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLG"
+    "AFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANA"
+    "LAHKYH"
+)
+
+_REMOTE_PROBE_NUCLEOTIDE_QUERY = (
+    "ATGGTGCACCTGACTCCTGAGGAGAAGTCTGCCGTTACTGCCCTGTGGGGCAAGGTGAACGTGGATGAAGTT"
+    "GGTGGTGAGGCCCTGGGCAGGTTGGTATCAAGGTTACAAGACAGGTTTAAGGAGACCAATAGAAACTGGGCA"
+    "TGTGGAGACAGAGAAGACTCTTGGGTTTCTGATAGGCACTGACTCTCTCTGCCTATTGGTCTATTTTCCCACC"
+    "CTTAGGCTGCTGGTGGTCTACCCTTGGACCCAGAGGTTCTTTGAGTCCTTTGGGGATCTGTCCACTCCTGATG"
+    "CTGTTATGGGCAACCCTAAGGTGAAGGCTCATGGCAAGAAAGTGCTCGGTGCCTTTAGTGATGGCCTGGCTCA"
+    "CCTGGACAACCTCAAGGGCACCTTTGCCACACTGAGTGAGCTGCACTGTGACAAGCTGCACGTGGATCCTGAG"
+    "AACTTCAGGCTCCTGGGCAACGTGCTGGTCTGTGTGCTGGCCCATCACTTTGGCAAAGAATTCACCCCACCAG"
+    "TGCAGGCTGCCTATCAGAAAGTGGTGGCTGGTGTGGCTAATGCCCTGGCCCACAAGTATCACTAA"
+)
+
+
 class BlastUnavailableError(RuntimeError):
     """Raised when BLAST is not installed or configured."""
 
@@ -240,6 +258,117 @@ def remote_blast_available(settings: BlastSettings) -> bool:
     return all(shutil.which(binary) is not None for binary in required)
 
 
+def probe_remote_blast_database(settings: BlastSettings, program: str, database_name: str) -> dict[str, object]:
+    """Run a bounded live NCBI remote BLAST probe for one program/database pair."""
+    timeout_seconds = int(getattr(settings, "homology_remote_timeout_seconds", settings.remote_timeout_seconds) or settings.remote_timeout_seconds)
+    configured = bool(settings.enabled and _remote_blast_mode(settings) != "never")
+    result = {
+        "program": program,
+        "database": database_name,
+        "provider": "NCBI BLAST",
+        "configured": configured,
+        "verified": False,
+        "probe_status": "not_configured" if not configured else "pending",
+        "failure_category": "not_configured" if not configured else "",
+        "hit_count": 0,
+        "timeout_seconds": timeout_seconds,
+        "detail": "NCBI remote BLAST is disabled for this configuration." if not configured else "",
+    }
+    if not configured:
+        return result
+
+    binary = _binary_name_for_program(settings, program)
+    if binary is None:
+        result.update(
+            {
+                "probe_status": "unsupported_program",
+                "failure_category": "unsupported_program",
+                "detail": f"Unsupported BLAST program for remote probe: {program}.",
+            }
+        )
+        return result
+
+    resolved_binary = shutil.which(binary)
+    if resolved_binary is None:
+        result.update(
+            {
+                "probe_status": "missing_binary",
+                "failure_category": "missing_binary",
+                "detail": f"Binary '{binary}' is not available in PATH; remote BLAST probe was not run.",
+            }
+        )
+        return result
+
+    query = _remote_probe_query_for_program(program)
+    with tempfile.TemporaryDirectory(prefix="bioagent-remote-blast-probe-") as tempdir:
+        query_path = Path(tempdir) / "query.fasta"
+        query_path.write_text(">remote_probe\n" + query + "\n", encoding="utf-8")
+        command = [
+            resolved_binary,
+            "-remote",
+            "-db",
+            database_name,
+            "-query",
+            str(query_path),
+            "-max_target_seqs",
+            "5",
+            "-outfmt",
+            "6 qseqid sseqid pident length evalue bitscore",
+        ]
+        try:
+            completed = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=timeout_seconds,
+            )
+        except subprocess.TimeoutExpired:
+            result.update(
+                {
+                    "probe_status": "timeout",
+                    "failure_category": "timeout",
+                    "detail": f"Remote BLAST probe for {database_name} with {program} timed out after {timeout_seconds}s.",
+                }
+            )
+            return result
+        except OSError as exc:
+            failure_category = _classify_remote_probe_failure(str(exc))
+            result.update(
+                {
+                    "probe_status": "failed",
+                    "failure_category": failure_category,
+                    "detail": _bounded_probe_detail(f"Remote BLAST probe for {database_name} with {program} could not start: {exc}"),
+                }
+            )
+            return result
+
+    if completed.returncode == 0:
+        hit_count = len([line for line in completed.stdout.splitlines() if line.strip()])
+        result.update(
+            {
+                "verified": True,
+                "probe_status": "ok",
+                "failure_category": "",
+                "hit_count": hit_count,
+                "detail": f"Remote BLAST probe for {database_name} with {program} completed; {hit_count} tabular hits returned.",
+            }
+        )
+        return result
+
+    combined_output = "\n".join(item for item in (completed.stderr, completed.stdout) if item).strip()
+    failure_category = _classify_remote_probe_failure(combined_output)
+    result.update(
+        {
+            "probe_status": "failed",
+            "failure_category": failure_category,
+            "detail": _bounded_probe_detail(
+                f"Remote BLAST probe for {database_name} with {program} exited with status {completed.returncode}: {combined_output}"
+            ),
+        }
+    )
+    return result
+
+
 def _remote_blast_mode(settings: BlastSettings) -> str:
     mode = str(getattr(settings, "remote_mode", "fallback") or "fallback").strip().lower()
     if mode not in {"never", "fallback", "always"}:
@@ -247,6 +376,54 @@ def _remote_blast_mode(settings: BlastSettings) -> str:
     if not bool(getattr(settings, "remote_fallback", True)) and mode == "fallback":
         return "never"
     return mode
+
+
+def _binary_name_for_program(settings: BlastSettings, program: str) -> str | None:
+    mapping = {
+        "blastn": settings.blastn_bin,
+        "blastp": settings.blastp_bin,
+        "blastx": settings.blastx_bin,
+        "tblastn": settings.tblastn_bin,
+    }
+    return mapping.get(program)
+
+
+def _remote_probe_query_for_program(program: str) -> str:
+    if program in {"blastp", "tblastn"}:
+        return _REMOTE_PROBE_PROTEIN_QUERY
+    return _REMOTE_PROBE_NUCLEOTIDE_QUERY
+
+
+def _classify_remote_probe_failure(message: str) -> str:
+    lowered = message.lower()
+    rpc_signatures = (
+        "blast4-request",
+        "crpc",
+        "rpc",
+        "connection stream is in bad state",
+    )
+    network_signatures = (
+        "name or service not known",
+        "temporary failure in name resolution",
+        "could not resolve",
+        "network is unreachable",
+        "no route to host",
+        "connection refused",
+        "failed to connect",
+        "connection reset",
+        "timed out",
+    )
+    if any(signature in lowered for signature in rpc_signatures):
+        return "rpc_error"
+    if any(signature in lowered for signature in network_signatures):
+        return "dns_or_network_error"
+    return "subprocess_error"
+
+
+def _bounded_probe_detail(detail: str, limit: int = 800) -> str:
+    if len(detail) <= limit:
+        return detail
+    return detail[: limit - 3].rstrip() + "..."
 
 
 def _local_blast_database_publication_ready(database_root: str, database_name: str) -> bool:

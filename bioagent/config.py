@@ -195,7 +195,7 @@ class BlastSettings:
     remote_fallback: bool = True
     remote_mode: str = "fallback"  # never | fallback | always
     remote_timeout_seconds: int = 900
-    homology_remote_timeout_seconds: int = 480
+    homology_remote_timeout_seconds: int = 900
 
 
 @dataclass

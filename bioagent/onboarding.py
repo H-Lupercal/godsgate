@@ -72,11 +72,11 @@ def quickstart_guide(config_path: str | Path, agent_name: str = "hermes") -> dic
     }
 
 
-def doctor_report(config_path: str | Path, workflow_path: str | Path | None = None) -> dict[str, object]:
+def doctor_report(config_path: str | Path, workflow_path: str | Path | None = None, *, deep_blast: bool = False) -> dict[str, object]:
     config_file = Path(config_path)
     settings = Settings.load(config_file) if config_file.exists() else Settings()
     selected_workflow = Path(workflow_path) if workflow_path else Path(settings.pipeline.workflow_root) / f"{settings.pipeline.default_agent}_workflow.yaml"
-    environment = validate_environment(settings, workflow_path=selected_workflow)
+    environment = validate_environment(settings, workflow_path=selected_workflow, deep_blast=deep_blast)
     workflow = validate_workflow(selected_workflow)
     connectors = check_database_connectors(settings)
     return {

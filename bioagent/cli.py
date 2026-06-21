@@ -113,6 +113,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     doctor_parser = subparsers.add_parser("doctor", help="Validate the config, workflow, and local toolchain.")
     _add_runtime_arguments(doctor_parser)
+    doctor_parser.add_argument(
+        "--deep-blast",
+        action="store_true",
+        help="Run live NCBI remote BLAST probes for configured nt/nr databases.",
+    )
 
     quickstart_parser = subparsers.add_parser("quickstart", help="Show the shortest path to a first successful run.")
     _add_runtime_arguments(quickstart_parser)
@@ -221,7 +226,7 @@ def main() -> None:
         return
 
     if args.command == "doctor":
-        print(json.dumps(doctor_report(args.config, workflow_path=args.workflow), indent=2))
+        print(json.dumps(doctor_report(args.config, workflow_path=args.workflow, deep_blast=bool(args.deep_blast)), indent=2))
         return
 
     if args.command == "serve":

@@ -82,6 +82,40 @@ class GalaxyCapabilityTests(unittest.TestCase):
         self.assertIn("toolshed.g2.bx.psu.edu/repos/iuc/deseq2/deseq2/2.11.40.8", ids)
         self.assertNotIn("proteomics_expression", ids)
 
+    def test_discovery_normalizes_bioblend_list_inputs(self) -> None:
+        class _ListInputGalaxyClient(_FakeGalaxyClient):
+            def discover_tool_candidates(self, analysis_type: str) -> list[dict[str, object]]:
+                return [
+                    {
+                        "id": "toolshed.g2.bx.psu.edu/repos/iuc/deseq2/deseq2/2.11.40.8",
+                        "name": "DESeq2",
+                        "section": "RNA Analysis",
+                        "description": "Differential expression from count matrix",
+                        "inputs": [
+                            {
+                                "name": "select_data",
+                                "type": "conditional",
+                                "cases": [
+                                    {
+                                        "value": "single_table",
+                                        "inputs": [
+                                            {"name": "count_matrix", "type": "data"},
+                                            {"name": "sample_sheet", "type": "data"},
+                                        ],
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ]
+
+        candidates = discover_galaxy_capabilities(_ListInputGalaxyClient(), "bulk_rnaseq_count_matrix")
+        tool = next(candidate for candidate in candidates if candidate.capability_type == "tool")
+
+        self.assertIn("select_data", tool.tool_inputs)
+        self.assertIn("count_matrix", tool.tool_inputs)
+        self.assertIn("sample_sheet", tool.tool_inputs)
+
     def test_planner_prefers_trusted_workflow_over_supported_tool(self) -> None:
         plan = plan_galaxy_execution(
             analysis_subtype="bulk_rnaseq_count_matrix",

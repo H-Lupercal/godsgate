@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from bioagent.cli import build_parser
-from bioagent.config import Settings
+from bioagent.config import Settings, settings_to_toml
 from bioagent.onboarding import doctor_report, initialize_workspace, quickstart_guide
 import bioagent.validation as validation
 
@@ -33,6 +33,11 @@ class OnboardingTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self._connector_patcher.stop()
+
+    def _point_config_at_blast_root(self, config_path: Path, blast_root: Path) -> None:
+        settings = Settings.load(config_path)
+        settings.blast.database_root = str(blast_root)
+        config_path.write_text(settings_to_toml(settings), encoding="utf-8")
 
     def test_init_creates_config_and_directories(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
@@ -64,6 +69,63 @@ class OnboardingTests(unittest.TestCase):
             self.assertIn("run", quickstart["suggested_commands"][1])
             self.assertNotIn("--agent openclaw", " ".join(quickstart["suggested_commands"]))
             self.assertIn("convergence", doctor["workflow"]["steps"])
+
+    def test_doctor_deep_blast_flag_parses_and_enables_live_probe(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args(["doctor", "--config", "configs/system.toml", "--deep-blast"])
+
+        self.assertTrue(args.deep_blast)
+
+        with tempfile.TemporaryDirectory() as tempdir:
+            config_path = Path(tempdir) / "configs" / "system.toml"
+            initialize_workspace(config_path)
+
+            original_probe = validation.probe_remote_blast_database
+            calls: list[tuple[str, str]] = []
+            try:
+                def fake_probe(blast_settings, program, database_name):
+                    calls.append((program, database_name))
+                    return {
+                        "program": program,
+                        "database": database_name,
+                        "configured": True,
+                        "verified": True,
+                        "probe_status": "ok",
+                        "failure_category": "",
+                        "hit_count": 1,
+                        "timeout_seconds": 3,
+                        "detail": f"{program} {database_name} completed.",
+                    }
+
+                validation.probe_remote_blast_database = fake_probe  # type: ignore[method-assign]
+                doctor = doctor_report(config_path, deep_blast=True)
+            finally:
+                validation.probe_remote_blast_database = original_probe  # type: ignore[method-assign]
+
+        checks = {item["name"]: item for item in doctor["environment"]["checks"]}
+        self.assertEqual(calls, [("blastp", "nr"), ("blastn", "nt")])
+        self.assertEqual(checks["blast.remote.nr"]["status"], "ok")
+        self.assertEqual(checks["blast.remote.nt"]["metadata"]["probe_status"], "ok")
+
+    def test_default_doctor_does_not_run_live_remote_blast_probe(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            config_path = Path(tempdir) / "configs" / "system.toml"
+            initialize_workspace(config_path)
+
+            original_probe = validation.probe_remote_blast_database
+            try:
+                def failing_probe(blast_settings, program, database_name):
+                    raise AssertionError("default doctor must not run live remote BLAST probes")
+
+                validation.probe_remote_blast_database = failing_probe  # type: ignore[method-assign]
+                doctor = doctor_report(config_path)
+            finally:
+                validation.probe_remote_blast_database = original_probe  # type: ignore[method-assign]
+
+        check_names = {item["name"] for item in doctor["environment"]["checks"]}
+        self.assertIn("blast.remote", check_names)
+        self.assertNotIn("blast.remote.nt", check_names)
+        self.assertNotIn("blast.remote.nr", check_names)
 
     def test_doctor_reports_ncbi_identity_warning_for_placeholder_email(self) -> None:
         settings = Settings()
@@ -160,9 +222,11 @@ class OnboardingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tempdir:
             config_path = Path(tempdir) / "configs" / "system.toml"
             initialize_workspace(config_path)
+            blast_root = Path(tempdir) / "data" / "blast"
+            self._point_config_at_blast_root(config_path, blast_root)
             for db_name in ("nt", "nr"):
                 for suffix in (".nhr", ".nin", ".nsq"):
-                    path = Path(tempdir) / "data" / "blast" / f"{db_name}{suffix}"
+                    path = blast_root / f"{db_name}{suffix}"
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text("", encoding="utf-8")
 
@@ -197,9 +261,11 @@ class OnboardingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tempdir:
             config_path = Path(tempdir) / "configs" / "system.toml"
             initialize_workspace(config_path)
+            blast_root = Path(tempdir) / "data" / "blast"
+            self._point_config_at_blast_root(config_path, blast_root)
             for db_name in ("nt", "nr"):
                 for suffix in (".nhr", ".nin", ".nsq"):
-                    path = Path(tempdir) / "data" / "blast" / f"{db_name}{suffix}"
+                    path = blast_root / f"{db_name}{suffix}"
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text("", encoding="utf-8")
 
@@ -234,9 +300,11 @@ class OnboardingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tempdir:
             config_path = Path(tempdir) / "configs" / "system.toml"
             initialize_workspace(config_path)
+            blast_root = Path(tempdir) / "data" / "blast"
+            self._point_config_at_blast_root(config_path, blast_root)
             for db_name in ("nt", "nr"):
                 for suffix in (".nhr", ".nin", ".nsq"):
-                    path = Path(tempdir) / "data" / "blast" / f"{db_name}{suffix}"
+                    path = blast_root / f"{db_name}{suffix}"
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text("", encoding="utf-8")
 
