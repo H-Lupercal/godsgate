@@ -133,6 +133,28 @@ class GalaxyToolRegistryTests(unittest.TestCase):
         self.assertIn("missing_analysis_subtypes", issues)
         self.assertIn("missing_input_role_mapping", issues)
 
+    def test_committed_registry_includes_trusted_count_matrix_alternatives(self) -> None:
+        registry = GalaxyToolRegistry.load("configs/galaxy_tools.toml")
+        entries = {entry.registry_id: entry for entry in registry.entries}
+
+        for registry_id in ("iuc_deseq2", "iuc_edger", "iuc_limma_voom"):
+            entry = entries.get(registry_id)
+            self.assertIsNotNone(entry, registry_id)
+            self.assertTrue(entry.trusted, registry_id)  # type: ignore[union-attr]
+            self.assertTrue(entry.supports("bulk_rnaseq_count_matrix"), registry_id)  # type: ignore[union-attr]
+            self.assertEqual(entry.server_name, "base")  # type: ignore[union-attr]
+            self.assertEqual(entry.source_id, registry_id)  # type: ignore[union-attr]
+
+        self.assertEqual(entries["iuc_edger"].input_roles["count_matrix"], "countsFile")
+        self.assertEqual(entries["iuc_edger"].input_roles["sample_sheet"], "finfo")
+        self.assertEqual(entries["iuc_limma_voom"].input_roles["count_matrix"], "countsFile")
+        self.assertEqual(entries["iuc_limma_voom"].input_roles["sample_sheet"], "finfo")
+        for registry_id in ("iuc_deseq2", "iuc_edger", "iuc_limma_voom"):
+            provenance = entries[registry_id].provenance
+            self.assertTrue(provenance["content_pinned"], registry_id)
+            self.assertTrue(provenance["source_ref"], registry_id)
+            self.assertTrue(provenance["content_sha256"], registry_id)
+
 
 def _trusted_entry(tool_id: str) -> GalaxyToolRegistryEntry:
     return GalaxyToolRegistryEntry(

@@ -13,5 +13,35 @@ parameters = {  }
 selection_keywords = ["deseq2", "differential expression", "count matrix", "bulk rna-seq"]
 description = "IUC DESeq2: differential expression from a count matrix and sample sheet."
 source_id = "iuc_deseq2"
-provenance = { provider = "iuc", source_repo = "https://github.com/galaxyproject/tools-iuc", source_path = "tools/deseq2", source_ref = "", source_url = "https://github.com/galaxyproject/tools-iuc/tree/main/tools/deseq2", content_sha256 = "", content_pinned = false, tool_version = "2.11.40.8", promoted_from_source = "iuc_deseq2" }
+provenance = { provider = "iuc", source_repo = "https://github.com/galaxyproject/tools-iuc", source_path = "tools/deseq2", source_ref = "3bec25eb84c7c5c3a0d1362f21722a9cf5650901", source_url = "https://github.com/galaxyproject/tools-iuc/tree/main/tools/deseq2", content_sha256 = "6c59f085b6c98ee5faf750fa18119e69247616f6cfe8bd0ccce6a1c74ba3a58a", content_pinned = true, tool_version = "2.11.40.8", promoted_from_source = "iuc_deseq2" }
 validation = { evidence_path = "/tmp/godsgate_galaxy_sources_after_install.json", recorded_by = "galaxy-tools promote --validated" }
+
+[tools.iuc_edger]
+server_name = "base"
+tool_id = "toolshed.g2.bx.psu.edu/repos/iuc/edger/edger/3.36.0+galaxy7"
+tool_version = "3.36.0+galaxy7"
+status = "trusted_provenance"
+analysis_subtypes = ["bulk_rnaseq_count_matrix"]
+input_roles = { count_matrix = "countsFile", sample_sheet = "finfo" }
+output_roles = { differential_expression = "outTables", qc_summary = "outReport" }
+parameters = {  }
+selection_keywords = ["edger", "differential expression", "count matrix", "bulk rna-seq"]
+description = "IUC edgeR: differential expression from RNA-seq count matrices."
+source_id = "iuc_edger"
+provenance = { provider = "iuc", source_repo = "https://github.com/galaxyproject/tools-iuc", source_path = "tools/edger", source_ref = "3bec25eb84c7c5c3a0d1362f21722a9cf5650901", source_url = "https://github.com/galaxyproject/tools-iuc/tree/main/tools/edger", content_sha256 = "661568d1df93637d6b4bda499b16a4810bdbccd02ebef353424d604a898e3aac", content_pinned = true, tool_version = "3.36.0+galaxy7", promoted_from_source = "iuc_edger" }
+validation = {  }
+
+[tools.iuc_limma_voom]
+server_name = "base"
+tool_id = "toolshed.g2.bx.psu.edu/repos/iuc/limma_voom/limma_voom/3.58.1+galaxy0"
+tool_version = "3.58.1+galaxy0"
+status = "trusted_provenance"
+analysis_subtypes = ["bulk_rnaseq_count_matrix"]
+input_roles = { count_matrix = "countsFile", sample_sheet = "finfo" }
+output_roles = { differential_expression = "outTables", qc_summary = "outReport", normalized_counts = "outNorm" }
+parameters = {  }
+selection_keywords = ["limma", "voom", "differential expression", "count matrix", "bulk rna-seq"]
+description = "IUC limma-voom: differential expression from RNA-seq count matrices."
+source_id = "iuc_limma_voom"
+provenance = { provider = "iuc", source_repo = "https://github.com/galaxyproject/tools-iuc", source_path = "tools/limma_voom", source_ref = "3bec25eb84c7c5c3a0d1362f21722a9cf5650901", source_url = "https://github.com/galaxyproject/tools-iuc/tree/main/tools/limma_voom", content_sha256 = "fddd82cc4b16abb5756b90f058abed9bc6bc7caec3211717ced511ad7f23a757", content_pinned = true, tool_version = "3.58.1+galaxy0", promoted_from_source = "iuc_limma_voom" }
+validation = {  }
