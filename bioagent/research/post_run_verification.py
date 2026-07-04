@@ -19,9 +19,8 @@ sequence/protein-family runs a claim-aware verification delta. The low-level
 sequence report writer is intentionally out of scope for this first pass.
 
 Tool-reality rule: only checks backed by existing Godsgate runners can ever be
-classified feasible. Topology, coiled-coil prediction, custom profile-HMM
-build/search, phylogeny, family-scale synteny, and partner-gene classification
-are blocked until local integrations exist.
+classified feasible. Topology, coiled-coil prediction, family-scale synteny, and
+partner-gene classification are blocked until local integrations exist.
 """
 
 
@@ -35,18 +34,21 @@ CHECK_TOPOLOGY = "formal_topology_prediction"
 CHECK_COILEDCOIL = "coiled_coil_prediction"
 CHECK_PROFILEHMM = "profile_hmm_build_and_search"
 CHECK_PHYLOGENY = "phylogeny"
+CHECK_STRUCTURE = "structure_similarity_search"
 CHECK_SYNTENY = "family_scale_synteny"
 CHECK_PARTNER = "partner_gene_classification"
 CHECK_GALAXY = "galaxy_workflow_execution"
 
 REAL_TOOL_CHECKS = {CHECK_SIMILARITY, CHECK_DOMAIN, CHECK_ALIGNMENT, CHECK_CLAIMVAL}
-NO_TOOL_CHECKS = {CHECK_TOPOLOGY, CHECK_COILEDCOIL, CHECK_PROFILEHMM, CHECK_PHYLOGENY, CHECK_SYNTENY, CHECK_PARTNER}
+NO_TOOL_CHECKS = {CHECK_TOPOLOGY, CHECK_COILEDCOIL, CHECK_SYNTENY, CHECK_PARTNER}
+CONDITIONAL_TOOL_CHECKS = {CHECK_PROFILEHMM, CHECK_PHYLOGENY, CHECK_STRUCTURE}
 
 CANDIDATE_TOOLS = {
     CHECK_TOPOLOGY: ["TMbed", "Phobius", "DeepTMHMM"],
     CHECK_COILEDCOIL: ["NCOILS", "DeepCoil", "Paircoil2"],
-    CHECK_PROFILEHMM: ["hmmbuild", "hmmsearch (HMMER)"],
-    CHECK_PHYLOGENY: ["IQ-TREE", "RAxML", "FastTree"],
+    CHECK_PROFILEHMM: ["hmmbuild + hmmsearch (build_profile_hmm)"],
+    CHECK_PHYLOGENY: ["IQ-TREE (run_phylogeny)", "GeneRax reconciliation (reconcile_gene_tree)"],
+    CHECK_STRUCTURE: ["Foldseek (run_structure_search)", "AlphaFold DB lookup (fetch_alphafold_structure)"],
     CHECK_SYNTENY: ["MCScanX", "local GenBank neighborhood extraction"],
     CHECK_PARTNER: ["neighborhood domain annotation + defense-system classifier"],
     CHECK_SIMILARITY: ["NCBI remote BLAST (run_blast)", "DIAMOND", "publication-grade local BLAST DB"],
@@ -55,6 +57,180 @@ CANDIDATE_TOOLS = {
     CHECK_CLAIMVAL: ["internal claim/evidence re-validation"],
     CHECK_GALAXY: ["Galaxy workflow/tool execution (valid API key + reachable server required)"],
 }
+
+BLOCKER_REMEDIATION = {
+    "no_publication_grade_database": {
+        "category": "database",
+        "why": "The run only has seed or smoke-test BLAST data, so sequence similarity evidence is not publication-grade.",
+        "fix_action": "Install or configure publication-grade BLAST data: python3 -m bioagent.cli datasets blast --database nr --install --config configs/system.toml",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    },
+    "non_publication_blast_databases": {
+        "category": "database",
+        "why": "Configured BLAST databases are not publication-grade.",
+        "fix_action": "Replace seed BLAST databases with real nt/nr data: python3 -m bioagent.cli datasets blast --database nr --install --config configs/system.toml",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    },
+    "pfam_database_unavailable": {
+        "category": "database",
+        "why": "Pfam-A is unavailable, so domain/family support cannot be checked.",
+        "fix_action": "Install Pfam-A and hmmpress indexes: python3 -m bioagent.cli datasets pfam --install --config configs/system.toml",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    },
+    "alignment_tool_unavailable": {
+        "category": "tool",
+        "why": "A multiple-sequence alignment runner is missing, so alignment evidence cannot be generated.",
+        "fix_action": "Install MAFFT or Clustal Omega and confirm it with python3 -m bioagent.cli doctor --config configs/system.toml",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    },
+    "insufficient_homologs": {
+        "category": "evidence",
+        "why": "There are too few homologs to build a meaningful alignment.",
+        "fix_action": "Broaden homolog discovery with publication-grade BLAST/remote BLAST, then rerun the analysis with the same input.",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    },
+    "source_topic_facets_missing": {
+        "category": "evidence",
+        "why": "Resolved sources do not cover the required topic facets.",
+        "fix_action": "Inspect evidence/facet_coverage.json and rerun with narrower topic terms or additional facet-specific source queries.",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    },
+    "placeholder_dominated_evidence": {
+        "category": "evidence",
+        "why": "The evidence set is dominated by placeholders instead of resolved sources.",
+        "fix_action": "Fix blocked literature/database connectors, then rerun the research workflow to collect resolved sources.",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    },
+    "sequence_similarity_evidence_missing": {
+        "category": "evidence",
+        "why": "The run lacks sequence similarity evidence needed for publication-grade sequence claims.",
+        "fix_action": "Enable remote BLAST or install publication-grade local BLAST data, then rerun the sequence workflow.",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    },
+    "api_key_missing": {
+        "category": "database",
+        "why": "A connector or remote service needs an API key before it can return resolved evidence.",
+        "fix_action": "Set the required GODSGATE_* API key environment variable or config value, then run doctor.",
+        "rerun_command": "python3 -m bioagent.cli doctor --config configs/system.toml",
+    },
+    "auth_required_401": {
+        "category": "galaxy",
+        "why": "Galaxy was reachable but rejected the request with HTTP 401.",
+        "fix_action": "Set a valid Galaxy API key for the selected server in configs/system.toml or the matching environment variable.",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    },
+    "auth_required_403": {
+        "category": "galaxy",
+        "why": "Galaxy authentication succeeded enough to reach the server but the account lacks permission for the requested action.",
+        "fix_action": "Use a Galaxy account/API key with permission for the workflow/tool, or choose a permitted Galaxy server profile.",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    },
+    "galaxy_unavailable": {
+        "category": "galaxy",
+        "why": "The Galaxy server is not reachable or not configured.",
+        "fix_action": "Check the Galaxy server URL/API key with python3 -m bioagent.cli doctor --config configs/system.toml",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    },
+    "no_local_tool_integration": {
+        "category": "tool",
+        "why": "Godsgate has no runnable local integration for this verification check yet.",
+        "fix_action": "Add or enable a local runner/tool mapping for the blocked check, then rerun verification.",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    },
+    "citation_unverified": {
+        "category": "citation",
+        "why": "Citation DOI verification could not confirm the cited reference.",
+        "fix_action": "Fix Crossref/network credentials or replace the citation with a DOI-resolvable source, then rerun the workflow.",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    },
+    "blocked_by_source": {
+        "category": "evidence",
+        "why": "A topic facet could not be covered because upstream sources were blocked.",
+        "fix_action": "Resolve the blocked connector/source for that facet and rerun facet retrieval.",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    },
+    "uncovered": {
+        "category": "evidence",
+        "why": "A required topic facet has no resolved source coverage.",
+        "fix_action": "Rerun with a narrower topic or add facet-specific query terms that can produce resolved evidence.",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    },
+    "profile_hmm_tool_unavailable": {
+        "category": "tool",
+        "why": "HMMER hmmbuild/hmmsearch is unavailable, so profile-HMM evidence cannot be generated.",
+        "fix_action": "Install HMMER and confirm hmmbuild/hmmsearch are on PATH, then rerun verification.",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    },
+    "phylogeny_tool_unavailable": {
+        "category": "tool",
+        "why": "IQ-TREE/GeneRax capability is unavailable, so phylogenetic evidence cannot be generated.",
+        "fix_action": "Install IQ-TREE 3 and optional GeneRax, confirm binaries are on PATH, then rerun verification.",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    },
+    "structure_search_tool_unavailable": {
+        "category": "tool",
+        "why": "Foldseek structure search is unavailable, so structural-similarity evidence cannot be generated.",
+        "fix_action": "Install Foldseek with a local database, or enable Foldseek remote search, then rerun verification.",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    },
+    "structure_input_unavailable": {
+        "category": "evidence",
+        "why": "The run has no structure, accession record, or homolog evidence to use as a Foldseek query.",
+        "fix_action": "Provide a UniProt accession or structure artifact, or rerun the sequence workflow until a query record is resolved.",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    },
+    "alignment_required": {
+        "category": "tool",
+        "why": "The blocked check needs an alignment artifact first.",
+        "fix_action": "Generate multiple-sequence alignment evidence, then rerun verification.",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    },
+    "live_visible_missing": {
+        "category": "galaxy",
+        "why": "The capability is trusted in configuration but the selected Galaxy server does not expose it live.",
+        "fix_action": "Import/promote the workflow or tool on the configured Galaxy server, then rerun the capability matrix.",
+        "rerun_command": "python3 -m bioagent.cli capability-matrix --config configs/system.toml",
+    },
+    "planner_template_missing": {
+        "category": "galaxy",
+        "why": "The capability is visible but Godsgate has no safe planner template for it.",
+        "fix_action": "Add a planner template with explicit input and output role bindings before auto-run.",
+        "rerun_command": "python3 -m bioagent.cli capability-matrix --config configs/system.toml",
+    },
+    "end_to_end_smoke_tested_missing": {
+        "category": "galaxy",
+        "why": "The capability is visible but has not been validated by an end-to-end smoke test or trusted_validated registry entry.",
+        "fix_action": "Run and record a successful smoke test, or keep the route review-required.",
+        "rerun_command": "python3 -m bioagent.cli capability-matrix --config configs/system.toml",
+    },
+}
+
+BLOCKER_PRIORITY = [
+    "api_key_missing",
+    "auth_required_401",
+    "auth_required_403",
+    "galaxy_unavailable",
+    "placeholder_dominated_evidence",
+    "source_topic_facets_missing",
+    "blocked_by_source",
+    "uncovered",
+    "citation_unverified",
+    "no_publication_grade_database",
+    "non_publication_blast_databases",
+    "sequence_similarity_evidence_missing",
+    "pfam_database_unavailable",
+    "alignment_tool_unavailable",
+    "insufficient_homologs",
+    "alignment_required",
+    "profile_hmm_tool_unavailable",
+    "phylogeny_tool_unavailable",
+    "structure_search_tool_unavailable",
+    "structure_input_unavailable",
+    "no_local_tool_integration",
+    "live_visible_missing",
+    "planner_template_missing",
+    "end_to_end_smoke_tested_missing",
+]
 
 READINESS_CONTRIBUTION = {
     CHECK_SIMILARITY: "homology",
@@ -65,6 +241,7 @@ READINESS_CONTRIBUTION = {
     CHECK_COILEDCOIL: "structural_mechanism",
     CHECK_PROFILEHMM: "broad_homolog_discovery",
     CHECK_PHYLOGENY: "common_ancestry",
+    CHECK_STRUCTURE: "structural_homology",
     CHECK_SYNTENY: "genomic_context",
     CHECK_PARTNER: "defense_architecture",
     CHECK_GALAXY: "pipeline_execution",
@@ -76,6 +253,7 @@ CLAIM_CATEGORY_PATTERNS = {
     "homology_family": r"\b(homolog|homologous|ortholog|paralog|superfamily|gene family|protein family|common ancestry|evolutionarily related)\b",
     "novelty": r"\b(novel|novelty|previously (unknown|uncharacteri[sz]ed|undescribed|unreported)|new (protein|gene|family|mechanism|sequence)|first (report|description))\b",
     "defense_system": r"\b(anti[- ]?phage|antiphage|defen[cs]e (system|module|operon)|toxin[- ]?antitoxin|abortive infection|operon|synteny|gene neighbou?rhood)\b",
+    "structural_homology": r"\b(structural homolog|structurally similar|structural similarity|structure-based|fold similarity|fold conservation|same fold|tertiary structure|tm[- ]?score|structural superposition)\b",
 }
 
 CATEGORY_REQUIRED_CHECKS = {
@@ -84,6 +262,7 @@ CATEGORY_REQUIRED_CHECKS = {
     "homology_family": [CHECK_SIMILARITY, CHECK_DOMAIN, CHECK_ALIGNMENT, CHECK_PROFILEHMM, CHECK_PHYLOGENY],
     "novelty": [CHECK_SIMILARITY, CHECK_PHYLOGENY],
     "defense_system": [CHECK_SYNTENY, CHECK_PARTNER],
+    "structural_homology": [CHECK_STRUCTURE],
 }
 
 ALLOWED_WORDING = {
@@ -91,6 +270,7 @@ ALLOWED_WORDING = {
     "membrane_effector": "candidate membrane-associated protein; do not assert pore-forming function",
     "coiled_coil": "do not assert a coiled-coil structural mechanism without prediction support",
     "novelty": "bounded novelty assessment only; do not claim absence from public databases",
+    "structural_homology": "describe as a structural-similarity candidate from Foldseek/AlphaFold-DB; do not assert a shared fold or homology without structure-search support",
     "_medium_default": "candidate, not established",
     "_low_default": "supported by completed checks",
 }
@@ -142,7 +322,7 @@ def build_post_run_verification_plan(inputs: PostRunVerificationInputs) -> dict:
     completed_checks = [
         _completed_check(check, str(payload.get("artifact") or ""))
         for check, payload in classifications.items()
-        if payload.get("state") == "completed" and (check in required_checks or check in REAL_TOOL_CHECKS)
+        if payload.get("state") == "completed" and (check in required_checks or check in REAL_TOOL_CHECKS or check in CONDITIONAL_TOOL_CHECKS)
     ]
 
     claim_risk_table = _claim_risk_table(inputs, classifications, run_kind)
@@ -186,9 +366,11 @@ def build_post_run_verification_plan(inputs: PostRunVerificationInputs) -> dict:
 
     plan = {
         "schema_version": POST_RUN_VERIFICATION_SCHEMA_VERSION,
+        "run_dir": inputs.run_dir,
         "requested_standard": requested_standard,
         "current_status": current_status,
         "status_reason": status_reason,
+        "blocking_reasons": _dedupe(all_reasons),
         "run_kind": run_kind,
         "completed_checks": completed_checks,
         "missing_checks": missing_checks,
@@ -202,7 +384,112 @@ def build_post_run_verification_plan(inputs: PostRunVerificationInputs) -> dict:
             "requires_user_confirmation": ["remote searches", "large database downloads", "long-running jobs"],
         },
     }
+    plan["unblock_plan"] = build_unblock_plan(plan, inputs.capability_status)
     return plan
+
+
+def build_unblock_plan(plan: dict, capability_status: dict) -> list[dict[str, object]]:
+    """Build an ordered remediation checklist without changing readiness state."""
+
+    reasons = _collect_unblock_reasons(plan, capability_status)
+    if not reasons:
+        return []
+    run_dir = str(plan.get("run_dir") or "<run_dir>")
+    ordered = sorted(_dedupe(reasons), key=lambda item: (BLOCKER_PRIORITY.index(item) if item in BLOCKER_PRIORITY else len(BLOCKER_PRIORITY), item))
+    steps: list[dict[str, object]] = []
+    for blocker in ordered:
+        remediation = BLOCKER_REMEDIATION.get(blocker) or _generic_remediation(blocker)
+        steps.append(
+            {
+                "order": len(steps) + 1,
+                "category": str(remediation["category"]),
+                "blocker": blocker,
+                "why": str(remediation["why"]),
+                "fix_action": str(remediation["fix_action"]).format(run_dir=run_dir),
+                "rerun_command": str(remediation["rerun_command"]).format(run_dir=run_dir),
+            }
+        )
+    return steps
+
+
+def _collect_unblock_reasons(plan: dict, capability_status: dict) -> list[str]:
+    reasons: list[str] = []
+    for item in list(plan.get("blocked_checks", []) or []):
+        blocked_by = str(_dict(item).get("blocked_by") or "").strip()
+        if blocked_by:
+            reasons.append(blocked_by)
+    for item in list(plan.get("missing_checks", []) or []):
+        reason = str(_dict(item).get("reason_missing") or "").strip()
+        if reason and reason != "not_executed":
+            reasons.append(reason)
+    reasons.extend(_strings(plan.get("blocking_reasons")))
+    for reason in _strings(plan.get("status_reason")):
+        reasons.extend(_reasons_from_status_text(reason))
+    reasons.extend(_reasons_from_capability_status(capability_status))
+    return [reason for reason in _dedupe(reasons) if reason and reason != "no additional verification gaps detected"]
+
+
+def _generic_remediation(blocker: str) -> dict[str, str]:
+    return {
+        "category": "evidence",
+        "why": f"The verification plan reported blocker '{blocker}'.",
+        "fix_action": f"Review {blocker} in the verification plan and fix the underlying evidence or configuration gap.",
+        "rerun_command": "python3 -m bioagent.cli verify-run {run_dir}",
+    }
+
+
+def _reasons_from_status_text(value: str) -> list[str]:
+    text = str(value or "").strip()
+    lowered = text.lower()
+    if not text:
+        return []
+    if text in BLOCKER_REMEDIATION:
+        return [text]
+    if re.fullmatch(r"[a-z0-9_]+", text):
+        return [text]
+    reasons: list[str] = []
+    if "smoke-test" in lowered or "not publication-grade" in lowered:
+        reasons.append("no_publication_grade_database")
+    if "remote similarity search" in lowered or "sequence similarity evidence" in lowered:
+        reasons.append("sequence_similarity_evidence_missing")
+    if "placeholder-dominated" in lowered:
+        reasons.append("placeholder_dominated_evidence")
+    if "source_topic_facets_missing" in lowered:
+        reasons.append("source_topic_facets_missing")
+    if "citation_unverified" in lowered:
+        reasons.append("citation_unverified")
+    if "http 401" in lowered:
+        reasons.append("auth_required_401")
+    if "http 403" in lowered:
+        reasons.append("auth_required_403")
+    if "galaxy" in lowered and "unavailable" in lowered:
+        reasons.append("galaxy_unavailable")
+    return reasons
+
+
+def _reasons_from_capability_status(value: object) -> list[str]:
+    reasons: list[str] = []
+
+    def visit(item: object) -> None:
+        if isinstance(item, dict):
+            payload = _dict(item)
+            for key in ("blocker", "blocked_by", "reason"):
+                reason = str(payload.get(key) or "").strip()
+                if reason in BLOCKER_REMEDIATION:
+                    reasons.append(reason)
+            status = payload.get("http_status") or payload.get("status")
+            if str(status) == "401":
+                reasons.append("auth_required_401")
+            if str(status) == "403":
+                reasons.append("auth_required_403")
+            for child in payload.values():
+                visit(child)
+        elif isinstance(item, list):
+            for child in item:
+                visit(child)
+
+    visit(value)
+    return reasons
 
 
 def collect_inputs_from_run_dir(run_dir: str | Path) -> PostRunVerificationInputs:
@@ -310,6 +597,7 @@ def render_post_run_verification_markdown(plan: dict) -> str:
     if reasons:
         lines.append("- Status reason: " + "; ".join(reasons))
     lines.append("")
+    lines.extend(_markdown_unblock_plan(plan.get("unblock_plan", []), heading_level=2))
     lines.extend(_markdown_check_list("Completed checks", plan.get("completed_checks", []), detail_key="readiness_contribution"))
     lines.extend(_markdown_check_list("Missing checks", plan.get("missing_checks", []), detail_key="reason_missing"))
     lines.extend(_markdown_check_list("Feasible next checks", plan.get("feasible_next_checks", []), detail_key="reason"))
@@ -334,6 +622,7 @@ def render_verification_plan_section(plan: dict) -> str:
     reasons = _strings(plan.get("status_reason"))
     if reasons:
         lines.append("Reason: " + "; ".join(reasons) + ".")
+    lines.extend(_markdown_unblock_plan(plan.get("unblock_plan", []), heading_level=3))
     lines.extend(_markdown_check_list("Feasible next checks", plan.get("feasible_next_checks", []), detail_key="reason"))
     lines.extend(_markdown_check_list("Blocked checks", plan.get("blocked_checks", []), detail_key="blocked_by"))
     risks = list(plan.get("claim_risk_table", []) or [])
@@ -344,6 +633,22 @@ def render_verification_plan_section(plan: dict) -> str:
             suffix = f" Missing: {missing}." if missing else ""
             lines.append(f"- `{risk.get('risk', 'unknown')}` {risk.get('claim_id', '')}: {risk.get('allowed_wording', '')}.{suffix}")
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _markdown_unblock_plan(items: object, *, heading_level: int) -> list[str]:
+    steps = list(items or [])
+    if not steps:
+        return []
+    prefix = "#" * max(1, int(heading_level))
+    lines = ["", f"{prefix} Shortest path to unblock"]
+    for item in steps:
+        payload = _dict(item)
+        lines.append(
+            f"{int(payload.get('order') or 0)}. `{payload.get('blocker', 'unknown')}` "
+            f"({payload.get('category', 'evidence')}): {payload.get('fix_action', '')} "
+            f"Re-run: `{payload.get('rerun_command', '')}`"
+        )
+    return lines
 
 
 def _derive_run_kind(inputs: PostRunVerificationInputs) -> str:
@@ -469,7 +774,7 @@ def _required_checks_for_categories(categories: set[str]) -> set[str]:
 
 def _all_relevant_checks(required_checks: set[str], inputs: PostRunVerificationInputs) -> set[str]:
     checks = set(required_checks)
-    for check in REAL_TOOL_CHECKS:
+    for check in REAL_TOOL_CHECKS | CONDITIONAL_TOOL_CHECKS:
         if _check_completed(check, inputs, set()):
             checks.add(check)
     return checks
@@ -486,6 +791,24 @@ def _classify_check(check: str, inputs: PostRunVerificationInputs, hard_blocking
     if check in NO_TOOL_CHECKS:
         return {"state": "blocked", "blocked_by": "no_local_tool_integration"}
     capability = _dict(inputs.capability_status)
+    if check == CHECK_PHYLOGENY:
+        if not bool(_dict(capability.get("phylogeny")).get("ready")):
+            return {"state": "blocked", "blocked_by": "phylogeny_tool_unavailable"}
+        if not _alignment_evidence_available(inputs):
+            return {"state": "blocked", "blocked_by": "alignment_required", "inputs_available": False}
+        return {"state": "feasible", "expected_artifacts": ["analysis/phylogeny_summary.json"], "inputs_available": True}
+    if check == CHECK_PROFILEHMM:
+        if not bool(_dict(capability.get("profile_hmm")).get("ready")):
+            return {"state": "blocked", "blocked_by": "profile_hmm_tool_unavailable"}
+        if not _alignment_evidence_available(inputs):
+            return {"state": "blocked", "blocked_by": "alignment_required", "inputs_available": False}
+        return {"state": "feasible", "expected_artifacts": ["analysis/profile_hmm_summary.json"], "inputs_available": True}
+    if check == CHECK_STRUCTURE:
+        if not bool(_dict(capability.get("structure_search")).get("ready")):
+            return {"state": "blocked", "blocked_by": "structure_search_tool_unavailable"}
+        if not _structure_input_available(inputs):
+            return {"state": "blocked", "blocked_by": "structure_input_unavailable", "inputs_available": False}
+        return {"state": "feasible", "expected_artifacts": ["analysis/structure_search_summary.json"], "inputs_available": True}
     if check == CHECK_SIMILARITY:
         if _remote_blast_ready(capability) or _publication_ready_blast(capability):
             return {"state": "feasible", "expected_artifacts": ["analysis/pipeline_state.json"], "inputs_available": True}
@@ -517,6 +840,24 @@ def _check_completed(check: str, inputs: PostRunVerificationInputs, hard_blockin
         if analysis.get("alignment"):
             return True
         if inputs.run_dir and (Path(inputs.run_dir) / "analysis" / "alignment_summary.json").exists():
+            return True
+        return False
+    if check == CHECK_PHYLOGENY:
+        if analysis.get("phylogeny"):
+            return True
+        if inputs.run_dir and (Path(inputs.run_dir) / "analysis" / "phylogeny_summary.json").exists():
+            return True
+        return False
+    if check == CHECK_PROFILEHMM:
+        if analysis.get("profile_hmm"):
+            return True
+        if inputs.run_dir and (Path(inputs.run_dir) / "analysis" / "profile_hmm_summary.json").exists():
+            return True
+        return False
+    if check == CHECK_STRUCTURE:
+        if analysis.get("structure_search"):
+            return True
+        if inputs.run_dir and (Path(inputs.run_dir) / "analysis" / "structure_search_summary.json").exists():
             return True
         return False
     if check == CHECK_CLAIMVAL:
@@ -573,7 +914,7 @@ def _publication_readiness_delta(
         after = "stronger_computational_preprint_candidate_if_checks_pass" if feasible_next_checks else "unchanged_no_feasible_checks"
     limitations = ["wet-lab validation is outside computational scope"]
     if required_checks & NO_TOOL_CHECKS:
-        limitations.append("membrane topology, coiled-coil, phylogeny, synteny, and custom profile-HMM checks require tool integrations not present in this deployment")
+        limitations.append("membrane topology, coiled-coil, family-scale synteny, and partner-gene classification checks require tool integrations not present in this deployment")
     if CHECK_SIMILARITY in required_checks and (classifications.get(CHECK_SIMILARITY) or {}).get("state") != "completed":
         limitations.append("public-database search scope may remain incomplete")
     return {"current": current, "after_feasible_checks": after, "irreducible_limitations": limitations}
@@ -612,7 +953,7 @@ def _risk_for_check(check: str, claim_risk_table: list[dict[str, object]]) -> st
 
 
 def _allowed_wording(categories: set[str], risk: str) -> str:
-    for category in ("homology_family", "membrane_effector", "coiled_coil", "novelty"):
+    for category in ("homology_family", "membrane_effector", "coiled_coil", "novelty", "structural_homology"):
         if category in categories:
             return ALLOWED_WORDING[category]
     return ALLOWED_WORDING["_low_default"] if risk == "low" else ALLOWED_WORDING["_medium_default"]
@@ -625,6 +966,12 @@ def _artifact_for_check(check: str) -> str:
         return "analysis/pipeline_state.json"
     if check == CHECK_ALIGNMENT:
         return "analysis/alignment_summary.json"
+    if check == CHECK_PHYLOGENY:
+        return "analysis/phylogeny_summary.json"
+    if check == CHECK_PROFILEHMM:
+        return "analysis/profile_hmm_summary.json"
+    if check == CHECK_STRUCTURE:
+        return "analysis/structure_search_summary.json"
     if check == CHECK_CLAIMVAL:
         return "quality_checks/unsupported_claims.json"
     return "analysis/post_run_verification_plan.json"
@@ -671,6 +1018,17 @@ def _homolog_count(analysis_summary: dict) -> int:
         if hits:
             return len(hits)
     return 0
+
+
+def _alignment_evidence_available(inputs: PostRunVerificationInputs) -> bool:
+    return _check_completed(CHECK_ALIGNMENT, inputs, set()) or _homolog_count(inputs.analysis_summary) >= 2
+
+
+def _structure_input_available(inputs: PostRunVerificationInputs) -> bool:
+    analysis = _dict(inputs.analysis_summary)
+    if analysis.get("structure_query") or analysis.get("record") or analysis.get("structure"):
+        return True
+    return _homolog_count(inputs.analysis_summary) >= 1
 
 
 def _human_label(check_id: str) -> str:

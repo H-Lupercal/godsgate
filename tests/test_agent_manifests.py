@@ -35,6 +35,7 @@ class AgentManifestTests(unittest.TestCase):
         self.assertIn("validate_galaxy_capability_plan", tool_names)
         self.assertIn("list_galaxy_tools", tool_names)
         self.assertIn("validate_galaxy_tool_registry", tool_names)
+        self.assertIn("predict_variant_effect", tool_names)
 
 
 if __name__ == "__main__":

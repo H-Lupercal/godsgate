@@ -32,6 +32,8 @@ def classify_connector_error(
         return {"classification": "access_denied", "status": "warning"}
     if status == 404:
         return {"classification": "route_or_query_not_found", "status": "warning"}
+    if status == 429:
+        return {"classification": "rate_limited", "status": "warning"}
     if status is not None:
         return {"classification": "http_error", "status": "warning"}
     if error is not None:

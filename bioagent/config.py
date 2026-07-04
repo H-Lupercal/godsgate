@@ -21,6 +21,10 @@ class RetrievalSettings:
     timeout_seconds: int = 20
     email: str | None = None
     ncbi_api_key: str = ""
+    openalex_api_key: str = ""
+    facet_expansion_enabled: bool = True
+    facet_target_resolved: int = 2
+    max_query_variants_per_facet: int = 4
     local_mirror_root: str = "data/retrieval"
     prefer_local_mirror: bool = True
     persist_remote_results: bool = True
@@ -228,6 +232,73 @@ class AlignmentSettings:
 
 
 @dataclass
+class IqtreeSettings:
+    enabled: bool = True
+    iqtree_bin: str = "iqtree3"
+    model: str = "MFP"
+    ufboot_replicates: int = 1000
+    threads: str = "AUTO"
+    min_sequences: int = 4
+    timeout_seconds: int = 1800
+
+
+@dataclass
+class ProfileHmmSettings:
+    enabled: bool = True
+    hmmbuild_bin: str = "hmmbuild"
+    hmmsearch_bin: str = "hmmsearch"
+    evalue_threshold: float = 1e-5
+    timeout_seconds: int = 600
+
+
+@dataclass
+class GeneraxSettings:
+    enabled: bool = True
+    generax_bin: str = "generax"
+    rec_model: str = "UndatedDTL"
+    subst_model: str = "LG+G"
+    strategy: str = "SPR"
+    timeout_seconds: int = 1800
+
+
+@dataclass
+class AlphafoldSettings:
+    enabled: bool = True
+    base_url: str = "https://alphafold.ebi.ac.uk"
+    prediction_path: str = "/api/prediction/"
+    structure_format: str = "cif"
+    timeout_seconds: int = 30
+    cache_dir: str = "data/cache/alphafold"
+
+
+@dataclass
+class AlphaMissenseSettings:
+    enabled: bool = True
+    predictions_path: str = ""
+    index_path: str = ""
+    dataset_version: str = ""
+    source_url: str = "https://console.cloud.google.com/storage/browser/dm_alphamissense"
+    license: str = "CC-BY-4.0"
+    likely_benign_max: float = 0.34
+    likely_pathogenic_min: float = 0.564
+    timeout_seconds: int = 30
+
+
+@dataclass
+class FoldseekSettings:
+    enabled: bool = True
+    foldseek_bin: str = "foldseek"
+    target_database: str = ""
+    remote_mode: str = "fallback"
+    remote_url: str = "https://search.foldseek.com"
+    remote_databases: list[str] = field(default_factory=lambda: ["afdb50", "afdb-swissprot", "pdb100"])
+    max_target_seqs: int = 100
+    evalue_threshold: float = 1e-2
+    timeout_seconds: int = 900
+    remote_timeout_seconds: int = 900
+
+
+@dataclass
 class HermesSettings:
     enabled: bool = True
     base_url: str = "http://127.0.0.1:8765"
@@ -429,6 +500,12 @@ class Settings:
     diamond: DiamondSettings = field(default_factory=DiamondSettings)
     domains: DomainSettings = field(default_factory=DomainSettings)
     alignment: AlignmentSettings = field(default_factory=AlignmentSettings)
+    iqtree: IqtreeSettings = field(default_factory=IqtreeSettings)
+    profile_hmm: ProfileHmmSettings = field(default_factory=ProfileHmmSettings)
+    generax: GeneraxSettings = field(default_factory=GeneraxSettings)
+    alphafold: AlphafoldSettings = field(default_factory=AlphafoldSettings)
+    alphamissense: AlphaMissenseSettings = field(default_factory=AlphaMissenseSettings)
+    foldseek: FoldseekSettings = field(default_factory=FoldseekSettings)
     hermes: HermesSettings = field(default_factory=HermesSettings)
     galaxy: GalaxySettings = field(default_factory=GalaxySettings)
     default_galaxy_server: str = "base"
@@ -455,6 +532,12 @@ class Settings:
             diamond=DiamondSettings(**_filter_known_keys(DiamondSettings, raw.get("diamond", {}))),
             domains=DomainSettings(**_filter_known_keys(DomainSettings, raw.get("domains", {}))),
             alignment=AlignmentSettings(**_filter_known_keys(AlignmentSettings, raw.get("alignment", {}))),
+            iqtree=IqtreeSettings(**_filter_known_keys(IqtreeSettings, raw.get("iqtree", {}))),
+            profile_hmm=ProfileHmmSettings(**_filter_known_keys(ProfileHmmSettings, raw.get("profile_hmm", {}))),
+            generax=GeneraxSettings(**_filter_known_keys(GeneraxSettings, raw.get("generax", {}))),
+            alphafold=AlphafoldSettings(**_filter_known_keys(AlphafoldSettings, raw.get("alphafold", {}))),
+            alphamissense=AlphaMissenseSettings(**_filter_known_keys(AlphaMissenseSettings, raw.get("alphamissense", {}))),
+            foldseek=FoldseekSettings(**_filter_known_keys(FoldseekSettings, raw.get("foldseek", {}))),
             hermes=HermesSettings(**_filter_known_keys(HermesSettings, raw.get("hermes", {}))),
             galaxy=legacy_galaxy,
             default_galaxy_server=str(raw.get("default_galaxy_server", "base") or "base"),
@@ -477,6 +560,12 @@ def settings_to_toml(settings: Settings) -> str:
         "diamond": settings.diamond.__dict__,
         "domains": settings.domains.__dict__,
         "alignment": settings.alignment.__dict__,
+        "iqtree": settings.iqtree.__dict__,
+        "profile_hmm": settings.profile_hmm.__dict__,
+        "generax": settings.generax.__dict__,
+        "alphafold": settings.alphafold.__dict__,
+        "alphamissense": settings.alphamissense.__dict__,
+        "foldseek": settings.foldseek.__dict__,
         "hermes": settings.hermes.__dict__,
         "galaxy": settings.galaxy.__dict__,
     }
@@ -523,6 +612,9 @@ def _apply_environment_overrides(settings: Settings) -> Settings:
     ncbi_api_key = os.environ.get("GODSGATE_NCBI_API_KEY", "").strip()
     if ncbi_api_key:
         settings.retrieval.ncbi_api_key = ncbi_api_key
+    openalex_api_key = os.environ.get("GODSGATE_OPENALEX_API_KEY", "").strip()
+    if openalex_api_key:
+        settings.retrieval.openalex_api_key = openalex_api_key
     hermes_token = os.environ.get("GODSGATE_HERMES_BRIDGE_TOKEN", "").strip()
     if hermes_token:
         settings.hermes.auth_token = hermes_token

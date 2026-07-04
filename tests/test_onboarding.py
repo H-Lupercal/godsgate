@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from bioagent.cli import build_parser
 from bioagent.config import Settings, settings_to_toml
-from bioagent.onboarding import doctor_report, initialize_workspace, quickstart_guide
+from bioagent.onboarding import doctor_report, initialize_workspace, quickstart_guide, run_onboarding
 import bioagent.validation as validation
 
 
@@ -329,6 +329,130 @@ class OnboardingTests(unittest.TestCase):
             self.assertEqual(nt_check["metadata"]["scientific_quality"], "full")
             self.assertTrue(nt_check["metadata"]["publication_ready"])
             self.assertIn("publication-grade", nt_check["detail"])
+
+    def test_run_onboarding_ready_report_has_starter_command(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            config_path = Path(tempdir) / "configs" / "system.toml"
+            initialize_workspace(config_path)
+
+            with _patched_onboarding_boundaries(hermes_ok=True, galaxy_authenticated=False):
+                report = run_onboarding(config_path, interactive=False, answers={"hermes_base_url": "http://127.0.0.1:8765"})
+
+            self.assertTrue(report["ready_for_first_run"])
+            self.assertTrue(report["next_commands"])
+            self.assertTrue(any(flow["runnable"] for flow in report["starter_flows"]))
+            self.assertIn("checks", report)
+            self.assertIn("capability_matrix", report)
+
+    def test_run_onboarding_blocks_when_hermes_offline(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            config_path = Path(tempdir) / "configs" / "system.toml"
+            initialize_workspace(config_path)
+
+            with _patched_onboarding_boundaries(hermes_ok=False):
+                report = run_onboarding(config_path, interactive=False, answers={})
+
+            self.assertFalse(report["ready_for_first_run"])
+            self.assertIn("hermes_offline", report["blockers"])
+            self.assertTrue(any("serve-hermes" in command for command in report["next_commands"]))
+            paper_flow = next(flow for flow in report["starter_flows"] if flow["name"] == "literature-only brief")
+            self.assertFalse(paper_flow["runnable"])
+
+    def test_run_onboarding_allows_local_readiness_without_galaxy_key(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            config_path = Path(tempdir) / "configs" / "system.toml"
+            initialize_workspace(config_path)
+
+            with _patched_onboarding_boundaries(hermes_ok=True, galaxy_authenticated=False):
+                report = run_onboarding(config_path, interactive=False, answers={})
+
+            self.assertTrue(report["ready_for_first_run"])
+            self.assertEqual(report["capability_matrix"]["galaxy_auth"]["blocker"], "api_key_missing")
+            self.assertNotIn("galaxy_api_key_missing", report["blockers"])
+
+    def test_run_onboarding_masks_secret_values(self) -> None:
+        secret = "sk-godsgate-test-token"
+        with tempfile.TemporaryDirectory() as tempdir, patch.dict(
+            "os.environ",
+            {
+                "GODSGATE_GALAXY_BASE_API_KEY": secret,
+                "GODSGATE_NCBI_API_KEY": "ncbi-secret-value",
+                "GODSGATE_OPENALEX_API_KEY": "openalex-secret-value",
+            },
+            clear=False,
+        ):
+            config_path = Path(tempdir) / "configs" / "system.toml"
+            initialize_workspace(config_path)
+
+            with _patched_onboarding_boundaries(hermes_ok=True, galaxy_authenticated=True):
+                report = run_onboarding(config_path, interactive=False, answers={"write_config": True})
+
+            serialized = str(report)
+            config_text = config_path.read_text(encoding="utf-8")
+            self.assertNotIn(secret, serialized)
+            self.assertNotIn("ncbi-secret-value", serialized)
+            self.assertNotIn("openalex-secret-value", serialized)
+            self.assertNotIn(secret, config_text)
+            self.assertNotIn("ncbi-secret-value", config_text)
+            self.assertNotIn("openalex-secret-value", config_text)
+            self.assertEqual(report["secrets"]["GODSGATE_GALAXY_BASE_API_KEY"], "set")
+            self.assertEqual(report["secrets"]["GODSGATE_NCBI_API_KEY"], "set")
+            self.assertEqual(report["secrets"]["GODSGATE_OPENALEX_API_KEY"], "set")
+
+    def test_onboard_and_doctor_onboarding_parser_flags(self) -> None:
+        parser = build_parser()
+        onboard = parser.parse_args(["onboard", "--config", "local.toml", "--non-interactive", "--answers", "answers.json"])
+        doctor = parser.parse_args(["doctor", "--config", "local.toml", "--onboarding"])
+
+        self.assertEqual(onboard.command, "onboard")
+        self.assertFalse(onboard.interactive)
+        self.assertEqual(onboard.answers, "answers.json")
+        self.assertTrue(doctor.onboarding)
+
+
+def _patched_onboarding_boundaries(*, hermes_ok: bool, galaxy_authenticated: bool = False):
+    doctor = {
+        "config_path": "config.toml",
+        "workflow_path": "workflow.yaml",
+        "environment": {"summary": {"failed": 0 if hermes_ok else 1}},
+        "connectors": {"summary": {"failed": 0, "warning": 0}},
+        "workflow": {"ok": True},
+    }
+    matrix = {
+        "galaxy_auth": {
+            "service_reachable": galaxy_authenticated,
+            "authenticated": galaxy_authenticated,
+            "blocker": None if galaxy_authenticated else "api_key_missing",
+            "status_code": None,
+        },
+        "rows": [
+            {
+                "category": "local",
+                "kind": "local",
+                "task": "remote_blast",
+                "state": "local_ready",
+                "runnable": "yes",
+                "blocker": None,
+            },
+            {
+                "category": "galaxy",
+                "kind": "tool",
+                "task": "bulk_rnaseq_count_matrix",
+                "state": "trusted_registry_entry",
+                "runnable": "no",
+                "blocker": None if galaxy_authenticated else "api_key_missing",
+            },
+        ],
+    }
+    return patch.multiple(
+        "bioagent.onboarding",
+        doctor_report=unittest.mock.Mock(return_value=doctor),
+        build_capability_matrix=unittest.mock.Mock(return_value=matrix),
+        build_capability_status=unittest.mock.Mock(return_value={"blast_nt": {"ready": False}, "blast_nr": {"ready": False}}),
+        HermesInferenceClient=unittest.mock.Mock(
+            return_value=unittest.mock.Mock(readiness_probe=unittest.mock.Mock(return_value={"ok": hermes_ok, "detail": "test"}))
+        ),
+    )
 
 
 if __name__ == "__main__":

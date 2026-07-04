@@ -82,6 +82,33 @@ class GalaxyCapabilityTests(unittest.TestCase):
         self.assertIn("toolshed.g2.bx.psu.edu/repos/iuc/deseq2/deseq2/2.11.40.8", ids)
         self.assertNotIn("proteomics_expression", ids)
 
+    def test_discovery_includes_prokaryotic_annotation_tools(self) -> None:
+        class _AnnotationClient:
+            def discover_workflow_candidates(self, analysis_type: str) -> list[dict[str, object]]:
+                return []
+
+            def discover_tool_candidates(self, analysis_type: str) -> list[dict[str, object]]:
+                return [
+                    {
+                        "id": "toolshed.g2.bx.psu.edu/repos/iuc/bakta/bakta/1.9.4+galaxy0",
+                        "name": "Bakta",
+                        "section": "Genome annotation",
+                        "description": "Rapid prokaryotic genome annotation from FASTA",
+                        "inputs": {"input_fasta": {"type": "data"}},
+                    },
+                    {
+                        "id": "maker",
+                        "name": "MAKER eukaryotic annotation",
+                        "section": "Genome annotation",
+                        "description": "Eukaryotic genome annotation",
+                        "inputs": {"genome": {"type": "data"}},
+                    },
+                ]
+
+        candidates = discover_galaxy_capabilities(_AnnotationClient(), "genome_annotation_prokaryotic")
+
+        self.assertEqual([candidate.name for candidate in candidates], ["Bakta"])
+
     def test_discovery_normalizes_bioblend_list_inputs(self) -> None:
         class _ListInputGalaxyClient(_FakeGalaxyClient):
             def discover_tool_candidates(self, analysis_type: str) -> list[dict[str, object]]:
@@ -256,6 +283,58 @@ class GalaxyCapabilityTests(unittest.TestCase):
         self.assertEqual(plan.parameter_bindings["contrast"], "stress_vs_control")
         self.assertEqual(plan.metadata["trust_tier"], "provenance")
         self.assertEqual(plan.metadata["binding_drift"], [])
+
+    def test_planner_auto_runs_trusted_bakta_for_prokaryotic_annotation(self) -> None:
+        plan = plan_galaxy_execution(
+            analysis_subtype="genome_annotation_prokaryotic",
+            contract={"input_files": {"genome_fasta": "/tmp/genome.fna"}},
+            candidates=[
+                GalaxyCapabilityCandidate.from_tool(
+                    tool_id="toolshed.g2.bx.psu.edu/repos/iuc/bakta/bakta/1.9.4+galaxy0",
+                    name="Bakta",
+                    section="Genome annotation",
+                    description="Rapid prokaryotic genome annotation from FASTA",
+                    inputs={"input_fasta": {"type": "data"}},
+                    source="tool_registry",
+                    metadata={
+                        "trust_tier": "validated",
+                        "registry_id": "iuc_bakta",
+                        "input_role_mapping": {"genome_fasta": "input_fasta"},
+                        "output_role_mapping": {
+                            "annotation_gff": "gff3_output",
+                            "proteins_fasta": "protein_output",
+                            "summary": "txt_output",
+                        },
+                    },
+                )
+            ],
+            policy={"allow_high_confidence_tools": True},
+        )
+
+        self.assertEqual(plan.execution_kind, "tool")
+        self.assertEqual(plan.metadata["tool_template"], "bakta")
+        self.assertTrue(plan.auto_run_eligible)
+        self.assertEqual(plan.input_bindings, {"genome_fasta": "input_fasta"})
+        self.assertEqual(plan.output_expectations["annotation_gff"], "gff3_output")
+
+    def test_planner_blocks_annotation_candidate_without_trusted_registry(self) -> None:
+        plan = plan_galaxy_execution(
+            analysis_subtype="genome_annotation_prokaryotic",
+            contract={"input_files": {"genome_fasta": "/tmp/genome.fna"}},
+            candidates=[
+                GalaxyCapabilityCandidate.from_tool(
+                    tool_id="toolshed.g2.bx.psu.edu/repos/iuc/bakta/bakta/1.9.4+galaxy0",
+                    name="Bakta",
+                    description="Rapid prokaryotic genome annotation from FASTA",
+                    inputs={"input_fasta": {"type": "data"}},
+                    source="galaxy_tool",
+                )
+            ],
+            policy={"allow_high_confidence_tools": True},
+        )
+
+        self.assertEqual(plan.execution_kind, "tool_review_required")
+        self.assertIn("tool_review_required", plan.blocking_issues)
 
     def test_planner_records_binding_drift_without_blocking_trusted_tool(self) -> None:
         plan = plan_galaxy_execution(

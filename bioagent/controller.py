@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 import json
 import re
@@ -13,6 +14,7 @@ from bioagent.data_acquisition import PublicDatasetAcquisitionService
 from bioagent.databases import build_database_service
 from bioagent.galaxy_capabilities import (
     discover_galaxy_capabilities as discover_galaxy_capability_candidates,
+    execute_trusted_galaxy_route as execute_trusted_galaxy_route_payload,
     plan_galaxy_execution as build_galaxy_execution_plan,
     validate_galaxy_capability_plan as validate_galaxy_capability_plan_payload,
 )
@@ -20,9 +22,27 @@ from bioagent.galaxy_sources import TrustedSourceCatalog, diff_catalogs, refresh
 from bioagent.galaxy_tools import GalaxyToolRegistry, apply_tool_registry_trust
 from bioagent.galaxy_workflows import GalaxyWorkflowRegistry
 from bioagent.integrations.alignment import AlignmentController
+from bioagent.integrations.alphafold import AlphafoldClient
+from bioagent.integrations.alphamissense import AlphaMissenseClient
 from bioagent.integrations.blast import BlastPrerequisiteError
+from bioagent.integrations.foldseek import FoldseekController
+from bioagent.integrations.generax import GeneraxController
 from bioagent.integrations.galaxy import GalaxyIntegrationError, GalaxyJobHandle, GalaxyService, GalaxyToolReviewRequired, GalaxyWorkflowReviewRequired
-from bioagent.models import BlastHit, DomainAnnotation, FunctionHypothesis, SequenceRecord, SequenceType
+from bioagent.integrations.hmmer_profile import ProfileHmmController
+from bioagent.integrations.iqtree import IqtreeController
+from bioagent.models import (
+    AlphaFoldStructure,
+    BlastHit,
+    DomainAnnotation,
+    FunctionHypothesis,
+    PhylogenyResult,
+    ProfileHmmResult,
+    ReconciliationResult,
+    SequenceRecord,
+    SequenceType,
+    StructureSearchResult,
+    to_jsonable,
+)
 from bioagent.pipeline.galaxy_contracts import contract_summary, load_dynamic_galaxy_contract
 from bioagent.pipeline.galaxy_outputs import normalize_dynamic_galaxy_outputs
 from bioagent.pipeline.domains import DomainAnnotator
@@ -35,6 +55,7 @@ from bioagent.research.planning import build_research_plan
 from bioagent.research.sources import build_database_sources, build_literature_sources
 from bioagent.research.execution import build_capability_status, decide_execution_mode
 from bioagent.research.galaxy_workflow_selector import select_galaxy_workflow
+from bioagent.research.model_evidence import TierPolicy, build_model_evidence
 from bioagent.utils import http_get_text, safe_http_call
 
 
@@ -57,6 +78,12 @@ class AutonomousBioPipeline:
         self.domains = DomainAnnotator(self.settings.domains)
         self.inference = FunctionInferenceEngine(HermesInferenceClient(self.settings.hermes))
         self.alignment = AlignmentController(self.settings.alignment)
+        self.iqtree = IqtreeController(self.settings.iqtree)
+        self.profile_hmm = ProfileHmmController(self.settings.profile_hmm)
+        self.generax = GeneraxController(self.settings.generax)
+        self.alphafold = AlphafoldClient(self.settings.alphafold)
+        self.alphamissense = AlphaMissenseClient(self.settings.alphamissense)
+        self.foldseek = FoldseekController(self.settings.foldseek)
         self.galaxy = GalaxyService(self.settings)
         self.data_acquisition = PublicDatasetAcquisitionService(self.settings)
         self.workflow_registry = GalaxyWorkflowRegistry.load(self.settings.galaxy_workflow_registry.workflow_registry_path)
@@ -113,6 +140,88 @@ class AutonomousBioPipeline:
 
     def run_alignment(self, sequences: list[tuple[str, str]], program: str | None = None) -> str:
         return self.alignment.run(sequences, program=program)
+
+    def run_phylogeny(self, alignment: str, model: str | None = None) -> PhylogenyResult:
+        return self.iqtree.run(alignment, model=model)
+
+    def build_profile_hmm(
+        self,
+        alignment: str,
+        sequences: str | None = None,
+        profile_name: str = "custom",
+    ) -> ProfileHmmResult:
+        return self.profile_hmm.build_and_search(alignment, sequences, profile_name=profile_name)
+
+    def reconcile_gene_tree(
+        self,
+        alignment: str,
+        species_tree: str,
+        gene_to_species: dict[str, str],
+        starting_gene_tree: str | None = None,
+        family_name: str = "family_1",
+    ) -> ReconciliationResult:
+        return self.generax.reconcile(
+            alignment,
+            species_tree,
+            gene_to_species,
+            starting_gene_tree_newick=starting_gene_tree,
+            family_name=family_name,
+        )
+
+    def fetch_alphafold_structure(self, accession: str) -> AlphaFoldStructure:
+        return self.alphafold.fetch_structure(accession)
+
+    def predict_variant_effect(self, accession: str, protein_variant: str) -> dict[str, object]:
+        prediction = self.alphamissense.lookup(accession, protein_variant)
+        policy = TierPolicy(
+            high_classes=frozenset({"likely_pathogenic", "likely_benign"}),
+            low_classes=frozenset({"ambiguous"}),
+            high_score_min=self.settings.alphamissense.likely_pathogenic_min,
+            low_score_max=self.settings.alphamissense.likely_benign_max,
+        )
+        model_version = self.settings.alphamissense.dataset_version or prediction.dataset_version
+        access_date = datetime.now(timezone.utc).date().isoformat()
+        record = build_model_evidence(
+            model="AlphaMissense",
+            model_version=model_version,
+            tool="predict_variant_effect",
+            input_ref={
+                "uniprot_accession": prediction.uniprot_accession,
+                "protein_variant": prediction.protein_variant,
+            },
+            prediction=to_jsonable(prediction),
+            confidence_name="am_pathogenicity",
+            confidence_value=prediction.am_pathogenicity,
+            calibration_class=prediction.am_class,
+            provenance={
+                "source": "AlphaMissense",
+                "source_url": prediction.source_url or self.settings.alphamissense.source_url,
+                "license": self.settings.alphamissense.license,
+                "access_date": access_date,
+                "dataset_version": model_version,
+            },
+            policy=policy,
+        )
+        return record.to_dict()
+
+    def run_structure_search(
+        self,
+        structure: str | None = None,
+        accession: str | None = None,
+        structure_format: str = "cif",
+        query_id: str = "query",
+    ) -> StructureSearchResult:
+        resolved_structure = structure
+        resolved_format = structure_format
+        resolved_query = query_id
+        if not resolved_structure:
+            if not accession:
+                raise ValueError("run_structure_search requires either a structure or a UniProt accession.")
+            fetched = self.alphafold.fetch_structure(accession)
+            resolved_structure = fetched.structure_text
+            resolved_format = fetched.structure_format
+            resolved_query = accession
+        return self.foldseek.search(resolved_structure, structure_format=resolved_format, query_id=resolved_query)
 
     def annotate_domains(
         self,
@@ -294,6 +403,15 @@ class AutonomousBioPipeline:
 
     def validate_galaxy_capability_plan(self, plan: dict[str, object]) -> dict[str, object]:
         return validate_galaxy_capability_plan_payload(plan)
+
+    def execute_trusted_galaxy_route(
+        self,
+        plan: dict[str, object],
+        *,
+        inputs: dict[str, object],
+        download_dir: str | Path,
+    ) -> dict[str, object]:
+        return execute_trusted_galaxy_route_payload(plan, self.galaxy, inputs=inputs, download_dir=download_dir)
 
     def validate_galaxy_workflow_registry(self, analysis_subtype: str | None = None, galaxy_server: str | None = None) -> dict[str, object]:
         server_name, client = self.galaxy.client_for(requested=galaxy_server)

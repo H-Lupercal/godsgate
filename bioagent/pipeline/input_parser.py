@@ -92,6 +92,13 @@ def classify_identifier_kind(value: str) -> IdentifierKind:
     return IdentifierKind.UNKNOWN
 
 
+def needs_organism_disambiguation(value: str) -> bool:
+    normalized, organism_hint = _split_organism_hint(str(value or "").strip())
+    if organism_hint:
+        return False
+    return classify_identifier_kind(normalized) == IdentifierKind.GENE_SYMBOL
+
+
 def parse_input(raw_value: str) -> PipelineInput:
     value = raw_value.strip()
     if not value:

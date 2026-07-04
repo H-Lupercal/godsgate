@@ -10,6 +10,7 @@ import urllib.parse
 
 from bioagent.databases.health import classify_connector_error
 from bioagent.integrations.http_client import (
+    ConnectorRequestError,
     DEFAULT_MIN_INTERVAL_SECONDS,
     NCBI_MIN_INTERVAL_SECONDS,
     NCBI_MIN_INTERVAL_SECONDS_WITH_KEY,
@@ -37,13 +38,16 @@ def _source_id(name: str, query: str) -> str:
 class NetworkIdentity:
     email: str | None = None
     ncbi_api_key: str | None = None
+    openalex_api_key: str | None = None
     tool: str = "godsgate"
 
     def __post_init__(self) -> None:
         email = str(self.email or "").strip()
         key = str(self.ncbi_api_key or "").strip()
+        openalex = str(self.openalex_api_key or "").strip()
         object.__setattr__(self, "email", None if is_placeholder_email(email) else email)
         object.__setattr__(self, "ncbi_api_key", key or None)
+        object.__setattr__(self, "openalex_api_key", openalex or None)
         object.__setattr__(self, "tool", str(self.tool or "godsgate").strip() or "godsgate")
 
     @classmethod
@@ -53,6 +57,7 @@ class NetworkIdentity:
         return cls(
             email=settings.retrieval.email,
             ncbi_api_key=settings.retrieval.ncbi_api_key,
+            openalex_api_key=settings.retrieval.openalex_api_key,
         )
 
 
@@ -191,22 +196,30 @@ class PubMedConnector(LiteratureConnector):
             _eutils_params(self.identity, {"db": "pubmed", "term": query, "retmax": str(limit), "retmode": "json"})
         )
         min_interval = NCBI_MIN_INTERVAL_SECONDS_WITH_KEY if self.identity.ncbi_api_key else NCBI_MIN_INTERVAL_SECONDS
-        search = request_json(
-            lambda: http_get_json(search_url, timeout=10, headers=_headers(self.identity)),
-            host="eutils.ncbi.nlm.nih.gov",
-            min_interval=min_interval,
-        )
-        ids = list(((search or {}).get("esearchresult") or {}).get("idlist") or [])
-        if not ids:
-            return [_placeholder_payload(self, query)]
-        summary_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?" + urllib.parse.urlencode(
-            _eutils_params(self.identity, {"db": "pubmed", "id": ",".join(str(item) for item in ids[:limit]), "retmode": "json"})
-        )
-        summary = request_json(
-            lambda: http_get_json(summary_url, timeout=10, headers=_headers(self.identity)),
-            host="eutils.ncbi.nlm.nih.gov",
-            min_interval=min_interval,
-        )
+        try:
+            search = request_json(
+                lambda: http_get_json(search_url, timeout=10, headers=_headers(self.identity)),
+                host="eutils.ncbi.nlm.nih.gov",
+                min_interval=min_interval,
+                raise_on_error=True,
+            )
+            ids = list(((search or {}).get("esearchresult") or {}).get("idlist") or [])
+            if not ids:
+                return [_placeholder_payload(self, query)]
+            summary_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?" + urllib.parse.urlencode(
+                _eutils_params(
+                    self.identity,
+                    {"db": "pubmed", "id": ",".join(str(item) for item in ids[:limit]), "retmode": "json"},
+                )
+            )
+            summary = request_json(
+                lambda: http_get_json(summary_url, timeout=10, headers=_headers(self.identity)),
+                host="eutils.ncbi.nlm.nih.gov",
+                min_interval=min_interval,
+                raise_on_error=True,
+            )
+        except ConnectorRequestError as exc:
+            return [_unavailable_payload(self, query, search_url, status=exc.status, error=exc.error)]
         results: list[dict[str, Any]] = []
         for raw_pmid in ids[:limit]:
             pmid = str(raw_pmid)
@@ -242,11 +255,15 @@ class EuropePmcConnector(LiteratureConnector):
         url = "https://www.ebi.ac.uk/europepmc/webservices/rest/search?" + urllib.parse.urlencode(
             params
         )
-        payload = request_json(
-            lambda: http_get_json(url, timeout=10, headers=_headers(self.identity)),
-            host="www.ebi.ac.uk",
-            min_interval=0.2,
-        )
+        try:
+            payload = request_json(
+                lambda: http_get_json(url, timeout=10, headers=_headers(self.identity)),
+                host="www.ebi.ac.uk",
+                min_interval=0.2,
+                raise_on_error=True,
+            )
+        except ConnectorRequestError as exc:
+            return [_unavailable_payload(self, query, url, status=exc.status, error=exc.error)]
         results = list((((payload or {}).get("resultList") or {}).get("result")) or [])
         if not results:
             return [_placeholder_payload(self, query)]
@@ -282,11 +299,15 @@ class CrossrefConnector(LiteratureConnector):
         if self.identity.email:
             params["mailto"] = self.identity.email
         url = "https://api.crossref.org/works?" + urllib.parse.urlencode(params)
-        payload = request_json(
-            lambda: http_get_json(url, timeout=10, headers=_headers(self.identity)),
-            host="api.crossref.org",
-            min_interval=0.2,
-        )
+        try:
+            payload = request_json(
+                lambda: http_get_json(url, timeout=10, headers=_headers(self.identity)),
+                host="api.crossref.org",
+                min_interval=0.2,
+                raise_on_error=True,
+            )
+        except ConnectorRequestError as exc:
+            return [_unavailable_payload(self, query, url, status=exc.status, error=exc.error)]
         items = list(((payload or {}).get("message") or {}).get("items") or [])
         if not items:
             return [_placeholder_payload(self, query)]
@@ -320,12 +341,32 @@ class OpenAlexConnector(LiteratureConnector):
         params = {"search": query, "per-page": str(limit)}
         if self.identity.email:
             params["mailto"] = self.identity.email
+        if self.identity.openalex_api_key:
+            params["api_key"] = self.identity.openalex_api_key
         url = "https://api.openalex.org/works?" + urllib.parse.urlencode(params)
-        payload = request_json(
-            lambda: http_get_json(url, timeout=10, headers=_headers(self.identity)),
-            host="api.openalex.org",
-            min_interval=0.11,
-        )
+        try:
+            payload = request_json(
+                lambda: http_get_json(url, timeout=10, headers=_headers(self.identity)),
+                host="api.openalex.org",
+                min_interval=0.11,
+                raise_on_error=True,
+            )
+        except ConnectorRequestError as exc:
+            extra = (
+                {"key_required": True}
+                if not self.identity.openalex_api_key and exc.status in {401, 403, 409}
+                else None
+            )
+            return [
+                _unavailable_payload(
+                    self,
+                    query,
+                    url,
+                    status=exc.status,
+                    error=exc.error,
+                    extra_metadata=extra,
+                )
+            ]
         results = list((payload or {}).get("results") or [])
         if not results:
             return [_placeholder_payload(self, query)]
@@ -425,9 +466,20 @@ def _unavailable_payload(
     *,
     status: int | None = None,
     error: BaseException | None = None,
+    extra_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     classified = classify_connector_error(status=status, error=error)
     summary = connector._build_summary(query)
+    metadata = {
+        "query": query,
+        "resolution_status": "unavailable",
+        "evidence_quality": "source_unavailable",
+        "connector_failure": classified["classification"],
+        "http_status": status,
+        "error": str(error) if error is not None else "",
+    }
+    if extra_metadata:
+        metadata.update(extra_metadata)
     return {
         "source_id": _source_id(connector.name, query),
         "provider": connector.provider,
@@ -443,14 +495,7 @@ def _unavailable_payload(
         "abstract": summary,
         "evidence_snippet": summary,
         "retrieval_mode": "unavailable",
-        "metadata": {
-            "query": query,
-            "resolution_status": "unavailable",
-            "evidence_quality": "source_unavailable",
-            "connector_failure": classified["classification"],
-            "http_status": status,
-            "error": str(error) if error is not None else "",
-        },
+        "metadata": metadata,
     }
 
 

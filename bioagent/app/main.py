@@ -13,6 +13,8 @@ from bioagent.app.store import ResearchRunStore
 from bioagent.controller import AutonomousBioPipeline
 from bioagent.models import to_jsonable
 from bioagent.provenance import build_api_launch_context
+from bioagent.research.run_preview import build_run_preview
+from bioagent.config import Settings
 from bioagent.tools.registry import build_tool_registry
 
 
@@ -83,6 +85,9 @@ def _make_handler(config_path: str, workflow_path: str) -> type[BaseHTTPRequestH
 
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
+            if parsed.path == "/v1/research/preview":
+                self._create_preview(config_path)
+                return
             if parsed.path == "/v1/research/runs":
                 self._create_research_run(config_path, workflow_path)
                 return
@@ -190,6 +195,20 @@ def _make_handler(config_path: str, workflow_path: str) -> type[BaseHTTPRequestH
                 {"run_id": run_id, "status": "completed", "run": self.run_store.get_run(run_id), "result": to_jsonable(result)},
                 HTTPStatus.OK,
             )
+
+        def _create_preview(self, config_path: str) -> None:
+            try:
+                payload = self._read_json()
+                topic = str(payload.get("topic") or payload.get("input") or "").strip()
+                if not topic:
+                    raise ValueError("topic is required")
+                runtime_options = _runtime_options_from_payload(payload)
+                settings = Settings.load(config_path)
+                preview = build_run_preview(topic, runtime_options, settings)
+            except Exception as exc:
+                self._write_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self._write_json(to_jsonable(preview), HTTPStatus.OK)
 
         def _review_action(self, run_id: str, action: str) -> None:
             try:

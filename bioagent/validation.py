@@ -20,6 +20,9 @@ from bioagent.models import EnvironmentCheck, to_jsonable
 from bioagent.workflow import load_workflow
 
 
+DEFAULT_TRUSTED_EXECUTION_SUBTYPES = {"bulk_rnaseq_count_matrix"}
+
+
 def validate_environment(settings: Settings, workflow_path: str | Path | None = None, *, deep_blast: bool = False) -> dict[str, object]:
     checks: list[EnvironmentCheck] = []
 
@@ -578,7 +581,13 @@ def _check_galaxy_trusted_execution(settings: Settings) -> list[EnvironmentCheck
 
     checks: list[EnvironmentCheck] = []
     for server_name, enabled, workflow_mappings in server_items:
-        subtypes = sorted({str(item) for item in workflow_mappings.keys()} | set(SUPPORTED_TOOL_TEMPLATES.keys()))
+        registry_subtypes = {
+            subtype
+            for entry in [*workflow_registry.entries, *tool_registry.entries]
+            if getattr(entry, "server_name", server_name) == server_name
+            for subtype in list(getattr(entry, "analysis_subtypes", []) or [])
+        }
+        subtypes = sorted({str(item) for item in workflow_mappings.keys()} | DEFAULT_TRUSTED_EXECUTION_SUBTYPES | registry_subtypes)
         legacy_entries = GalaxyWorkflowRegistry.legacy_entries(server_name, workflow_mappings)
         subtype_tiers: dict[str, str] = {}
 

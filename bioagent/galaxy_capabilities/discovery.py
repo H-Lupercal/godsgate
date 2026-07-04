@@ -7,6 +7,8 @@ from bioagent.galaxy_capabilities.models import GalaxyCapabilityCandidate
 
 SUPPORTED_TOOL_TERMS = {
     "bulk_rnaseq_count_matrix": ("deseq2", "edger", "limma", "voom", "featurecounts", "multiqc", "fastqc"),
+    "genome_annotation_prokaryotic": ("bakta", "prokka", "prokaryotic annotation", "bacterial genome annotation"),
+    "biodiversity_assembly_qc": ("busco", "assembly qc", "genome completeness"),
 }
 
 

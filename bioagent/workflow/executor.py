@@ -11,6 +11,7 @@ from bioagent.integrations.blast import BlastPrerequisiteError
 from bioagent.integrations.galaxy import GalaxyIntegrationError, GalaxyToolReviewRequired, GalaxyWorkflowReviewRequired
 from bioagent.integrations.http_client import is_placeholder_email
 from bioagent.export.repo_packager import package_repo_export
+from bioagent.export.run_index import write_run_index
 from bioagent.figures.evidence_summary import generate_evidence_summary_figure
 from bioagent.figures.table_renderer import generate_tables
 from bioagent.figures.workflow_diagram import generate_workflow_figure
@@ -66,6 +67,7 @@ from bioagent.research import (
 )
 from bioagent.research.evidence_graph import write_evidence_artifacts
 from bioagent.research.evidence_contract import EvidenceContract, build_evidence_contract
+from bioagent.research.citation_verification import verify_citations, write_citation_errors
 from bioagent.research.execution import build_capability_status, decide_execution_mode, derive_pipeline_run_status, write_execution_artifacts
 from bioagent.research.intent_contract import (
     IntentContractError,
@@ -83,6 +85,7 @@ from bioagent.research.post_run_verification import (
     write_post_run_verification_outputs,
 )
 from bioagent.research.source_relevance import apply_source_relevance
+from bioagent.research.literature_connectors import NetworkIdentity
 from bioagent.research.validators import (
     build_finish_validation_report,
     collect_blocking_reasons,
@@ -143,6 +146,7 @@ class WorkflowContext:
     database_route_plan: list[dict[str, object]] = field(default_factory=list)
     claims: list[ClaimRecord] = field(default_factory=list)
     citations: list[CitationRecord] = field(default_factory=list)
+    citation_verdicts: list[dict[str, object]] = field(default_factory=list)
     manuscript_plan: ManuscriptPlan | None = None
     section_drafts: list[SectionDraft] = field(default_factory=list)
     style_profile: dict[str, object] | None = None
@@ -1031,7 +1035,7 @@ class WorkflowExecutor:
         self._refresh_novelty_claims(context)
         context.citations = build_citations(context.sources, context.claims)
         claim_paths = write_claim_outputs(context.state_store.state.output_dir, context.claims)
-        citation_paths = write_citation_outputs(context.state_store.state.output_dir, context.citations)
+        citation_paths = self._write_citation_artifacts(context)
         novelty_paths = write_novelty_outputs(context.state_store.state.output_dir, context.novelty_claims)
         evidence_paths = write_evidence_artifacts(
             context.state_store.state.output_dir,
@@ -1714,7 +1718,7 @@ class WorkflowExecutor:
         self._refresh_novelty_claims(context)
         context.citations = build_citations(context.sources, context.claims)
         claim_paths = write_claim_outputs(context.state_store.state.output_dir, context.claims)
-        citation_paths = write_citation_outputs(context.state_store.state.output_dir, context.citations)
+        citation_paths = self._write_citation_artifacts(context)
         novelty_paths = write_novelty_outputs(context.state_store.state.output_dir, context.novelty_claims)
         context.manuscript_plan = build_manuscript_plan(context.research_plan, context.claims, context.sources)
         context.section_drafts = draft_sections(
@@ -1768,9 +1772,19 @@ class WorkflowExecutor:
         return {"style_profile": style_paths["style_profile"], "event_name": "style_rewritten"}
 
     def _step_citation_validation(self, context: WorkflowContext) -> dict[str, object]:
-        context.citation_check = validate_citations(context.citations, context.claims)
+        context.citation_check = validate_citations(context.citations, context.claims, verification_verdicts=context.citation_verdicts)
         context.state_store.set_context("citation_check", context.citation_check)
         return {"citations_present": bool(context.citation_check.get("passed")), "event_name": "citation_validation_completed"}
+
+    def _write_citation_artifacts(self, context: WorkflowContext) -> dict[str, str]:
+        citation_paths = write_citation_outputs(context.state_store.state.output_dir, context.citations)
+        context.citation_verdicts = verify_citations(
+            context.citations,
+            identity=NetworkIdentity.from_settings(self.pipeline.settings),
+        )
+        citation_errors_path = write_citation_errors(context.state_store.state.output_dir, context.citation_verdicts)
+        context.state_store.set_context("citation_verification", context.citation_verdicts)
+        return {**citation_paths, "citation_errors": citation_errors_path}
 
     def _step_claim_validation(self, context: WorkflowContext) -> dict[str, object]:
         context.claim_check = validate_claims(context.claims, context.sources, evidence_contract=context.evidence_contract)
@@ -2010,6 +2024,10 @@ class WorkflowExecutor:
             commands_used=[f"{self.agent_name}:{self.workflow.name}"],
             launch_context=context.launch_context,
         )
+        try:
+            outputs.update(write_run_index(context.state_store.state.output_dir))
+        except Exception:
+            pass
         debug_path = Path(context.state_store.state.output_dir) / "debug_bundle.json"
         debug_path.write_text(
             json.dumps(

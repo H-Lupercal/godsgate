@@ -5,7 +5,11 @@ from typing import Any
 from bioagent.galaxy_capabilities.models import GalaxyCapabilityCandidate, GalaxyExecutionPlan
 
 
-SUPPORTED_TOOL_TEMPLATES = {"bulk_rnaseq_count_matrix": {"deseq2"}}
+SUPPORTED_TOOL_TEMPLATES = {
+    "bulk_rnaseq_count_matrix": {"deseq2"},
+    "genome_annotation_prokaryotic": {"bakta", "prokka"},
+    "biodiversity_assembly_qc": {"busco"},
+}
 
 
 def plan_galaxy_execution(
@@ -160,6 +164,10 @@ def _plan_supported_tool(
             continue
         if tool_key == "deseq2":
             return _plan_deseq2_tool(contract, candidate, policy)
+        if tool_key in {"bakta", "prokka"}:
+            return _plan_genome_annotation_tool(contract, candidate, policy, tool_key=tool_key)
+        if tool_key == "busco":
+            return _plan_busco_tool(contract, candidate, policy)
     return GalaxyExecutionPlan(execution_kind="blocked", reason="No supported Galaxy tool template matched.", blocking_issues=["no_supported_tool_template"])
 
 
@@ -229,6 +237,116 @@ def _plan_deseq2_tool(contract: dict[str, Any], candidate: GalaxyCapabilityCandi
     )
 
 
+def _plan_genome_annotation_tool(
+    contract: dict[str, Any],
+    candidate: GalaxyCapabilityCandidate,
+    policy: dict[str, Any],
+    *,
+    tool_key: str,
+) -> GalaxyExecutionPlan:
+    return _plan_trusted_single_input_tool(
+        contract,
+        candidate,
+        policy,
+        tool_key=tool_key,
+        required_roles=("genome_fasta",),
+        default_output_expectations={
+            "annotation_gff": "gff3_output",
+            "proteins_fasta": "protein_output",
+            "summary": "txt_output",
+        },
+        missing_reason=f"{tool_key} execution requires a genome_fasta input.",
+        untrusted_reason=f"Discovered {tool_key} Galaxy tool is not in the trusted tool registry; promote it before auto-run.",
+    )
+
+
+def _plan_busco_tool(contract: dict[str, Any], candidate: GalaxyCapabilityCandidate, policy: dict[str, Any]) -> GalaxyExecutionPlan:
+    input_files = dict(contract.get("input_files", {}) or {})
+    role = "genome_fasta" if "genome_fasta" in input_files else "assembly_fasta"
+    return _plan_trusted_single_input_tool(
+        contract,
+        candidate,
+        policy,
+        tool_key="busco",
+        required_roles=(role,),
+        default_output_expectations={"assembly_qc": "busco_table", "qc_summary": "busco_sum"},
+        missing_reason="BUSCO execution requires a genome_fasta or assembly_fasta input.",
+        untrusted_reason="Discovered BUSCO Galaxy tool is not in the trusted tool registry; promote it before auto-run.",
+    )
+
+
+def _plan_trusted_single_input_tool(
+    contract: dict[str, Any],
+    candidate: GalaxyCapabilityCandidate,
+    policy: dict[str, Any],
+    *,
+    tool_key: str,
+    required_roles: tuple[str, ...],
+    default_output_expectations: dict[str, str],
+    missing_reason: str,
+    untrusted_reason: str,
+) -> GalaxyExecutionPlan:
+    input_files = dict(contract.get("input_files", {}) or {})
+    if not all(role in input_files for role in required_roles):
+        return GalaxyExecutionPlan(
+            execution_kind="blocked",
+            capability_id=candidate.capability_id,
+            reason=missing_reason,
+            blocking_issues=["incomplete_input_binding"],
+        )
+    trust_tier = str(candidate.metadata.get("trust_tier") or "").strip()
+    is_trusted = candidate.source == "tool_registry" and trust_tier in {"provenance", "validated"}
+    if not is_trusted:
+        return GalaxyExecutionPlan(
+            execution_kind="tool_review_required",
+            capability_id=candidate.capability_id,
+            reason=untrusted_reason,
+            review_required=True,
+            blocking_issues=["tool_review_required"],
+            metadata={"candidate": candidate.to_dict()},
+        )
+    output_expectations = dict(candidate.metadata.get("output_role_mapping", {}) or default_output_expectations)
+    if _validation_required_for_outputs(output_expectations, trust_tier, policy):
+        return GalaxyExecutionPlan(
+            execution_kind="tool_review_required",
+            capability_id=candidate.capability_id,
+            reason=f"{tool_key} is provenance-trusted but produces result-bearing outputs; record a successful run to reach trusted_validated, or set require_validation_for_result_roles=false.",
+            review_required=True,
+            blocking_issues=["tool_validation_required"],
+            metadata={"candidate": candidate.to_dict()},
+        )
+    registry_input_map = dict(candidate.metadata.get("input_role_mapping", {}) or {})
+    input_bindings = {
+        role: str(registry_input_map.get(role, role)).strip() or role
+        for role in required_roles
+    }
+    binding_drift: list[str] = []
+    tool_inputs = dict(candidate.tool_inputs or {})
+    if tool_inputs:
+        for role, remote_name in input_bindings.items():
+            if not _find_tool_input(tool_inputs, (remote_name,)):
+                binding_drift.append(role)
+    return GalaxyExecutionPlan(
+        execution_kind="tool",
+        capability_id=candidate.capability_id,
+        confidence=0.85,
+        reason=f"Supported {tool_key} Galaxy template matched complete runtime inputs.",
+        input_bindings=input_bindings,
+        parameter_bindings=dict(candidate.metadata.get("parameters", {}) or {}),
+        output_expectations=output_expectations,
+        auto_run_eligible=True,
+        metadata={
+            "candidate": candidate.to_dict(),
+            "tool_template": tool_key,
+            "trust_tier": trust_tier,
+            "registry_id": candidate.metadata.get("registry_id"),
+            "source_id": candidate.metadata.get("source_id"),
+            "version_drift": bool(candidate.metadata.get("version_drift")),
+            "binding_drift": binding_drift,
+        },
+    )
+
+
 def _candidate_from_workflow_resolution(resolution: dict[str, Any]) -> GalaxyCapabilityCandidate | None:
     workflow_id = str(resolution.get("selected_workflow_id") or "").strip()
     selected = dict(resolution.get("selected_candidate", {}) or {})
@@ -272,6 +390,12 @@ def _supported_tool_key(candidate: GalaxyCapabilityCandidate) -> str:
     haystack = " ".join([candidate.capability_id, candidate.name, candidate.description]).lower()
     if "deseq2" in haystack:
         return "deseq2"
+    if "bakta" in haystack:
+        return "bakta"
+    if "prokka" in haystack:
+        return "prokka"
+    if "busco" in haystack:
+        return "busco"
     return ""
 
 

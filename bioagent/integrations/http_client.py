@@ -18,6 +18,15 @@ _LIMITERS: dict[str, RateLimiter] = {}
 _LIMITERS_LOCK = threading.Lock()
 
 
+class ConnectorRequestError(RuntimeError):
+    """Raised when an opt-in connector request exhausts retries."""
+
+    def __init__(self, status: int | None = None, error: BaseException | None = None) -> None:
+        super().__init__(f"connector request failed (status={status})")
+        self.status = status
+        self.error = error
+
+
 def is_placeholder_email(value: str | None) -> bool:
     normalized = str(value or "").strip()
     if not normalized:
@@ -61,8 +70,16 @@ def request_json(
     min_interval: float,
     attempts: int = 3,
     base_backoff: float = 1.0,
+    raise_on_error: bool = False,
 ) -> Any | None:
-    return _request(call, host=host, min_interval=min_interval, attempts=attempts, base_backoff=base_backoff)
+    return _request(
+        call,
+        host=host,
+        min_interval=min_interval,
+        attempts=attempts,
+        base_backoff=base_backoff,
+        raise_on_error=raise_on_error,
+    )
 
 
 def request_text(
@@ -72,8 +89,16 @@ def request_text(
     min_interval: float,
     attempts: int = 3,
     base_backoff: float = 1.0,
+    raise_on_error: bool = False,
 ) -> str | None:
-    return _request(call, host=host, min_interval=min_interval, attempts=attempts, base_backoff=base_backoff)
+    return _request(
+        call,
+        host=host,
+        min_interval=min_interval,
+        attempts=attempts,
+        base_backoff=base_backoff,
+        raise_on_error=raise_on_error,
+    )
 
 
 def _request(
@@ -83,22 +108,29 @@ def _request(
     min_interval: float,
     attempts: int,
     base_backoff: float,
+    raise_on_error: bool = False,
 ) -> Any | None:
     total_attempts = max(1, int(attempts))
+    last_status: int | None = None
+    last_error: BaseException | None = None
     for attempt in range(1, total_attempts + 1):
         get_host_limiter(host).acquire(min_interval)
         try:
             return call()
         except urllib.error.HTTPError as exc:
+            last_status, last_error = exc.code, exc
             if exc.code in RETRYABLE_STATUS and attempt < total_attempts:
                 time.sleep(_retry_after(exc) or base_backoff * 2 ** (attempt - 1))
                 continue
-            return None
-        except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError):
+            break
+        except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
+            last_status, last_error = None, exc
             if attempt < total_attempts:
                 time.sleep(base_backoff * 2 ** (attempt - 1))
                 continue
-            return None
+            break
+    if raise_on_error:
+        raise ConnectorRequestError(status=last_status, error=last_error)
     return None
 
 

@@ -3,9 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 import json
 import re
+import shutil
 
 from bioagent.config import Settings
 from bioagent.integrations.blast import inspect_blast_database, remote_blast_available
+from bioagent.integrations.alphamissense import AlphaMissenseClient
 from bioagent.integrations.galaxy import GalaxyClient, classify_galaxy_execution_status, galaxy_work_executed, resolve_galaxy_server
 from bioagent.models import ResearchPlan
 from bioagent.pipeline.galaxy_contracts import can_load_dynamic_galaxy_contract
@@ -396,6 +398,8 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
     galaxy_execution_ready = any(str(dict(payload).get("status") or "") in {"ready", "completed"} for payload in galaxy_server_statuses.values())
     galaxy_blocker = next((str(dict(payload).get("blocker")) for payload in galaxy_server_statuses.values() if dict(payload).get("blocker")), None)
     galaxy_detail = next((str(dict(payload).get("detail")) for payload in galaxy_server_statuses.values() if dict(payload).get("detail")), "")
+    alphamissense_client = AlphaMissenseClient(settings.alphamissense)
+    alphamissense_ready = bool(settings.alphamissense.enabled and alphamissense_client.available())
     statuses = {
         "blast_nt": {
             "configured": settings.blast.enabled,
@@ -418,6 +422,43 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
         },
         "pfam": {"configured": settings.domains.enabled, "ready": pfam_path.exists()},
         "alignment": {"configured": settings.alignment.enabled, "ready": settings.alignment.enabled},
+        "phylogeny": {
+            "configured": settings.iqtree.enabled,
+            "ready": bool(settings.iqtree.enabled and _iqtree_binary_ready(settings)),
+            "tool": "IQ-TREE",
+        },
+        "profile_hmm": {
+            "configured": settings.profile_hmm.enabled,
+            "ready": bool(
+                settings.profile_hmm.enabled
+                and shutil.which(settings.profile_hmm.hmmbuild_bin)
+                and shutil.which(settings.profile_hmm.hmmsearch_bin)
+            ),
+            "tool": "HMMER (hmmbuild/hmmsearch)",
+        },
+        "reconciliation": {
+            "configured": settings.generax.enabled,
+            "ready": bool(settings.generax.enabled and shutil.which(settings.generax.generax_bin)),
+            "tool": "GeneRax",
+        },
+        "structure_search": {
+            "configured": settings.foldseek.enabled,
+            "ready": _foldseek_ready(settings),
+            "tool": "Foldseek",
+            "backend": _foldseek_backend(settings),
+            "remote_mode": str(getattr(settings.foldseek, "remote_mode", "fallback") or "fallback"),
+        },
+        "alphafold_db": {
+            "configured": settings.alphafold.enabled,
+            "ready": bool(settings.alphafold.enabled),
+            "tool": "AlphaFold DB API",
+        },
+        "variant_effect_missense": {
+            "configured": settings.alphamissense.enabled,
+            "ready": alphamissense_ready,
+            "tool": "AlphaMissense (precomputed)",
+            "blocker": None if alphamissense_ready else "alphamissense_predictions_missing",
+        },
         "hermes_inference": {"configured": settings.hermes.enabled, "ready": bool(hermes_probe.get("ok"))},
         "galaxy": {
             "configured": any(server.enabled for server in settings.galaxy_servers.values()) or settings.galaxy.enabled,
@@ -433,6 +474,33 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
         },
     }
     return statuses
+
+
+def _iqtree_binary_ready(settings: Settings) -> bool:
+    candidates = [settings.iqtree.iqtree_bin, "iqtree2", "iqtree"]
+    return any(bool(name) and shutil.which(str(name)) is not None for name in candidates)
+
+
+def _foldseek_ready(settings: Settings) -> bool:
+    foldseek = settings.foldseek
+    if not foldseek.enabled:
+        return False
+    target = str(getattr(foldseek, "target_database", "") or "").strip()
+    local_ok = shutil.which(foldseek.foldseek_bin) is not None and bool(target) and Path(target).exists()
+    remote_ok = str(getattr(foldseek, "remote_mode", "fallback") or "fallback").strip().lower() != "never"
+    return bool(local_ok or remote_ok)
+
+
+def _foldseek_backend(settings: Settings) -> str:
+    foldseek = settings.foldseek
+    target = str(getattr(foldseek, "target_database", "") or "").strip()
+    local_ok = shutil.which(foldseek.foldseek_bin) is not None and bool(target) and Path(target).exists()
+    mode = str(getattr(foldseek, "remote_mode", "fallback") or "fallback").strip().lower()
+    if mode == "always":
+        return "remote"
+    if local_ok:
+        return "local"
+    return "remote" if mode != "never" else "unavailable"
 
 
 def _galaxy_server_statuses(settings: Settings) -> dict[str, dict[str, object]]:

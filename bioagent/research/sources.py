@@ -10,6 +10,7 @@ from bioagent.databases.schemas import EvidenceBundle
 from bioagent.models import SourceRecord, to_jsonable
 from bioagent.research.evidence_contract import EvidenceContract, build_evidence_contract, build_query_plan, query_is_broad
 from bioagent.research.literature_connectors import NetworkIdentity, fetch_literature_sources
+from bioagent.research.query_expansion import classify_facet_coverage, expand_facet_queries
 from bioagent.research.source_quality import partition_sources_by_quality, source_evidence_quality
 
 
@@ -88,14 +89,63 @@ def build_literature_sources(
     normalized = " ".join(topic.split())
     contract = evidence_contract or build_evidence_contract(normalized, context=context)
     query_plan = build_literature_query_plan(normalized, context=context, evidence_contract=contract)
-    runnable_queries = [str(item["query"]) for item in query_plan if item.get("query") and not item.get("broad")]
-    primary_query = runnable_queries[0] if runnable_queries else normalized
+    runnable = [item for item in query_plan if item.get("query") and not item.get("broad")]
+    primary_query = str(runnable[0]["query"]) if runnable else normalized
     identity = NetworkIdentity.from_settings(settings)
+    retrieval_settings = getattr(settings, "retrieval", None)
+    target = max(1, int(getattr(retrieval_settings, "facet_target_resolved", 2) or 2))
+    max_variants = max(1, int(getattr(retrieval_settings, "max_query_variants_per_facet", 4) or 4))
+    expansion_on = bool(getattr(retrieval_settings, "facet_expansion_enabled", True))
     collected: list[SourceRecord] = []
-    for query in runnable_queries or [primary_query]:
-        for source in fetch_literature_sources(query, max_results_per_connector=3, identity=identity):
-            source.metadata["connector_query"] = query
-            collected.append(source)
+    if not expansion_on:
+        fallback = [{"query": primary_query, "role_id": "role-1"}]
+        for item in runnable or fallback:
+            query = str(item["query"])
+            role_id = str(item.get("role_id", "role-1"))
+            for source in fetch_literature_sources(query, max_results_per_connector=3, identity=identity):
+                source.metadata["connector_query"] = query
+                source.metadata["query_role_id"] = role_id
+                source.metadata["query_variant"] = query
+                collected.append(source)
+    else:
+        facets = runnable or [{"query": normalized, "role_id": "role-1", "required_terms": contract.required_terms[:8]}]
+        for item in facets:
+            role_id = str(item.get("role_id", "role-1"))
+            primary = str(item["query"])
+            required_terms = [str(term) for term in list(item.get("required_terms", []) or [])]
+            variants = expand_facet_queries(primary, required_terms, max_variants=max_variants) or [primary]
+            resolved_count = 0
+            tried: list[str] = []
+            blocked: list[dict[str, object]] = []
+            facet_sources: list[SourceRecord] = []
+            for variant in variants:
+                tried.append(variant)
+                fetched = fetch_literature_sources(variant, max_results_per_connector=3, identity=identity)
+                for source in fetched:
+                    source.metadata["connector_query"] = variant
+                    source.metadata["query_role_id"] = role_id
+                    source.metadata["query_variant"] = variant
+                    status = str(source.metadata.get("resolution_status") or "")
+                    if status == "resolved":
+                        resolved_count += 1
+                    elif status == "unavailable":
+                        blocked.append(
+                            {
+                                "connector": source.database_name,
+                                "failure": str(source.metadata.get("connector_failure") or "unknown"),
+                                "http_status": source.metadata.get("http_status"),
+                            }
+                        )
+                    facet_sources.append(source)
+                if resolved_count >= target:
+                    break
+            facet_status = classify_facet_coverage(resolved_count, blocked, target_resolved=target)
+            untried = [variant for variant in variants if variant not in tried]
+            for source in facet_sources:
+                source.metadata["facet_status"] = facet_status
+                source.metadata["facet_variants_tried"] = list(tried)
+                source.metadata["facet_variants_untried"] = list(untried)
+            collected.extend(facet_sources)
     sources = _deduplicate_sources(collected)
     for source in sources:
         source.metadata["original_prompt"] = normalized
@@ -269,10 +319,17 @@ def write_source_outputs(
     sources_path = evidence_dir / "sources.json"
     diagnostics_path = evidence_dir / "source_diagnostics.json"
     query_plan_path = evidence_dir / "query_plan.json"
+    facet_coverage_path = evidence_dir / "facet_coverage.json"
     sources_path.write_text(json.dumps(to_jsonable(sources), indent=2), encoding="utf-8")
     diagnostics_path.write_text(json.dumps(to_jsonable(build_source_diagnostics(sources)), indent=2), encoding="utf-8")
     query_plan_path.write_text(json.dumps(to_jsonable(build_query_plan_diagnostics(sources)), indent=2), encoding="utf-8")
-    paths = {"sources": str(sources_path), "source_diagnostics": str(diagnostics_path), "query_plan": str(query_plan_path)}
+    facet_coverage_path.write_text(json.dumps(to_jsonable(build_facet_coverage_diagnostics(sources)), indent=2), encoding="utf-8")
+    paths = {
+        "sources": str(sources_path),
+        "source_diagnostics": str(diagnostics_path),
+        "query_plan": str(query_plan_path),
+        "facet_coverage": str(facet_coverage_path),
+    }
     if summaries is not None:
         summaries_path = evidence_dir / "source_summaries.json"
         summaries_path.write_text(json.dumps(to_jsonable(summaries), indent=2), encoding="utf-8")
@@ -332,6 +389,47 @@ def build_query_plan_diagnostics(sources: list[SourceRecord]) -> dict[str, objec
         if isinstance(raw_plan, list):
             return {"queries": raw_plan}
     return {"queries": []}
+
+
+def build_facet_coverage_diagnostics(sources: list[SourceRecord]) -> dict[str, object]:
+    by_role: dict[str, dict[str, object]] = {}
+    for source in sources:
+        role_id = str(source.metadata.get("query_role_id") or "")
+        if not role_id:
+            continue
+        entry = by_role.setdefault(
+            role_id,
+            {
+                "role_id": role_id,
+                "status": str(source.metadata.get("facet_status") or "uncovered"),
+                "variants_tried": list(source.metadata.get("facet_variants_tried", []) or []),
+                "variants_untried": list(source.metadata.get("facet_variants_untried", []) or []),
+                "resolved_count": 0,
+                "blocked_connectors": [],
+            },
+        )
+        status = str(source.metadata.get("resolution_status") or "")
+        if status == "resolved":
+            entry["resolved_count"] = int(entry["resolved_count"]) + 1
+        elif status == "unavailable":
+            blocked = list(entry["blocked_connectors"])
+            blocked.append(
+                {
+                    "connector": source.database_name,
+                    "failure": str(source.metadata.get("connector_failure") or "unknown"),
+                    "http_status": source.metadata.get("http_status"),
+                }
+            )
+            entry["blocked_connectors"] = blocked
+    facets = list(by_role.values())
+    summary = {
+        "target_per_facet": None,
+        "covered": sum(1 for facet in facets if facet["status"] == "covered"),
+        "sparse": sum(1 for facet in facets if facet["status"] == "sparse"),
+        "uncovered": sum(1 for facet in facets if facet["status"] == "uncovered"),
+        "blocked_by_source": sum(1 for facet in facets if facet["status"] == "blocked_by_source"),
+    }
+    return {"facets": facets, "summary": summary}
 
 
 def _deduplicate_sources(sources: list[SourceRecord]) -> list[SourceRecord]:

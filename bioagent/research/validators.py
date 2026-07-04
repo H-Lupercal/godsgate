@@ -68,15 +68,27 @@ def validate_claims(
     }
 
 
-def validate_citations(citations, claims: list[ClaimRecord]) -> dict[str, object]:
+def validate_citations(citations, claims: list[ClaimRecord], verification_verdicts: list[dict[str, object]] | None = None) -> dict[str, object]:
     used_ids = {source_id for claim in claims for source_id in claim.supporting_sources}
     missing_usage = [citation.source_id for citation in citations if citation.source_id not in used_ids]
     incomplete = [citation.source_id for citation in citations if not citation.bibtex.strip()]
+    status_counts: dict[str, int] = {}
+    verification_failures: list[dict[str, object]] = []
+    if verification_verdicts is not None:
+        for verdict in verification_verdicts:
+            status = str(verdict.get("status") or "citation_unverified")
+            status_counts[status] = status_counts.get(status, 0) + 1
+            if status != "verified":
+                verification_failures.append(verdict)
+    verification_passed = verification_verdicts is None or (bool(verification_verdicts) and not verification_failures)
+    readiness_blockers = sorted(status for status in status_counts if status != "verified")
     return {
-        "passed": not missing_usage and not incomplete and bool(citations),
+        "passed": not missing_usage and not incomplete and bool(citations) and verification_passed,
         "unused_citations": missing_usage,
         "incomplete_citations": incomplete,
         "citation_count": len(citations),
+        **({"verification_status_counts": status_counts, "verification_failures": verification_failures, "verification_verdicts": verification_verdicts} if verification_verdicts is not None else {}),
+        **({"readiness_blockers": readiness_blockers} if readiness_blockers else {}),
     }
 
 
@@ -605,18 +617,22 @@ def write_extended_validation_outputs(
     reproducibility_path = quality_dir / "reproducibility_check.json"
     submission_path = quality_dir / "submission_readiness.json"
     unsupported_path.write_text(json.dumps(to_jsonable(claim_check.get("unsupported_claims", [])), indent=2), encoding="utf-8")
-    citation_errors_path.write_text(
-        json.dumps(
-            to_jsonable(
-                {
-                    "unused_citations": citation_check.get("unused_citations", []),
-                    "incomplete_citations": citation_check.get("incomplete_citations", []),
-                }
+    verification_verdicts = citation_check.get("verification_verdicts")
+    if isinstance(verification_verdicts, list) and verification_verdicts:
+        citation_errors_path.write_text(json.dumps(to_jsonable(verification_verdicts), indent=2), encoding="utf-8")
+    else:
+        citation_errors_path.write_text(
+            json.dumps(
+                to_jsonable(
+                    {
+                        "unused_citations": citation_check.get("unused_citations", []),
+                        "incomplete_citations": citation_check.get("incomplete_citations", []),
+                    }
+                ),
+                indent=2,
             ),
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
+            encoding="utf-8",
+        )
     evidence_quality_path.write_text(json.dumps(to_jsonable(evidence_check), indent=2), encoding="utf-8")
     if novelty_check is not None:
         novelty_readiness_path.write_text(json.dumps(to_jsonable(novelty_check), indent=2), encoding="utf-8")

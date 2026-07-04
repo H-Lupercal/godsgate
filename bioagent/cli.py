@@ -7,13 +7,18 @@ import sys
 from pathlib import Path
 
 from bioagent.app.main import main as serve_main
+from bioagent.config import Settings
 from bioagent.controller import AutonomousBioPipeline
 from bioagent.debug_loop_report import load_loop_artifact, render_loop_report, summarize_loop_results
 from bioagent.export.repo_packager import package_repo_export
+from bioagent.export.run_index import build_run_index, write_run_index
+from bioagent.galaxy_capabilities.matrix import build_capability_matrix
 from bioagent.models import to_jsonable
-from bioagent.onboarding import doctor_report, initialize_workspace, quickstart_guide
+from bioagent.onboarding import doctor_report, initialize_workspace, quickstart_guide, run_onboarding
+from bioagent.pipeline.input_parser import needs_organism_disambiguation
 from bioagent.pipeline.retrieval import InvalidIdentifierError, OrganismHintRequiredError
 from bioagent.provenance import build_cli_launch_context
+from bioagent.research.run_preview import build_run_preview
 from bioagent.research.post_run_verification import (
     build_post_run_verification_plan,
     collect_inputs_from_run_dir,
@@ -33,11 +38,14 @@ KNOWN_COMMANDS = {
     "inspect-run",
     "validate-run",
     "verify-run",
+    "audit",
     "serve",
     "serve-hermes",
+    "onboard",
     "init",
     "doctor",
     "quickstart",
+    "capability-matrix",
     "summarize-debug-loop",
     "show-agent-manifest",
     "show-tools",
@@ -54,8 +62,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     run_parser = subparsers.add_parser("run", help="Run a local analysis.")
     run_parser.add_argument("query", help="Gene symbol, accession, FASTA, or raw sequence.")
+    run_parser.add_argument("--organism", default=None, help="Organism hint to apply to a bare gene symbol, equivalent to '[organism]'.")
     _add_runtime_arguments(run_parser)
     run_parser.add_argument("--json", action="store_true", help="Print the final result as JSON.")
+    run_parser.add_argument("--yes", action="store_true", help="Skip the pre-run confirmation prompt.")
+    run_parser.add_argument("--non-interactive", action="store_true", help="Skip all prompts and proceed with inferred defaults.")
     run_parser.add_argument("--resume", default=None, help="Resume execution from an existing state.json path.")
     run_parser.add_argument(
         "--resume-allow-input-mismatch",
@@ -70,9 +81,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     paper_parser = subparsers.add_parser("research-paper", help="Run the Hermes research-paper workflow.")
     paper_parser.add_argument("topic", help="Research topic, direction, or hypothesis.")
+    paper_parser.add_argument("--organism", default=None, help="Organism hint to apply to a bare gene symbol, equivalent to '[organism]'.")
     _add_runtime_arguments(paper_parser)
     _add_paper_arguments(paper_parser)
     paper_parser.add_argument("--json", action="store_true", help="Print the final paper result as JSON.")
+    paper_parser.add_argument("--yes", action="store_true", help="Skip the pre-run confirmation prompt.")
+    paper_parser.add_argument("--non-interactive", action="store_true", help="Skip all prompts and proceed with inferred defaults.")
 
     from_run_parser = subparsers.add_parser("paper-from-run", help="Rehydrate/export paper artifacts from an existing run directory.")
     from_run_parser.add_argument("run_path", help="Path to an existing run directory or state.json.")
@@ -96,6 +110,12 @@ def build_parser() -> argparse.ArgumentParser:
     verify_parser.add_argument("run_path", help="Path to an existing run directory or state.json.")
     verify_parser.add_argument("--json", action="store_true", help="Print the plan as JSON.")
 
+    audit_parser = subparsers.add_parser("audit", help="Audit run directories and summarize blockers.")
+    audit_parser.add_argument("--root", action="append", dest="roots", default=[], help="Result root or run directory to audit. Can be repeated.")
+    audit_parser.add_argument("--output-md", default="docs/run-audit.md", help="Markdown audit report path.")
+    audit_parser.add_argument("--output-json", default="docs/run-audit.json", help="JSON audit report path.")
+    audit_parser.add_argument("--max-examples", type=int, default=8, help="Maximum issue examples to retain per bucket.")
+
     serve_parser = subparsers.add_parser("serve", help="Start the Godsgate research-paper API and frontend.")
     serve_parser.add_argument("--host", default="127.0.0.1")
     serve_parser.add_argument("--port", type=int, default=8080)
@@ -113,14 +133,24 @@ def build_parser() -> argparse.ArgumentParser:
 
     doctor_parser = subparsers.add_parser("doctor", help="Validate the config, workflow, and local toolchain.")
     _add_runtime_arguments(doctor_parser)
+    doctor_parser.add_argument("--onboarding", action="store_true", help="Print the scriptable first-run onboarding report.")
     doctor_parser.add_argument(
         "--deep-blast",
         action="store_true",
         help="Run live NCBI remote BLAST probes for configured nt/nr databases.",
     )
 
+    onboard_parser = subparsers.add_parser("onboard", help="Run the first-clone onboarding wizard.")
+    _add_runtime_arguments(onboard_parser, include_agent=False)
+    onboard_parser.add_argument("--non-interactive", dest="interactive", action="store_false", default=True, help="Do not prompt; use defaults and --answers.")
+    onboard_parser.add_argument("--answers", default=None, help="JSON file with scriptable onboarding answers.")
+
     quickstart_parser = subparsers.add_parser("quickstart", help="Show the shortest path to a first successful run.")
     _add_runtime_arguments(quickstart_parser)
+
+    matrix_parser = subparsers.add_parser("capability-matrix", help="Show local and Galaxy capability readiness.")
+    _add_runtime_arguments(matrix_parser, include_agent=False, include_workflow=False)
+    matrix_parser.add_argument("--json", action="store_true", help="Print the matrix as JSON.")
 
     loop_report_parser = subparsers.add_parser("summarize-debug-loop", help="Summarize a debug-loop artifact directory or results file.")
     loop_report_parser.add_argument("path", help="Path to a debug-loop directory or a loop_results/baseline_summary JSON file.")
@@ -226,7 +256,38 @@ def main() -> None:
         return
 
     if args.command == "doctor":
+        if bool(getattr(args, "onboarding", False)):
+            print(
+                json.dumps(
+                    to_jsonable(
+                        run_onboarding(
+                            args.config,
+                            interactive=False,
+                            answers={},
+                            workflow_path=args.workflow,
+                        )
+                    ),
+                    indent=2,
+                )
+            )
+            return
         print(json.dumps(doctor_report(args.config, workflow_path=args.workflow, deep_blast=bool(args.deep_blast)), indent=2))
+        return
+
+    if args.command == "onboard":
+        print(
+            json.dumps(
+                to_jsonable(
+                    run_onboarding(
+                        args.config,
+                        interactive=bool(args.interactive),
+                        answers=_load_answers_payload(args.answers),
+                        workflow_path=args.workflow,
+                    )
+                ),
+                indent=2,
+            )
+        )
         return
 
     if args.command == "serve":
@@ -244,6 +305,15 @@ def main() -> None:
 
     if args.command == "quickstart":
         print(json.dumps(quickstart_guide(args.config, agent_name=args.agent), indent=2))
+        return
+
+    if args.command == "capability-matrix":
+        settings = Settings.load(args.config)
+        matrix = build_capability_matrix(settings)
+        if args.json:
+            print(json.dumps(to_jsonable(matrix), indent=2))
+        else:
+            print(_format_capability_matrix(matrix))
         return
 
     if args.command == "summarize-debug-loop":
@@ -452,7 +522,7 @@ def main() -> None:
         if args.json:
             print(json.dumps(to_jsonable(result), indent=2))
             return
-        print(json.dumps(result, indent=2))
+        print(_format_inspect_run_summary(result), end="")
         return
 
     if args.command == "validate-run":
@@ -468,6 +538,17 @@ def main() -> None:
         print(json.dumps(to_jsonable(result), indent=2) if args.json else result["summary"])
         return
 
+    if args.command == "audit":
+        from bioagent.audit import audit_roots, write_markdown_report
+
+        roots = list(args.roots or ["outputs"])
+        report = audit_roots([Path(root) for root in roots], max_examples=int(args.max_examples))
+        write_markdown_report(report, args.output_md)
+        Path(args.output_json).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.output_json).write_text(json.dumps(to_jsonable(report), indent=2, sort_keys=True), encoding="utf-8")
+        print(_format_audit_summary(report, output_md=args.output_md, output_json=args.output_json), end="")
+        return
+
     if args.command != "run":
         if args.command != "research-paper":
             parser.error("a command is required")
@@ -475,7 +556,19 @@ def main() -> None:
     if args.command == "research-paper":
         assert pipeline is not None
         workflow_path = args.workflow or str(Path("configs") / "hermes_research_paper_workflow.yaml")
-        runtime_options = _interactive_research_intent(args.topic, _paper_runtime_options(args))
+        topic, organism_provenance = _prepare_input_with_organism_hint(
+            args.topic,
+            explicit_organism=getattr(args, "organism", None),
+            settings=pipeline.settings,
+            command_name=args.command,
+        )
+        runtime_options = _interactive_research_intent(
+            topic,
+            _paper_runtime_options(args),
+            non_interactive=bool(args.non_interactive),
+        )
+        preview = build_run_preview(topic, runtime_options, pipeline.settings)
+        _maybe_show_and_confirm_preview(preview, yes=bool(args.yes), non_interactive=bool(args.non_interactive), json_mode=bool(args.json))
         launch_context = build_cli_launch_context(
             argv=list(sys.argv),
             command_name=args.command,
@@ -484,11 +577,12 @@ def main() -> None:
             agent=args.agent,
         )
         result = pipeline.agent_adapter(args.agent, workflow_path=workflow_path).run(
-            args.topic,
+            topic,
             report_formats=[item.strip() for item in str(args.paper_format).split(",") if item.strip()],
             runtime_options=runtime_options,
             launch_context=launch_context,
         )
+        _write_input_provenance_from_result(result, organism_provenance)
         if args.json:
             print(json.dumps(to_jsonable(result), indent=2))
             return
@@ -507,7 +601,17 @@ def main() -> None:
         return
 
     assert pipeline is not None
-    query = args.query
+    query, organism_provenance = _prepare_input_with_organism_hint(
+        args.query,
+        explicit_organism=getattr(args, "organism", None),
+        settings=pipeline.settings,
+        command_name=args.command,
+    )
+    runtime_options = _runtime_options(args)
+    if bool(args.non_interactive):
+        runtime_options["clarification_source"] = "inferred_default"
+    preview = build_run_preview(query, runtime_options, pipeline.settings)
+    _maybe_show_and_confirm_preview(preview, yes=bool(args.yes), non_interactive=bool(args.non_interactive), json_mode=bool(args.json))
     launch_context = build_cli_launch_context(
         argv=list(sys.argv),
         command_name=args.command,
@@ -523,7 +627,7 @@ def main() -> None:
                     resume_state_path=args.resume,
                     resume_allow_input_mismatch=bool(args.resume_allow_input_mismatch),
                     report_formats=[item.strip() for item in str(args.report_format).split(",") if item.strip()],
-                    runtime_options=_runtime_options(args),
+                    runtime_options=runtime_options,
                     launch_context=launch_context,
                 )
                 break
@@ -534,6 +638,7 @@ def main() -> None:
                 if not organism_hint:
                     raise SystemExit(2) from exc
                 query = _apply_organism_hint(query, organism_hint)
+                organism_provenance = None
     except LookupError as exc:
         payload = {
             "ok": False,
@@ -548,8 +653,11 @@ def main() -> None:
             print(payload["hint"], file=sys.stderr)
         raise SystemExit(2) from exc
     if args.json:
+        _write_input_provenance_from_result(result, organism_provenance)
         print(json.dumps(to_jsonable(result), indent=2))
         return
+
+    _write_input_provenance_from_result(result, organism_provenance)
 
     report_paths = result["report_paths"]
     inference = result["inference"]
@@ -574,6 +682,79 @@ def _apply_organism_hint(query: str, organism_hint: str) -> str:
     return f"{base} [{organism}]"
 
 
+def _prepare_input_with_organism_hint(
+    value: str,
+    *,
+    explicit_organism: str | None,
+    settings,
+    command_name: str,
+) -> tuple[str, dict[str, object] | None]:
+    raw = str(value or "").strip()
+    if explicit_organism and needs_organism_disambiguation(raw):
+        return _apply_organism_hint(raw, explicit_organism), None
+    if not needs_organism_disambiguation(raw):
+        return raw, None
+    default_organism = str(getattr(getattr(settings, "pipeline", None), "default_organism", "Homo_sapiens") or "Homo_sapiens")
+    display_default = _display_organism(default_organism)
+    effective = _apply_organism_hint(raw, display_default)
+    suggestions = _organism_suggestions(raw, display_default)
+    print(_organism_disambiguation_message(raw, suggestions, command_name=command_name), file=sys.stderr)
+    return effective, {
+        "original_input": raw,
+        "effective_input": effective,
+        "organism_basis": "config_default",
+        "organism_defaulted": True,
+        "selected_organism": display_default,
+        "warning": "organism inferred, not user-specified",
+    }
+
+
+def _organism_suggestions(symbol: str, default_organism: str) -> list[str]:
+    organisms = []
+    for organism in (default_organism, "Homo sapiens", "Mus musculus"):
+        if organism and organism not in organisms:
+            organisms.append(organism)
+    return [_apply_organism_hint(symbol, organism) for organism in organisms[:3]]
+
+
+def _organism_disambiguation_message(symbol: str, suggestions: list[str], *, command_name: str) -> str:
+    if suggestions:
+        rerun = f"python3 -m bioagent.cli {command_name} {json.dumps(suggestions[0])}"
+    else:
+        rerun = f"python3 -m bioagent.cli {command_name} {json.dumps(symbol)}"
+    lines = [
+        f"'{symbol}' can refer to multiple organisms.",
+        "Using the configured default organism for this run; record will note that the organism was inferred.",
+        "Suggested explicit forms:",
+    ]
+    lines.extend(f"- {suggestion}" for suggestion in suggestions)
+    lines.append(f"Re-run explicitly with: {rerun}")
+    return "\n".join(lines)
+
+
+def _display_organism(value: str) -> str:
+    return " ".join(part for part in str(value or "").replace("_", " ").split())
+
+
+def _write_input_provenance_from_result(result: dict[str, object], provenance: dict[str, object] | None) -> str | None:
+    if not provenance:
+        return None
+    state = result.get("state") if isinstance(result, dict) else None
+    output_dir = getattr(state, "output_dir", None)
+    if not output_dir and isinstance(state, dict):
+        output_dir = state.get("output_dir")
+    if not output_dir:
+        return None
+    try:
+        analysis_dir = Path(str(output_dir)) / "analysis"
+        analysis_dir.mkdir(parents=True, exist_ok=True)
+        path = analysis_dir / "input_provenance.json"
+        path.write_text(json.dumps(to_jsonable(provenance), indent=2), encoding="utf-8")
+        return str(path)
+    except OSError:
+        return None
+
+
 def _lookup_error_hint(exc: LookupError) -> str:
     if isinstance(exc, (OrganismHintRequiredError, InvalidIdentifierError)):
         return str(exc)
@@ -581,6 +762,63 @@ def _lookup_error_hint(exc: LookupError) -> str:
         "Try a supported sequence-oriented input such as a gene symbol (TP53 [Homo sapiens]), accession (P04637, NM_000546.6), "
         "or a FASTA/raw DNA or protein sequence. Use `research-paper` for natural-language literature questions."
     )
+
+
+def _format_audit_summary(report: dict[str, object], *, output_md: str, output_json: str) -> str:
+    lines = [f"Wrote {output_md} and {output_json}", "Top blocking checks:"]
+    checks = list(report.get("top_blocking_checks", []) or [])
+    if checks:
+        for name, count in checks[:10]:
+            lines.append(f"- {name}: {count}")
+    else:
+        lines.append("- none")
+    lines.append("Top blocking reasons:")
+    reasons = list(report.get("top_blocking_reasons", []) or [])
+    if reasons:
+        for name, count in reasons[:10]:
+            lines.append(f"- {name}: {count}")
+    else:
+        lines.append("- none")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _load_answers_payload(path: str | None) -> dict[str, object]:
+    if not path:
+        return {}
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise SystemExit(f"Could not read onboarding answers file {path}: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"Onboarding answers file is not valid JSON: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise SystemExit("Onboarding answers file must contain a JSON object.")
+    return payload
+
+
+def _format_capability_matrix(matrix: dict[str, object]) -> str:
+    auth = dict(matrix.get("galaxy_auth", {}) or {})
+    lines = [
+        "Capability matrix",
+        f"Galaxy auth: reachable={bool(auth.get('service_reachable'))} authenticated={bool(auth.get('authenticated'))} blocker={auth.get('blocker') or 'none'}",
+        "",
+        "task\tkind\tlocal\tstate\trunnable\tblocker",
+    ]
+    for row in list(matrix.get("rows", []) or []):
+        payload = dict(row or {})
+        lines.append(
+            "\t".join(
+                [
+                    str(payload.get("task", "")),
+                    str(payload.get("kind", "")),
+                    str(payload.get("local", "")),
+                    str(payload.get("state", "")),
+                    str(payload.get("runnable", "")),
+                    str(payload.get("blocker") or ""),
+                ]
+            )
+        )
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def _add_runtime_arguments(
@@ -772,32 +1010,84 @@ def _runtime_options(args: argparse.Namespace) -> dict[str, object]:
     return options
 
 
-def _interactive_research_intent(topic: str, runtime_options: dict[str, object]) -> dict[str, object]:
+def _maybe_show_and_confirm_preview(
+    preview: dict[str, object],
+    *,
+    yes: bool,
+    non_interactive: bool,
+    json_mode: bool,
+) -> None:
+    if not json_mode:
+        print(_format_run_preview(preview), end="")
+    if yes or non_interactive or json_mode or not sys.stdin.isatty() or not bool(preview.get("confirm_required")):
+        return
+    response = input("Proceed? [Y/n] ").strip().lower()
+    if response in {"n", "no"}:
+        raise SystemExit(0)
+
+
+def _format_run_preview(preview: dict[str, object]) -> str:
+    plan = dict(preview.get("plan", {}) or {})
+    will_run = ", ".join(str(item) for item in list(plan.get("will_run", []) or [])) or "none"
+    galaxy_gated = ", ".join(
+        f"{item.get('step')}: {item.get('blocker')}"
+        for item in [dict(raw or {}) for raw in list(plan.get("galaxy_gated", []) or [])]
+    ) or "none"
+    blocked = ", ".join(
+        f"{item.get('step')}: {item.get('reason')}"
+        for item in [dict(raw or {}) for raw in list(plan.get("blocked", []) or [])]
+    ) or "none"
+    lines = [
+        "Pre-run preview",
+        f"Plan: will run [{will_run}] | Galaxy-gated [{galaxy_gated}] | Blocked [{blocked}]",
+    ]
+    clarifications = [str(item) for item in list(preview.get("clarifications", []) or []) if str(item).strip()]
+    if clarifications:
+        lines.append("Clarifications:")
+        lines.extend(f"- {question}" for question in clarifications)
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _interactive_research_intent(topic: str, runtime_options: dict[str, object], *, non_interactive: bool = False) -> dict[str, object]:
     from bioagent.research.execution import build_intent_profile
 
-    if not sys.stdin.isatty():
+    if non_interactive or not sys.stdin.isatty():
+        if non_interactive:
+            return {**dict(runtime_options), "clarification_source": "inferred_default"}
         return runtime_options
     profile = build_intent_profile(topic, runtime_options)
     if not profile.get("needs_followup"):
         return runtime_options
 
     updated = dict(runtime_options)
-    if not updated.get("work_mode"):
-        updated["work_mode"] = _prompt_choice(
-            "What kind of work do you want? [research/pipeline/both] ",
-            {"research": "research_only", "pipeline": "pipeline_only", "both": "research_and_pipeline"},
-            default="both",
-        )
-    if str(updated.get("pipeline_mode", "auto")).strip().lower() == "auto":
-        updated["pipeline_mode"] = _prompt_choice(
-            "Should pipeline execution be forced, automatic, or skipped? [force/auto/skip] ",
-            {"force": "always", "auto": "auto", "skip": "never"},
-            default="auto",
-        )
-    if not updated.get("context") and any("main subject" in str(question).lower() for question in profile.get("questions", [])):
-        response = input("What is the main subject, organism/context, or output you care about most? ").strip()
+    raw_answers = updated.get("clarification_answers", {})
+    answers: dict[str, str] = dict(raw_answers if isinstance(raw_answers, dict) else {})
+    for raw_question in list(profile.get("questions", []) or []):
+        question = str(raw_question).strip()
+        if not question:
+            continue
+        lowered = question.lower()
+        if not updated.get("work_mode") and any(term in lowered for term in ("kind of work", "research", "pipeline")):
+            updated["work_mode"] = _prompt_choice(
+                "What kind of work do you want? [research/pipeline/both] ",
+                {"research": "research_only", "pipeline": "pipeline_only", "both": "research_and_pipeline"},
+                default="both",
+            )
+            continue
+        if str(updated.get("pipeline_mode", "auto")).strip().lower() == "auto" and "pipeline" in lowered:
+            updated["pipeline_mode"] = _prompt_choice(
+                "Should pipeline execution be forced, automatic, or skipped? [force/auto/skip] ",
+                {"force": "always", "auto": "auto", "skip": "never"},
+                default="auto",
+            )
+            continue
+        response = input(f"{question} ").strip()
         if response:
-            updated["context"] = response
+            answers[question] = response
+            if not updated.get("context") and any(term in lowered for term in ("main subject", "organism", "context")):
+                updated["context"] = response
+    if answers:
+        updated["clarification_answers"] = answers
     return updated
 
 
@@ -825,17 +1115,73 @@ def _paper_from_run(run_path: str, *, include_repo_export: bool) -> dict[str, ob
 def _inspect_run(run_path: str) -> dict[str, object]:
     path = Path(run_path)
     run_dir = path.parent if path.name == "state.json" else path
-    return {
-        "run_dir": str(run_dir),
-        "sources": str(run_dir / "evidence" / "sources.json") if (run_dir / "evidence" / "sources.json").exists() else None,
-        "claims": str(run_dir / "evidence" / "claims_matrix.json") if (run_dir / "evidence" / "claims_matrix.json").exists() else None,
-        "citations": str(run_dir / "manuscript" / "references.json") if (run_dir / "manuscript" / "references.json").exists() else None,
-        "evidence_graph": str(run_dir / "evidence" / "evidence_graph.json") if (run_dir / "evidence" / "evidence_graph.json").exists() else None,
-        "manuscript": str(run_dir / "final_research_paper.md") if (run_dir / "final_research_paper.md").exists() else None,
-        "workflow_decisions": str(run_dir / "analysis" / "workflow_decisions.json") if (run_dir / "analysis" / "workflow_decisions.json").exists() else None,
-        "execution_summary": str(run_dir / "analysis" / "execution_summary.json") if (run_dir / "analysis" / "execution_summary.json").exists() else None,
-        "galaxy_jobs": str(run_dir / "analysis" / "galaxy_jobs.json") if (run_dir / "analysis" / "galaxy_jobs.json").exists() else None,
-    }
+    index_path = run_dir / "index.json"
+    if index_path.exists():
+        try:
+            payload = json.loads(index_path.read_text(encoding="utf-8"))
+            if isinstance(payload, dict):
+                return _with_inspect_run_aliases(payload)
+        except Exception:
+            pass
+    try:
+        write_run_index(run_dir)
+        payload = json.loads(index_path.read_text(encoding="utf-8"))
+        if isinstance(payload, dict):
+            return _with_inspect_run_aliases(payload)
+    except Exception:
+        return _with_inspect_run_aliases(build_run_index(run_dir))
+    return _with_inspect_run_aliases(build_run_index(run_dir))
+
+
+def _with_inspect_run_aliases(index: dict[str, object]) -> dict[str, object]:
+    payload = dict(index)
+    payload.setdefault("unblock_plan", list(payload.get("next_actions", []) or []))
+    return payload
+
+
+def _format_inspect_run_summary(index: dict[str, object]) -> str:
+    status = dict(index.get("status", {}) or {})
+    evidence = dict(index.get("evidence", {}) or {})
+    artifacts = list(index.get("artifacts", []) or [])
+    existing = sum(1 for item in artifacts if isinstance(item, dict) and item.get("exists"))
+    blockers = [str(item) for item in list(index.get("blockers", []) or [])]
+    next_actions = list(index.get("next_actions", []) or [])
+    warnings = [str(item) for item in list(index.get("warnings", []) or [])]
+    lines = [
+        f"Run artifact index: {index.get('run_dir', '')}",
+        f"Status: {status.get('current_status', 'unknown')}",
+        f"Submission ready: {str(bool(status.get('submission_ready', False))).lower()}",
+        f"Artifacts: {existing}/{len(artifacts)} existing",
+        (
+            "Evidence: "
+            f"{int(evidence.get('sources') or 0)} sources, "
+            f"{int(evidence.get('claims') or 0)} claims, "
+            f"{int(evidence.get('citations') or 0)} citations"
+        ),
+    ]
+    if blockers:
+        lines.extend(["", "Blockers:"])
+        lines.extend(f"- {item}" for item in blockers[:10])
+    else:
+        lines.extend(["", "Blockers: none"])
+    if next_actions:
+        lines.extend(["", "Next actions:"])
+        for item in next_actions[:10]:
+            payload = dict(item) if isinstance(item, dict) else {"value": item}
+            order = payload.get("order")
+            prefix = f"{order}. " if order is not None else "- "
+            blocker = payload.get("blocker") or payload.get("check") or payload.get("value") or "next action"
+            action = payload.get("fix_action") or payload.get("action") or payload.get("rerun_command") or ""
+            lines.append(f"{prefix}{blocker}: {action}".rstrip())
+    else:
+        lines.extend(["", "Next actions: none"])
+    if warnings:
+        lines.extend(["", "Warnings:"])
+        lines.extend(f"- {item}" for item in warnings[:10])
+    index_html = Path(str(index.get("run_dir", ""))) / "index.html"
+    if index_html.exists():
+        lines.extend(["", f"HTML index: {index_html}"])
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def _validate_run(run_path: str) -> dict[str, object]:
@@ -858,12 +1204,28 @@ def _verify_run(run_path: str) -> dict[str, object]:
     inputs = collect_inputs_from_run_dir(run_dir)
     plan = build_post_run_verification_plan(inputs)
     paths = write_post_run_verification_outputs(run_dir, plan)
-    summary = (
-        f"Wrote {paths['plan_md']} ({plan['current_status']}; "
-        f"{len(list(plan['feasible_next_checks']))} feasible, "
-        f"{len(list(plan['blocked_checks']))} blocked checks)."
-    )
+    summary = _format_verify_run_summary(paths, plan)
     return {"run_dir": str(run_dir), "plan": plan, "artifacts": paths, "summary": summary}
+
+
+def _format_verify_run_summary(paths: dict[str, str], plan: dict[str, object]) -> str:
+    lines = [
+        (
+            f"Wrote {paths['plan_md']} ({plan['current_status']}; "
+            f"{len(list(plan['feasible_next_checks']))} feasible, "
+            f"{len(list(plan['blocked_checks']))} blocked checks)."
+        )
+    ]
+    steps = list(plan.get("unblock_plan", []) or [])
+    if steps:
+        lines.extend(["", "Shortest path to unblock:"])
+        for item in steps:
+            payload = dict(item)
+            lines.append(
+                f"{int(payload.get('order') or 0)}. {payload.get('blocker', 'unknown')}: "
+                f"{payload.get('fix_action', '')} Re-run: {payload.get('rerun_command', '')}"
+            )
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":

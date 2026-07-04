@@ -155,6 +155,22 @@ class GalaxyToolRegistryTests(unittest.TestCase):
             self.assertTrue(provenance["source_ref"], registry_id)
             self.assertTrue(provenance["content_sha256"], registry_id)
 
+    def test_committed_registry_keeps_annotation_templates_candidate_until_verified(self) -> None:
+        registry = GalaxyToolRegistry.load("configs/galaxy_tools.toml")
+        entries = {entry.registry_id: entry for entry in registry.entries}
+
+        for registry_id in ("iuc_bakta", "iuc_prokka", "iuc_busco"):
+            entry = entries.get(registry_id)
+            self.assertIsNotNone(entry, registry_id)
+            self.assertEqual(entry.status, "candidate")  # type: ignore[union-attr]
+            self.assertFalse(entry.enabled)  # type: ignore[union-attr]
+            self.assertFalse(entry.trusted)  # type: ignore[union-attr]
+
+        self.assertTrue(entries["iuc_bakta"].supports("genome_annotation_prokaryotic"))
+        self.assertEqual(entries["iuc_bakta"].input_roles["genome_fasta"], "input_fasta")
+        self.assertEqual(entries["iuc_prokka"].output_roles["annotation_gff"], "gff3_output")
+        self.assertTrue(entries["iuc_busco"].supports("biodiversity_assembly_qc"))
+
 
 def _trusted_entry(tool_id: str) -> GalaxyToolRegistryEntry:
     return GalaxyToolRegistryEntry(

@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 
 from bioagent.models import IdentifierKind, QueryKind, SequenceType
-from bioagent.pipeline.input_parser import detect_sequence_type, parse_input
+from bioagent.pipeline.input_parser import detect_sequence_type, needs_organism_disambiguation, parse_input
 
 
 class InputParserTests(unittest.TestCase):
@@ -36,6 +36,12 @@ class InputParserTests(unittest.TestCase):
         self.assertEqual(parsed.kind, QueryKind.GENE_SYMBOL)
         self.assertEqual(parsed.query, "TP53")
         self.assertEqual(parsed.organism_hint, "Homo sapiens")
+
+    def test_needs_organism_disambiguation_only_for_bare_gene_symbols(self) -> None:
+        self.assertTrue(needs_organism_disambiguation("TP53"))
+        self.assertFalse(needs_organism_disambiguation("TP53 [Homo sapiens]"))
+        self.assertFalse(needs_organism_disambiguation("P04637"))
+        self.assertFalse(needs_organism_disambiguation(">seq\nMEEPQSDPSVEPPLSQETFSDLWKLLPEN"))
 
     def test_accession_organism_hint_is_parsed(self) -> None:
         parsed = parse_input("ENSG00000141510 (Homo sapiens)")

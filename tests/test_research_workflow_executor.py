@@ -470,9 +470,25 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
                 self._resolved_source("D-clingen-1", source_type="database", provider="ClinGen"),
             ]
 
+            def _verified_citations(citations, **kwargs):
+                return [
+                    {
+                        "source_id": citation.source_id,
+                        "doi": citation.doi or f"fixture:{citation.source_id}",
+                        "status": "verified",
+                        "resolved_title": None,
+                        "title_similarity": 1.0,
+                        "detail": "test_fixture_verified",
+                    }
+                    for citation in citations
+                ]
+
             with patch("bioagent.workflow.executor.build_literature_sources", return_value=literature_sources), patch(
                 "bioagent.workflow.executor.build_database_evidence_bundle",
                 return_value=EvidenceBundle(task_context={}, source_records=database_sources, raw_results=[{"provider": "ClinVar"}]),
+            ), patch(
+                "bioagent.workflow.executor.verify_citations",
+                side_effect=_verified_citations,
             ):
                 result = pipeline.run(
                     "Find resolved literature and database evidence for whether APOE epsilon 4 genotype modifies Alzheimer disease risk, and generate a cited computational research paper.",
@@ -485,6 +501,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             intent_contract = json.loads((output_dir / "analysis" / "intent_contract.json").read_text(encoding="utf-8"))
             evidence_contract = json.loads((output_dir / "analysis" / "evidence_contract.json").read_text(encoding="utf-8"))
             submission_readiness = json.loads((output_dir / "quality_checks" / "submission_readiness.json").read_text(encoding="utf-8"))
+            citation_errors = json.loads((output_dir / "quality_checks" / "citation_errors.json").read_text(encoding="utf-8"))
             manuscript = (output_dir / "final_research_paper.md").read_text(encoding="utf-8")
 
             self.assertEqual(intent_contract["paper_type"], "literature_review")
@@ -492,6 +509,8 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             self.assertIn("apoe", evidence_contract["required_terms"])
             self.assertIn("alzheimer", evidence_contract["required_terms"])
             self.assertTrue((output_dir / "analysis" / "intent_classification_evidence.json").is_file())
+            self.assertTrue(citation_errors)
+            self.assertTrue(all(item["status"] == "verified" for item in citation_errors))
             self.assertTrue(submission_readiness["submission_ready"])
             self.assertNotIn("novelty_supported", submission_readiness.get("blocking_checks", []))
             self.assertFalse(manuscript.startswith("# Preprint Readiness Blocked"))

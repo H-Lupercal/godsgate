@@ -160,6 +160,92 @@ class AlignmentSummary:
 
 
 @dataclass
+class PhylogenyResult:
+    program: str
+    newick: str
+    best_model: str
+    n_taxa: int
+    ufboot_replicates: int
+    support_values_present: bool
+
+
+@dataclass
+class ProfileHmmHit:
+    target_name: str
+    accession: str | None
+    evalue: float
+    score: float
+    description: str
+
+
+@dataclass
+class ProfileHmmResult:
+    profile_name: str
+    n_sequences_in_alignment: int
+    hmm_path: str | None
+    searched: bool
+    hits: list[ProfileHmmHit] = field(default_factory=list)
+
+
+@dataclass
+class ReconciliationResult:
+    program: str
+    rec_model: str
+    family_name: str
+    reconciled_gene_tree_newick: str
+    species_tree_newick: str
+    duplications: int | None
+    transfers: int | None
+    losses: int | None
+
+
+@dataclass
+class AlphaFoldStructure:
+    uniprot_accession: str
+    entry_id: str
+    model_version: str
+    structure_format: str
+    structure_text: str
+    mean_plddt: float | None
+    source_url: str
+
+
+@dataclass
+class StructureHit:
+    target: str
+    target_description: str
+    tm_score: float | None
+    evalue: float | None
+    probability: float | None
+    seq_identity: float | None
+    query_coverage: float | None
+    target_coverage: float | None
+    source: str
+
+
+@dataclass
+class StructureSearchResult:
+    query_id: str
+    source_program: str
+    backend: str
+    database: str
+    hits: list[StructureHit] = field(default_factory=list)
+
+
+@dataclass
+class MissensePrediction:
+    uniprot_accession: str
+    protein_variant: str
+    am_pathogenicity: float
+    am_class: str
+    dataset_version: str = ""
+    source_url: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return to_jsonable(self)
+
+
+@dataclass
 class FunctionHypothesis:
     summary: str
     confidence: float

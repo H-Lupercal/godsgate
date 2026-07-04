@@ -280,7 +280,8 @@ class PostRunVerificationPlannerTests(unittest.TestCase):
             CHECK_PARTNER,
         ):
             self.assertIn(check, missing)
-        self.assertEqual(_by_check(plan["blocked_checks"], CHECK_PHYLOGENY)["blocked_by"], "no_local_tool_integration")
+        self.assertEqual(_by_check(plan["blocked_checks"], CHECK_PHYLOGENY)["blocked_by"], "phylogeny_tool_unavailable")
+        self.assertEqual(_by_check(plan["blocked_checks"], CHECK_PROFILEHMM)["blocked_by"], "profile_hmm_tool_unavailable")
         self.assertTrue(any(item["risk"] == "high" for item in plan["claim_risk_table"]))
 
     def test_verify_run_writes_artifacts(self) -> None:

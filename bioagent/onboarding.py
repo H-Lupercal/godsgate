@@ -1,10 +1,18 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
+import time
+from copy import deepcopy
 
+from bioagent.agent.hermes_inference import HermesInferenceClient
 from bioagent.config import Settings, settings_to_toml
 from bioagent.databases.health import check_database_connectors
+from bioagent.galaxy_capabilities.matrix import build_capability_matrix
+from bioagent.research.execution import build_capability_status
 from bioagent.validation import validate_environment, validate_workflow
 
 
@@ -79,13 +87,257 @@ def doctor_report(config_path: str | Path, workflow_path: str | Path | None = No
     environment = validate_environment(settings, workflow_path=selected_workflow, deep_blast=deep_blast)
     workflow = validate_workflow(selected_workflow)
     connectors = check_database_connectors(settings)
+    capability_matrix = build_capability_matrix(settings)
     return {
         "config_path": str(config_file),
         "workflow_path": str(selected_workflow),
         "environment": environment,
         "connectors": connectors,
+        "capability_matrix": capability_matrix,
         "workflow": workflow,
     }
+
+
+def run_onboarding(
+    config_path: str | Path,
+    *,
+    interactive: bool = True,
+    answers: dict | None = None,
+    workflow_path: str | Path | None = None,
+) -> dict:
+    """Return a first-run readiness report without exposing secret values."""
+
+    config_file = Path(config_path)
+    answers_payload = dict(answers or {})
+    if not config_file.exists():
+        initialize_workspace(config_file)
+    settings = Settings.load(config_file)
+    _apply_onboarding_answers(settings, answers_payload)
+    _default_remote_blast_when_local_missing(settings)
+    if interactive and sys.stdin.isatty():
+        _prompt_for_onboarding_answers(settings, answers_payload)
+    if bool(answers_payload.get("write_config")):
+        _write_non_secret_settings(config_file, settings)
+
+    hermes_probe = _probe_hermes(settings)
+    if interactive and not bool(hermes_probe.get("ok")) and bool(answers_payload.get("start_hermes")):
+        hermes_probe = _start_and_probe_hermes(config_file, settings)
+
+    checks = doctor_report(config_file, workflow_path=workflow_path)
+    capability_matrix = build_capability_matrix(settings)
+    starter_flows = _starter_flows(config_file, settings, hermes_ready=bool(hermes_probe.get("ok")), capability_matrix=capability_matrix)
+    blockers = _onboarding_blockers(checks, hermes_probe, starter_flows)
+    next_commands = _next_commands(config_file, blockers, starter_flows)
+    return {
+        "config_path": str(config_file),
+        "ready_for_first_run": _ready_for_first_run(checks, hermes_probe, starter_flows, blockers),
+        "blockers": blockers,
+        "next_commands": next_commands,
+        "checks": checks,
+        "capability_matrix": capability_matrix,
+        "starter_flows": starter_flows,
+        "secrets": _secret_status(),
+    }
+
+
+def _apply_onboarding_answers(settings: Settings, answers: dict[str, object]) -> None:
+    hermes_url = _string_answer(answers, "hermes_base_url")
+    if hermes_url:
+        settings.hermes.base_url = hermes_url
+    galaxy_url = _string_answer(answers, "galaxy_url")
+    if galaxy_url:
+        settings.galaxy.base_url = galaxy_url
+        if "base" in settings.galaxy_servers:
+            settings.galaxy_servers["base"].url = galaxy_url
+    ncbi_email = _string_answer(answers, "ncbi_email")
+    if ncbi_email:
+        settings.retrieval.email = ncbi_email
+    remote_mode = _string_answer(answers, "blast_remote_mode")
+    if remote_mode in {"never", "fallback", "always"}:
+        settings.blast.remote_mode = remote_mode
+
+
+def _prompt_for_onboarding_answers(settings: Settings, answers: dict[str, object]) -> None:
+    hermes_url = input(f"Hermes base URL [{settings.hermes.base_url}]: ").strip()
+    if hermes_url:
+        settings.hermes.base_url = hermes_url
+    galaxy_url = input(f"Galaxy URL [{settings.galaxy.base_url}]: ").strip()
+    if galaxy_url:
+        settings.galaxy.base_url = galaxy_url
+        if "base" in settings.galaxy_servers:
+            settings.galaxy_servers["base"].url = galaxy_url
+    ncbi_email = input(f"NCBI email [{settings.retrieval.email or 'not set'}]: ").strip()
+    if ncbi_email:
+        settings.retrieval.email = ncbi_email
+    remote_mode = input(f"BLAST remote mode [{settings.blast.remote_mode}]: ").strip().lower()
+    if remote_mode in {"never", "fallback", "always"}:
+        settings.blast.remote_mode = remote_mode
+    if "write_config" not in answers:
+        answers["write_config"] = input("Write non-secret choices to config? [y/N] ").strip().lower() in {"y", "yes"}
+    if "start_hermes" not in answers:
+        answers["start_hermes"] = input("Start Hermes bridge if it is offline? [y/N] ").strip().lower() in {"y", "yes"}
+
+
+def _default_remote_blast_when_local_missing(settings: Settings) -> None:
+    try:
+        status = dict(build_capability_status(settings) or {})
+    except Exception:
+        return
+    nt_ready = bool(dict(status.get("blast_nt", {}) or {}).get("ready"))
+    nr_ready = bool(dict(status.get("blast_nr", {}) or {}).get("ready"))
+    if not nt_ready and not nr_ready and str(settings.blast.remote_mode or "").lower() != "always":
+        settings.blast.remote_mode = "always"
+
+
+def _probe_hermes(settings: Settings) -> dict[str, object]:
+    try:
+        return dict(HermesInferenceClient(settings.hermes).readiness_probe() or {})
+    except Exception as exc:
+        return {"ok": False, "provider": "hermes", "detail": f"{exc.__class__.__name__}: {exc}"}
+
+
+def _start_and_probe_hermes(config_file: Path, settings: Settings) -> dict[str, object]:
+    try:
+        subprocess.Popen(
+            [sys.executable, "-m", "bioagent.cli", "serve-hermes", "--config", str(config_file)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception as exc:
+        return {"ok": False, "provider": "hermes", "detail": f"Hermes bridge could not start: {exc.__class__.__name__}: {exc}"}
+    for _ in range(20):
+        time.sleep(0.25)
+        probe = _probe_hermes(settings)
+        if bool(probe.get("ok")):
+            return probe
+    return {"ok": False, "provider": "hermes", "detail": "Hermes bridge did not become ready before timeout."}
+
+
+def _starter_flows(
+    config_file: Path,
+    settings: Settings,
+    *,
+    hermes_ready: bool,
+    capability_matrix: dict[str, object],
+) -> list[dict[str, object]]:
+    local_sequence_ready = _matrix_task_runnable(capability_matrix, {"remote_blast", "blast_nt", "blast_nr"})
+    bulk_rnaseq_ready = _matrix_task_runnable(capability_matrix, {"bulk_rnaseq_count_matrix"})
+    imaging_ready = _matrix_task_runnable(capability_matrix, {"imaging_segmentation"})
+    remote_blast_ready = str(settings.blast.remote_mode or "").lower() == "always" or local_sequence_ready
+    return [
+        {
+            "name": "literature-only brief",
+            "runnable": bool(hermes_ready),
+            "command": f'python3 -m bioagent.cli research-paper "What is the evidence linking TP53 to cancer?" --config {config_file} --non-interactive --yes',
+            "requires": ["hermes"],
+        },
+        {
+            "name": "sequence annotation demo",
+            "runnable": bool(remote_blast_ready),
+            "command": f'python3 -m bioagent.cli run "ATGGCCATTGTAATGGGCCGCTGAAAGGGTGCCCGATAG" --config {config_file} --non-interactive --yes',
+            "requires": ["blast_remote_or_local"],
+        },
+        {
+            "name": "small protein evidence workflow",
+            "runnable": bool(hermes_ready and remote_blast_ready),
+            "command": f'python3 -m bioagent.cli research-paper "small protein evidence workflow for TP53 [Homo sapiens]" --config {config_file} --non-interactive --yes',
+            "requires": ["hermes", "blast_remote_or_local"],
+        },
+        {
+            "name": "RNA-seq count-matrix dry run",
+            "runnable": bool(bulk_rnaseq_ready),
+            "command": f'python3 -m bioagent.cli research-paper "bulk RNA-seq count matrix differential expression dry run" --config {config_file} --pipeline-mode always --non-interactive --yes',
+            "requires": ["galaxy_bulk_rnaseq_count_matrix"],
+        },
+        {
+            "name": "imaging dry run",
+            "runnable": bool(imaging_ready),
+            "command": f'python3 -m bioagent.cli research-paper "imaging segmentation dry run" --config {config_file} --pipeline-mode always --non-interactive --yes',
+            "requires": ["galaxy_imaging_segmentation"],
+        },
+    ]
+
+
+def _matrix_task_runnable(matrix: dict[str, object], tasks: set[str]) -> bool:
+    for row in list(matrix.get("rows", []) or []):
+        payload = dict(row or {})
+        if str(payload.get("task")) in tasks and str(payload.get("runnable", "")).lower() == "yes":
+            return True
+    return False
+
+
+def _onboarding_blockers(checks: dict[str, object], hermes_probe: dict[str, object], starter_flows: list[dict[str, object]]) -> list[str]:
+    blockers: list[str] = []
+    if not bool(hermes_probe.get("ok")):
+        blockers.append("hermes_offline")
+    environment = dict(checks.get("environment", {}) or {})
+    summary = dict(environment.get("summary", {}) or {})
+    if int(summary.get("failed") or 0) > 0 and "doctor_checks_failed" not in blockers:
+        blockers.append("doctor_checks_failed")
+    workflow = dict(checks.get("workflow", {}) or {})
+    if workflow and workflow.get("ok") is False:
+        blockers.append("workflow_invalid")
+    if not any(bool(flow.get("runnable")) for flow in starter_flows):
+        blockers.append("no_runnable_starter_flow")
+    return blockers
+
+
+def _ready_for_first_run(
+    checks: dict[str, object],
+    hermes_probe: dict[str, object],
+    starter_flows: list[dict[str, object]],
+    blockers: list[str],
+) -> bool:
+    if blockers:
+        return False
+    environment = dict(checks.get("environment", {}) or {})
+    summary = dict(environment.get("summary", {}) or {})
+    workflow = dict(checks.get("workflow", {}) or {})
+    return (
+        bool(hermes_probe.get("ok"))
+        and int(summary.get("failed") or 0) == 0
+        and workflow.get("ok", True) is not False
+        and any(bool(flow.get("runnable")) for flow in starter_flows)
+    )
+
+
+def _next_commands(config_file: Path, blockers: list[str], starter_flows: list[dict[str, object]]) -> list[str]:
+    commands = [f"python3 -m bioagent.cli doctor --config {config_file} --onboarding"]
+    if "hermes_offline" in blockers:
+        commands.append(f"python3 -m bioagent.cli serve-hermes --config {config_file}")
+    for flow in starter_flows:
+        if bool(flow.get("runnable")):
+            commands.append(str(flow.get("command")))
+            break
+    return commands
+
+
+def _secret_status() -> dict[str, str]:
+    return {
+        name: "set" if os.environ.get(name, "").strip() else "not set"
+        for name in (
+            "GODSGATE_GALAXY_BASE_API_KEY",
+            "GODSGATE_NCBI_API_KEY",
+            "GODSGATE_OPENALEX_API_KEY",
+        )
+    }
+
+
+def _write_non_secret_settings(config_file: Path, settings: Settings) -> None:
+    serializable = deepcopy(settings)
+    serializable.galaxy.api_key = ""
+    for server in serializable.galaxy_servers.values():
+        server.api_key = ""
+    serializable.retrieval.ncbi_api_key = ""
+    serializable.retrieval.openalex_api_key = ""
+    serializable.hermes.auth_token = ""
+    config_file.parent.mkdir(parents=True, exist_ok=True)
+    config_file.write_text(settings_to_toml(serializable), encoding="utf-8")
+
+
+def _string_answer(answers: dict[str, object], key: str) -> str:
+    value = answers.get(key)
+    return str(value).strip() if value is not None else ""
 
 
 def _detect_binaries() -> dict[str, str]:

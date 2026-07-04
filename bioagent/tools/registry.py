@@ -436,6 +436,265 @@ def build_tool_registry(pipeline: "AutonomousBioPipeline") -> ToolRegistry:
     )
     registry.register(
         ToolSpec(
+            name="run_phylogeny",
+            description="Infer a maximum-likelihood phylogenetic tree from an alignment using IQ-TREE.",
+            parameters={"alignment": "str", "model": "str|None"},
+            input_schema={
+                "type": "object",
+                "required": ["alignment"],
+                "properties": {
+                    "alignment": {"type": "string", "description": "Aligned sequences in FASTA format."},
+                    "model": {"type": ["string", "null"], "description": "IQ-TREE -m model; null uses configured default."},
+                },
+                "additionalProperties": False,
+            },
+            output_schema={
+                "type": "object",
+                "required": ["program", "newick", "n_taxa"],
+                "properties": {
+                    "program": {"type": "string"},
+                    "newick": {"type": "string"},
+                    "best_model": {"type": "string"},
+                    "n_taxa": {"type": "integer"},
+                    "ufboot_replicates": {"type": "integer"},
+                    "support_values_present": {"type": "boolean"},
+                },
+            },
+            errors=[
+                {"type": "IqtreeUnavailableError", "when": "IQ-TREE is not installed or is disabled."},
+                {"type": "IqtreePrerequisiteError", "when": "Fewer than the minimum required taxa, or no tree produced."},
+            ],
+            handler=lambda alignment, model=None: pipeline.run_phylogeny(alignment, model),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="build_profile_hmm",
+            description="Build a custom profile HMM from an alignment and optionally search sequences against it using HMMER.",
+            parameters={"alignment": "str", "sequences": "str|None", "profile_name": "str|None"},
+            input_schema={
+                "type": "object",
+                "required": ["alignment"],
+                "properties": {
+                    "alignment": {"type": "string", "description": "Aligned sequences in FASTA format."},
+                    "sequences": {"type": ["string", "null"], "description": "Optional FASTA targets for hmmsearch."},
+                    "profile_name": {"type": ["string", "null"]},
+                },
+                "additionalProperties": False,
+            },
+            output_schema={
+                "type": "object",
+                "required": ["profile_name", "searched", "hits"],
+                "properties": {
+                    "profile_name": {"type": "string"},
+                    "n_sequences_in_alignment": {"type": "integer"},
+                    "hmm_path": {"type": ["string", "null"]},
+                    "searched": {"type": "boolean"},
+                    "hits": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "target_name": {"type": "string"},
+                                "accession": {"type": ["string", "null"]},
+                                "evalue": {"type": "number"},
+                                "score": {"type": "number"},
+                                "description": {"type": "string"},
+                            },
+                        },
+                    },
+                },
+            },
+            errors=[
+                {"type": "ProfileHmmUnavailableError", "when": "hmmbuild/hmmsearch are not installed or are disabled."},
+            ],
+            handler=lambda alignment, sequences=None, profile_name="custom": pipeline.build_profile_hmm(
+                alignment,
+                sequences,
+                profile_name=profile_name or "custom",
+            ),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="reconcile_gene_tree",
+            description="Reconcile a gene family against a provided species tree with GeneRax.",
+            parameters={
+                "alignment": "str",
+                "species_tree": "str",
+                "gene_to_species": "dict[str, str]",
+                "starting_gene_tree": "str|None",
+                "family_name": "str|None",
+            },
+            input_schema={
+                "type": "object",
+                "required": ["alignment", "species_tree", "gene_to_species"],
+                "properties": {
+                    "alignment": {"type": "string"},
+                    "species_tree": {"type": "string", "description": "Species tree in Newick format."},
+                    "gene_to_species": {"type": "object", "additionalProperties": {"type": "string"}},
+                    "starting_gene_tree": {"type": ["string", "null"]},
+                    "family_name": {"type": ["string", "null"]},
+                },
+                "additionalProperties": False,
+            },
+            output_schema={
+                "type": "object",
+                "required": ["program", "reconciled_gene_tree_newick"],
+                "properties": {
+                    "program": {"type": "string"},
+                    "rec_model": {"type": "string"},
+                    "family_name": {"type": "string"},
+                    "reconciled_gene_tree_newick": {"type": "string"},
+                    "species_tree_newick": {"type": "string"},
+                    "duplications": {"type": ["integer", "null"]},
+                    "transfers": {"type": ["integer", "null"]},
+                    "losses": {"type": ["integer", "null"]},
+                },
+            },
+            errors=[
+                {"type": "GeneraxUnavailableError", "when": "GeneRax is not installed or is disabled."},
+                {"type": "GeneraxPrerequisiteError", "when": "Missing species tree, mapping, or reconciled output."},
+            ],
+            handler=lambda alignment, species_tree, gene_to_species, starting_gene_tree=None, family_name="family_1": pipeline.reconcile_gene_tree(
+                alignment,
+                species_tree,
+                gene_to_species,
+                starting_gene_tree=starting_gene_tree,
+                family_name=family_name or "family_1",
+            ),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="fetch_alphafold_structure",
+            description="Fetch a precomputed AlphaFold DB structure (mmCIF/PDB) for a UniProt accession. No GPU.",
+            parameters={"accession": "str"},
+            input_schema={
+                "type": "object",
+                "required": ["accession"],
+                "properties": {"accession": {"type": "string", "description": "UniProt accession, e.g. P00520."}},
+                "additionalProperties": False,
+            },
+            output_schema={
+                "type": "object",
+                "required": ["uniprot_accession", "structure_format", "structure_text"],
+                "properties": {
+                    "uniprot_accession": {"type": "string"},
+                    "entry_id": {"type": "string"},
+                    "model_version": {"type": "string"},
+                    "structure_format": {"type": "string"},
+                    "structure_text": {"type": "string"},
+                    "mean_plddt": {"type": ["number", "null"]},
+                    "source_url": {"type": "string"},
+                },
+            },
+            errors=[
+                {"type": "AlphafoldUnavailableError", "when": "AlphaFold DB lookup is disabled."},
+                {"type": "AlphafoldNotFoundError", "when": "No AlphaFold model or structure exists for the accession."},
+            ],
+            handler=lambda accession: pipeline.fetch_alphafold_structure(accession),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="predict_variant_effect",
+            description="Predict human missense variant pathogenicity from AlphaMissense precomputed predictions (local, no GPU). Output is a labeled prediction, non-clinical.",
+            parameters={"uniprot_accession": "str", "protein_variant": "str"},
+            input_schema={
+                "type": "object",
+                "required": ["uniprot_accession", "protein_variant"],
+                "properties": {
+                    "uniprot_accession": {"type": "string", "description": "UniProt accession, e.g. P04637."},
+                    "protein_variant": {"type": "string", "description": "AlphaMissense short variant, e.g. R175H."},
+                },
+                "additionalProperties": False,
+            },
+            output_schema={
+                "type": "object",
+                "required": ["model", "claim_tier", "prediction", "provenance"],
+                "properties": {
+                    "model": {"type": "string"},
+                    "model_version": {"type": "string"},
+                    "tool": {"type": "string"},
+                    "input_ref": {"type": "object"},
+                    "prediction": {"type": "object"},
+                    "confidence_name": {"type": "string"},
+                    "confidence_value": {"type": ["number", "null"]},
+                    "calibration_class": {"type": "string"},
+                    "claim_tier": {"type": "string"},
+                    "provenance": {"type": "object"},
+                    "warnings": {"type": "array", "items": {"type": "string"}},
+                    "blockers": {"type": "array", "items": {"type": "string"}},
+                },
+            },
+            errors=[
+                {"type": "AlphaMissenseUnavailableError", "when": "AlphaMissense is disabled or the local predictions TSV is not configured/present."},
+                {"type": "AlphaMissenseNotFoundError", "when": "No AlphaMissense prediction exists for the accession or variant."},
+                {"type": "ValueError", "when": "protein_variant is not in short form such as V2L."},
+            ],
+            handler=lambda uniprot_accession, protein_variant: pipeline.predict_variant_effect(uniprot_accession, protein_variant),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="run_structure_search",
+            description="Search for structural homologs with Foldseek, from a provided structure or a UniProt accession (auto-fetched from AlphaFold DB). Finds remote homologs sequence search misses.",
+            parameters={"structure": "str|None", "accession": "str|None", "structure_format": "str|None", "query_id": "str|None"},
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "structure": {"type": ["string", "null"], "description": "Query structure text (mmCIF or PDB). If null, accession is required."},
+                    "accession": {"type": ["string", "null"], "description": "UniProt accession to fetch the query structure from AlphaFold DB when structure is null."},
+                    "structure_format": {"type": ["string", "null"], "description": "cif | pdb; describes the provided structure. Defaults to cif."},
+                    "query_id": {"type": ["string", "null"]},
+                },
+                "additionalProperties": False,
+            },
+            output_schema={
+                "type": "object",
+                "required": ["query_id", "source_program", "backend", "hits"],
+                "properties": {
+                    "query_id": {"type": "string"},
+                    "source_program": {"type": "string"},
+                    "backend": {"type": "string"},
+                    "database": {"type": "string"},
+                    "hits": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "target": {"type": "string"},
+                                "target_description": {"type": "string"},
+                                "tm_score": {"type": ["number", "null"]},
+                                "evalue": {"type": ["number", "null"]},
+                                "probability": {"type": ["number", "null"]},
+                                "seq_identity": {"type": ["number", "null"]},
+                                "query_coverage": {"type": ["number", "null"]},
+                                "target_coverage": {"type": ["number", "null"]},
+                                "source": {"type": "string"},
+                            },
+                        },
+                    },
+                },
+            },
+            errors=[
+                {"type": "FoldseekUnavailableError", "when": "Foldseek is disabled, or no local binary+database and remote is disabled."},
+                {"type": "FoldseekPrerequisiteError", "when": "Local search selected but the query structure or local database is missing."},
+                {"type": "FoldseekRemoteError", "when": "The remote Foldseek search failed to submit, complete, or parse."},
+                {"type": "AlphafoldNotFoundError", "when": "accession was given but AlphaFold DB has no structure for it."},
+                {"type": "ValueError", "when": "Neither structure nor accession was provided."},
+            ],
+            handler=lambda structure=None, accession=None, structure_format="cif", query_id="query": pipeline.run_structure_search(
+                structure=structure,
+                accession=accession,
+                structure_format=structure_format or "cif",
+                query_id=query_id or "query",
+            ),
+        )
+    )
+    registry.register(
+        ToolSpec(
             name="annotate_domains",
             description="Annotate domains using hmmscan when available, otherwise keyword heuristics.",
             parameters={"sequence": "str", "descriptions": "list[str]|None"},
@@ -618,6 +877,10 @@ def run_blast(sequence: str, sequence_type: str | None = None, program: str | No
 
 def run_alignment(sequences: list[tuple[str, str]], program: str | None = None):
     return get_default_pipeline().run_alignment(sequences, program)
+
+
+def predict_variant_effect(uniprot_accession: str, protein_variant: str):
+    return get_default_pipeline().predict_variant_effect(uniprot_accession, protein_variant)
 
 
 def annotate_domains(sequence: str, descriptions: list[str] | None = None):

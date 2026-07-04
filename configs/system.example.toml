@@ -12,6 +12,10 @@ enabled = true
 timeout_seconds = 20
 email = "you@example.com"
 ncbi_api_key = ""
+openalex_api_key = ""
+facet_expansion_enabled = true
+facet_target_resolved = 2
+max_query_variants_per_facet = 4
 local_mirror_root = "data/retrieval"
 prefer_local_mirror = true
 persist_remote_results = true
@@ -106,6 +110,66 @@ enabled = true
 mafft_bin = "mafft"
 clustalo_bin = "clustalo"
 preferred_program = "mafft"
+
+[iqtree]
+enabled = true
+iqtree_bin = "iqtree3"
+model = "MFP"
+ufboot_replicates = 1000
+threads = "AUTO"
+min_sequences = 4
+timeout_seconds = 1800
+
+[profile_hmm]
+enabled = true
+hmmbuild_bin = "hmmbuild"
+hmmsearch_bin = "hmmsearch"
+evalue_threshold = 1e-05
+timeout_seconds = 600
+
+[generax]
+enabled = true
+generax_bin = "generax"
+rec_model = "UndatedDTL"
+subst_model = "LG+G"
+strategy = "SPR"
+timeout_seconds = 1800
+
+[alphafold]
+enabled = true
+base_url = "https://alphafold.ebi.ac.uk"
+prediction_path = "/api/prediction/"
+structure_format = "cif"
+timeout_seconds = 30
+cache_dir = "data/cache/alphafold"
+
+[alphamissense]
+enabled = true
+# Download AlphaMissense amino-acid substitution predictions (CC-BY 4.0) from
+# gs://dm_alphamissense/AlphaMissense_aa_substitutions.tsv.gz, decompress to an
+# uncompressed TSV, and point predictions_path at it. Empty means variant-effect
+# lookup is BLOCKED, never fabricated. See docs/external-tool-sources.md.
+predictions_path = ""
+# index_path defaults to predictions_path + ".uindex.json" and is built on first use.
+index_path = ""
+dataset_version = ""
+source_url = "https://console.cloud.google.com/storage/browser/dm_alphamissense"
+license = "CC-BY-4.0"
+likely_benign_max = 0.34
+likely_pathogenic_min = 0.564
+timeout_seconds = 30
+
+[foldseek]
+enabled = true
+foldseek_bin = "foldseek"
+target_database = ""
+remote_mode = "fallback"
+remote_url = "https://search.foldseek.com"
+remote_databases = ["afdb50", "afdb-swissprot", "pdb100"]
+max_target_seqs = 100
+evalue_threshold = 0.01
+timeout_seconds = 900
+remote_timeout_seconds = 900
 
 [hermes]
 enabled = true

@@ -7,7 +7,7 @@ import unittest
 import urllib.error
 from unittest.mock import patch
 
-from bioagent.config import Settings
+from bioagent.config import RetrievalSettings, Settings
 from bioagent.models import SourceRecord
 from bioagent.research.literature_connectors import NetworkIdentity, build_literature_connectors
 from bioagent.research.evidence_contract import build_evidence_contract
@@ -145,6 +145,7 @@ class LiteratureConnectorTests(unittest.TestCase):
             sources = build_literature_sources(
                 "For human TP53, retrieve canonical protein and gene evidence.",
                 context="Homo sapiens TP53 canonical protein/gene evidence",
+                settings=Settings(retrieval=RetrievalSettings(facet_expansion_enabled=False)),
             )
 
         self.assertEqual(fetch.call_args.kwargs["max_results_per_connector"], 3)

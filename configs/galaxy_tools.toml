@@ -1,6 +1,36 @@
 [registry]
 version = 1
 
+[tools.iuc_bakta]
+server_name = "base"
+tool_id = ""
+tool_version = ""
+status = "candidate"
+analysis_subtypes = ["genome_annotation_prokaryotic"]
+input_roles = { genome_fasta = "input_fasta" }
+output_roles = { annotation_gff = "gff3_output", proteins_fasta = "protein_output", summary = "txt_output" }
+parameters = {  }
+selection_keywords = ["bakta", "bacterial genome annotation", "prokaryotic annotation"]
+description = "Bakta: bacterial/MAG/plasmid genome annotation. Candidate until the exact usegalaxy.org tool id and required databases are verified."
+source_id = "iuc_bakta"
+provenance = { provider = "oschwengers", source_repo = "https://github.com/oschwengers/bakta", license = "GPL-3.0" }
+validation = {  }
+
+[tools.iuc_busco]
+server_name = "base"
+tool_id = ""
+tool_version = ""
+status = "candidate"
+analysis_subtypes = ["biodiversity_assembly_qc"]
+input_roles = { genome_fasta = "input" }
+output_roles = { assembly_qc = "busco_table", qc_summary = "busco_sum" }
+parameters = {  }
+selection_keywords = ["busco", "assembly qc", "genome completeness"]
+description = "BUSCO: genome completeness assessment. Candidate until the exact usegalaxy.org tool id, lineage data, and license posture are verified."
+source_id = "iuc_busco"
+provenance = { provider = "iuc", source_repo = "https://github.com/galaxyproject/tools-iuc", source_path = "tools/busco", license = "UNVERIFIED" }
+validation = {  }
+
 [tools.iuc_deseq2]
 server_name = "base"
 tool_id = "toolshed.g2.bx.psu.edu/repos/iuc/deseq2/deseq2/2.11.40.8"
@@ -44,4 +74,19 @@ selection_keywords = ["limma", "voom", "differential expression", "count matrix"
 description = "IUC limma-voom: differential expression from RNA-seq count matrices."
 source_id = "iuc_limma_voom"
 provenance = { provider = "iuc", source_repo = "https://github.com/galaxyproject/tools-iuc", source_path = "tools/limma_voom", source_ref = "3bec25eb84c7c5c3a0d1362f21722a9cf5650901", source_url = "https://github.com/galaxyproject/tools-iuc/tree/main/tools/limma_voom", content_sha256 = "fddd82cc4b16abb5756b90f058abed9bc6bc7caec3211717ced511ad7f23a757", content_pinned = true, tool_version = "3.58.1+galaxy0", promoted_from_source = "iuc_limma_voom" }
+validation = {  }
+
+[tools.iuc_prokka]
+server_name = "base"
+tool_id = ""
+tool_version = ""
+status = "candidate"
+analysis_subtypes = ["genome_annotation_prokaryotic"]
+input_roles = { genome_fasta = "input" }
+output_roles = { annotation_gff = "gff3_output", proteins_fasta = "protein_output", summary = "txt_output" }
+parameters = {  }
+selection_keywords = ["prokka", "bacterial genome annotation", "prokaryotic annotation"]
+description = "Prokka: rapid prokaryotic genome annotation. Candidate until the exact usegalaxy.org tool id and required databases are verified."
+source_id = "iuc_prokka"
+provenance = { provider = "iuc", source_repo = "https://github.com/galaxyproject/tools-iuc", source_path = "tools/prokka", license = "GPL-3.0" }
 validation = {  }
