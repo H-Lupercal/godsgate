@@ -246,6 +246,152 @@ class MissensePrediction:
 
 
 @dataclass
+class TopologyPrediction:
+    sequence_id: str
+    predicted_type: str
+    topology: str
+    n_transmembrane_regions: int
+    probability: float | None
+    model: str = "DeepTMHMM"
+    model_version: str = ""
+    source_url: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return to_jsonable(self)
+
+
+@dataclass
+class SignalPeptidePrediction:
+    sequence_id: str
+    predicted_type: str
+    has_signal_peptide: bool
+    cleavage_site: int | None
+    probability: float | None
+    model: str = "SignalP-6.0"
+    model_version: str = ""
+    source_url: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return to_jsonable(self)
+
+
+@dataclass
+class LocalizationPrediction:
+    sequence_id: str
+    top_localization: str
+    likelihoods: dict[str, float]
+    signals: list[str] = field(default_factory=list)
+    probability: float | None = None
+    model: str = "DeepLoc-2.1"
+    model_version: str = ""
+    source_url: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return to_jsonable(self)
+
+
+@dataclass
+class EnzymeFunctionPrediction:
+    sequence_id: str
+    ec_numbers: list[str]
+    go_terms: list[str]
+    scores: dict[str, float]
+    top_score: float | None
+    model: str = "CLEAN"
+    model_version: str = ""
+    source_url: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return to_jsonable(self)
+
+
+@dataclass
+class ComplexPrediction:
+    query_id: str
+    structure_format: str
+    structure_text: str
+    mean_confidence: float | None
+    affinity_pred_value: float | None
+    affinity_probability_binary: float | None
+    components: list[dict[str, Any]] = field(default_factory=list)
+    model: str = "Boltz-2"
+    model_version: str = ""
+    source_url: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return to_jsonable(self)
+
+
+@dataclass
+class PredictedStructure:
+    query_id: str
+    structure_format: str
+    structure_text: str
+    mean_plddt: float | None
+    model: str = "OpenFold3"
+    model_version: str = ""
+    source_url: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return to_jsonable(self)
+
+
+@dataclass
+class GenomicScore:
+    query_id: str
+    score_name: str
+    score_value: float | None
+    detail: dict[str, Any] = field(default_factory=dict)
+    model: str = "Evo 2"
+    model_version: str = ""
+    source_url: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return to_jsonable(self)
+
+
+@dataclass
+class SequenceEmbedding:
+    sequence_id: str
+    model: str
+    dimensions: int
+    vector_path: str
+    pooled: list[float]
+    model_version: str = ""
+    source_url: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return to_jsonable(self)
+
+
+@dataclass
+class DesignCandidate:
+    candidate_id: str
+    method: str
+    parameters: dict[str, Any] = field(default_factory=dict)
+    sequence: str = ""
+    backbone_pdb: str = ""
+    model: str = ""
+    source_url: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return to_jsonable(self)
+
+
+@dataclass
+class DockingPose:
+    ligand: str
+    receptor: str
+    pose_pdb: str
+    confidence: float | None
+    model: str = "DiffDock"
+    source_url: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return to_jsonable(self)
+
+
+@dataclass
 class FunctionHypothesis:
     summary: str
     confidence: float

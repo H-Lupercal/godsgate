@@ -285,6 +285,122 @@ class AlphaMissenseSettings:
 
 
 @dataclass
+class ProteinFeatureSettings:
+    enabled: bool = True
+    backend: str = "biolib"
+    biolib_token: str = ""
+    deeptmhmm_app: str = "DTU/DeepTMHMM"
+    signalp_app: str = "DTU/SignalP-6"
+    deeploc_app: str = "DTU/DeepLoc-2.1"
+    use_context: str = "academic"
+    license_accepted: bool = False
+    timeout_seconds: int = 600
+
+
+@dataclass
+class FunctionPredictionSettings:
+    enabled: bool = True
+    backend: str = "clean"
+    clean_repo_path: str = ""
+    clean_weights_path: str = ""
+    deepfri_model_dir: str = ""
+    license_accepted: bool = False
+    max_ec_predictions: int = 5
+    confidence_threshold: float = 0.5
+    needs_gpu: bool = False
+    timeout_seconds: int = 600
+
+
+@dataclass
+class BioNeMoSettings:
+    enabled: bool = False
+    api_key: str = ""
+    base_url: str = "https://health.api.nvidia.com"
+    boltz2_path: str = "/v1/biology/mit/boltz2/predict"
+    openfold3_path: str = "/v1/biology/openfold/openfold3/predict"
+    evo2_path: str = "/v1/biology/arc/evo2/generate"
+    poll_interval_seconds: int = 5
+    timeout_seconds: int = 900
+
+
+@dataclass
+class StructurePredictionSettings:
+    enabled: bool = False
+    backend: str = "esmfold_forge"
+    forge_token: str = ""
+    forge_url: str = "https://biohub.ai"
+    esmfold_weights_dir: str = ""
+    colabfold_bin: str = "colabfold_batch"
+    colabfold_msa: str = ""
+    license_accepted: bool = False
+    needs_gpu: bool = True
+    predict_only_on_afdb_miss: bool = True
+    timeout_seconds: int = 1800
+
+
+@dataclass
+class EsmSettings:
+    enabled: bool = False
+    token: str = ""
+    base_url: str = "https://biohub.ai"
+    model: str = "esmc-300m"
+    use_context: str = "academic"
+    embedding_store_dir: str = "data/cache/esm_embeddings"
+    timeout_seconds: int = 120
+
+
+@dataclass
+class EsmAtlasSettings:
+    enabled: bool = False
+    base_url: str = "https://api.esmatlas.com"
+    timeout_seconds: int = 30
+
+
+@dataclass
+class LocalComplexSettings:
+    enabled: bool = False
+    backend: str = "boltz2"
+    boltz2_bin: str = "boltz"
+    boltz2_weights_dir: str = ""
+    boltz2_license_accepted: bool = True
+    chai1_weights_dir: str = ""
+    chai1_license_accepted: bool = False
+    accelerator: str = "gpu"
+    needs_gpu: bool = True
+    timeout_seconds: int = 3600
+
+
+@dataclass
+class DesignModeSettings:
+    enabled: bool = False
+    biosecurity_ack: bool = False
+    rfdiffusion_repo_path: str = ""
+    proteinmpnn_repo_path: str = ""
+    diffdock_repo_path: str = ""
+    weights_dir: str = ""
+    needs_gpu: bool = True
+    max_candidates: int = 8
+    timeout_seconds: int = 3600
+
+
+@dataclass
+class AlphaFold3Settings:
+    enabled: bool = False
+    weights_dir: str = ""
+    weights_terms_accepted: bool = False
+    non_commercial_ack: bool = False
+    databases_dir: str = ""
+    run_bin: str = "run_alphafold"
+    needs_gpu: bool = True
+    timeout_seconds: int = 7200
+
+
+@dataclass
+class TrackOnlySettings:
+    note: str = "Off-mission for a preprint automator; tracked, not implemented."
+
+
+@dataclass
 class FoldseekSettings:
     enabled: bool = True
     foldseek_bin: str = "foldseek"
@@ -505,6 +621,16 @@ class Settings:
     generax: GeneraxSettings = field(default_factory=GeneraxSettings)
     alphafold: AlphafoldSettings = field(default_factory=AlphafoldSettings)
     alphamissense: AlphaMissenseSettings = field(default_factory=AlphaMissenseSettings)
+    protein_features: ProteinFeatureSettings = field(default_factory=ProteinFeatureSettings)
+    function_prediction: FunctionPredictionSettings = field(default_factory=FunctionPredictionSettings)
+    bionemo: BioNeMoSettings = field(default_factory=BioNeMoSettings)
+    structure_prediction: StructurePredictionSettings = field(default_factory=StructurePredictionSettings)
+    esm: EsmSettings = field(default_factory=EsmSettings)
+    esm_atlas: EsmAtlasSettings = field(default_factory=EsmAtlasSettings)
+    local_complex: LocalComplexSettings = field(default_factory=LocalComplexSettings)
+    design_mode: DesignModeSettings = field(default_factory=DesignModeSettings)
+    alphafold3: AlphaFold3Settings = field(default_factory=AlphaFold3Settings)
+    track_only: TrackOnlySettings = field(default_factory=TrackOnlySettings)
     foldseek: FoldseekSettings = field(default_factory=FoldseekSettings)
     hermes: HermesSettings = field(default_factory=HermesSettings)
     galaxy: GalaxySettings = field(default_factory=GalaxySettings)
@@ -537,6 +663,16 @@ class Settings:
             generax=GeneraxSettings(**_filter_known_keys(GeneraxSettings, raw.get("generax", {}))),
             alphafold=AlphafoldSettings(**_filter_known_keys(AlphafoldSettings, raw.get("alphafold", {}))),
             alphamissense=AlphaMissenseSettings(**_filter_known_keys(AlphaMissenseSettings, raw.get("alphamissense", {}))),
+            protein_features=ProteinFeatureSettings(**_filter_known_keys(ProteinFeatureSettings, raw.get("protein_features", {}))),
+            function_prediction=FunctionPredictionSettings(**_filter_known_keys(FunctionPredictionSettings, raw.get("function_prediction", {}))),
+            bionemo=BioNeMoSettings(**_filter_known_keys(BioNeMoSettings, raw.get("bionemo", {}))),
+            structure_prediction=StructurePredictionSettings(**_filter_known_keys(StructurePredictionSettings, raw.get("structure_prediction", {}))),
+            esm=EsmSettings(**_filter_known_keys(EsmSettings, raw.get("esm", {}))),
+            esm_atlas=EsmAtlasSettings(**_filter_known_keys(EsmAtlasSettings, raw.get("esm_atlas", {}))),
+            local_complex=LocalComplexSettings(**_filter_known_keys(LocalComplexSettings, raw.get("local_complex", {}))),
+            design_mode=DesignModeSettings(**_filter_known_keys(DesignModeSettings, raw.get("design_mode", {}))),
+            alphafold3=AlphaFold3Settings(**_filter_known_keys(AlphaFold3Settings, raw.get("alphafold3", {}))),
+            track_only=TrackOnlySettings(**_filter_known_keys(TrackOnlySettings, raw.get("track_only", {}))),
             foldseek=FoldseekSettings(**_filter_known_keys(FoldseekSettings, raw.get("foldseek", {}))),
             hermes=HermesSettings(**_filter_known_keys(HermesSettings, raw.get("hermes", {}))),
             galaxy=legacy_galaxy,
@@ -565,6 +701,16 @@ def settings_to_toml(settings: Settings) -> str:
         "generax": settings.generax.__dict__,
         "alphafold": settings.alphafold.__dict__,
         "alphamissense": settings.alphamissense.__dict__,
+        "protein_features": settings.protein_features.__dict__,
+        "function_prediction": settings.function_prediction.__dict__,
+        "bionemo": settings.bionemo.__dict__,
+        "structure_prediction": settings.structure_prediction.__dict__,
+        "esm": settings.esm.__dict__,
+        "esm_atlas": settings.esm_atlas.__dict__,
+        "local_complex": settings.local_complex.__dict__,
+        "design_mode": settings.design_mode.__dict__,
+        "alphafold3": settings.alphafold3.__dict__,
+        "track_only": settings.track_only.__dict__,
         "foldseek": settings.foldseek.__dict__,
         "hermes": settings.hermes.__dict__,
         "galaxy": settings.galaxy.__dict__,
@@ -618,6 +764,21 @@ def _apply_environment_overrides(settings: Settings) -> Settings:
     hermes_token = os.environ.get("GODSGATE_HERMES_BRIDGE_TOKEN", "").strip()
     if hermes_token:
         settings.hermes.auth_token = hermes_token
+    ngc_key = os.environ.get("GODSGATE_NGC_API_KEY", "").strip()
+    if ngc_key and hasattr(settings, "bionemo"):
+        settings.bionemo.api_key = ngc_key
+    biolib_token = os.environ.get("GODSGATE_BIOLIB_TOKEN", "").strip()
+    if biolib_token and hasattr(settings, "protein_features"):
+        settings.protein_features.biolib_token = biolib_token
+    esm_token = (
+        os.environ.get("GODSGATE_BIOHUB_API_TOKEN", "").strip()
+        or os.environ.get("GODSGATE_ESM_FORGE_TOKEN", "").strip()
+    )
+    if esm_token:
+        if hasattr(settings, "esm"):
+            settings.esm.token = esm_token
+        if hasattr(settings, "structure_prediction") and not settings.structure_prediction.forge_token:
+            settings.structure_prediction.forge_token = esm_token
     return settings
 
 

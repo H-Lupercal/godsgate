@@ -159,6 +159,110 @@ likely_benign_max = 0.34
 likely_pathogenic_min = 0.564
 timeout_seconds = 30
 
+[protein_features]
+enabled = true
+backend = "biolib"
+biolib_token = ""
+deeptmhmm_app = "DTU/DeepTMHMM"
+signalp_app = "DTU/SignalP-6"
+deeploc_app = "DTU/DeepLoc-2.1"
+use_context = "academic"
+# Must be true before any BioLib/DTU runner is invoked. Verify current public-web,
+# packaged, and commercial terms in docs/external-tool-sources.md first.
+license_accepted = false
+timeout_seconds = 600
+
+[function_prediction]
+enabled = true
+backend = "clean"
+clean_repo_path = ""
+clean_weights_path = ""
+deepfri_model_dir = ""
+# CLEAN is research-use in the bundled license; DeepFRI is BSD-3. Verify the chosen
+# backend before setting this true.
+license_accepted = false
+max_ec_predictions = 5
+confidence_threshold = 0.5
+needs_gpu = false
+timeout_seconds = 600
+
+[bionemo]
+enabled = false
+# Prefer GODSGATE_NGC_API_KEY for secrets.
+api_key = ""
+base_url = "https://health.api.nvidia.com"
+boltz2_path = "/v1/biology/mit/boltz2/predict"
+openfold3_path = "/v1/biology/openfold/openfold3/predict"
+evo2_path = "/v1/biology/arc/evo2/generate"
+poll_interval_seconds = 5
+timeout_seconds = 900
+
+[structure_prediction]
+enabled = false
+backend = "esmfold_forge"
+# Prefer GODSGATE_BIOHUB_API_TOKEN for secrets; GODSGATE_ESM_FORGE_TOKEN is accepted as a legacy alias.
+forge_token = ""
+forge_url = "https://biohub.ai"
+esmfold_weights_dir = ""
+colabfold_bin = "colabfold_batch"
+colabfold_msa = ""
+license_accepted = false
+needs_gpu = true
+predict_only_on_afdb_miss = true
+timeout_seconds = 1800
+
+[esm]
+enabled = false
+# Prefer GODSGATE_BIOHUB_API_TOKEN for secrets; GODSGATE_ESM_FORGE_TOKEN is accepted as a legacy alias.
+token = ""
+base_url = "https://biohub.ai"
+model = "esmc-300m"
+use_context = "academic"
+embedding_store_dir = "data/cache/esm_embeddings"
+timeout_seconds = 120
+
+[esm_atlas]
+enabled = false
+base_url = "https://api.esmatlas.com"
+timeout_seconds = 30
+
+[local_complex]
+enabled = false
+backend = "boltz2"
+boltz2_bin = "boltz"
+boltz2_weights_dir = ""
+boltz2_license_accepted = true
+chai1_weights_dir = ""
+# README currently says Apache-2.0 for code and weights; keep gated until snapshotted.
+chai1_license_accepted = false
+accelerator = "gpu"
+needs_gpu = true
+timeout_seconds = 3600
+
+[design_mode]
+enabled = false
+biosecurity_ack = false
+rfdiffusion_repo_path = ""
+proteinmpnn_repo_path = ""
+diffdock_repo_path = ""
+weights_dir = ""
+needs_gpu = true
+max_candidates = 8
+timeout_seconds = 3600
+
+[alphafold3]
+enabled = false
+weights_dir = ""
+weights_terms_accepted = false
+non_commercial_ack = false
+databases_dir = ""
+run_bin = "run_alphafold"
+needs_gpu = true
+timeout_seconds = 7200
+
+[track_only]
+note = "Off-mission for a preprint automator; tracked, not implemented."
+
 [foldseek]
 enabled = true
 foldseek_bin = "foldseek"

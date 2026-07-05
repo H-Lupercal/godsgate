@@ -25,6 +25,24 @@ def http_get_bytes(url: str, timeout: int = 30, headers: dict[str, str] | None =
         return response.read()
 
 
+def http_post_json(
+    url: str,
+    payload: dict,
+    timeout: int = 60,
+    headers: dict[str, str] | None = None,
+) -> Any:
+    resolved_headers = {"Content-Type": "application/json"}
+    resolved_headers.update(headers or {})
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=resolved_headers,
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
 def normalize_sequence(sequence: str) -> str:
     return re.sub(r"\s+", "", sequence).upper()
 

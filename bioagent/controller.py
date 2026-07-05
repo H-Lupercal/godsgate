@@ -22,20 +22,31 @@ from bioagent.galaxy_sources import TrustedSourceCatalog, diff_catalogs, refresh
 from bioagent.galaxy_tools import GalaxyToolRegistry, apply_tool_registry_trust
 from bioagent.galaxy_workflows import GalaxyWorkflowRegistry
 from bioagent.integrations.alignment import AlignmentController
-from bioagent.integrations.alphafold import AlphafoldClient
+from bioagent.integrations.alphafold import AlphafoldClient, AlphafoldNotFoundError
+from bioagent.integrations.alphafold3 import AlphaFold3Client
 from bioagent.integrations.alphamissense import AlphaMissenseClient
+from bioagent.integrations.bionemo_nim import BioNeMoClient
 from bioagent.integrations.blast import BlastPrerequisiteError
+from bioagent.integrations.design_mode import DesignModeClient
+from bioagent.integrations.esm_atlas import EsmAtlasClient
+from bioagent.integrations.esm_embeddings import EsmClient
 from bioagent.integrations.foldseek import FoldseekController
+from bioagent.integrations.function_prediction import FunctionPredictionClient
 from bioagent.integrations.generax import GeneraxController
 from bioagent.integrations.galaxy import GalaxyIntegrationError, GalaxyJobHandle, GalaxyService, GalaxyToolReviewRequired, GalaxyWorkflowReviewRequired
 from bioagent.integrations.hmmer_profile import ProfileHmmController
 from bioagent.integrations.iqtree import IqtreeController
+from bioagent.integrations.local_complex import LocalComplexClient
+from bioagent.integrations.protein_features import ProteinFeatureClient
+from bioagent.integrations.structure_prediction import StructurePredictionClient
 from bioagent.models import (
     AlphaFoldStructure,
     BlastHit,
+    ComplexPrediction,
     DomainAnnotation,
     FunctionHypothesis,
     PhylogenyResult,
+    PredictedStructure,
     ProfileHmmResult,
     ReconciliationResult,
     SequenceRecord,
@@ -83,6 +94,15 @@ class AutonomousBioPipeline:
         self.generax = GeneraxController(self.settings.generax)
         self.alphafold = AlphafoldClient(self.settings.alphafold)
         self.alphamissense = AlphaMissenseClient(self.settings.alphamissense)
+        self.protein_features = ProteinFeatureClient(self.settings.protein_features)
+        self.function_prediction = FunctionPredictionClient(self.settings.function_prediction)
+        self.bionemo = BioNeMoClient(self.settings.bionemo)
+        self.structure_prediction = StructurePredictionClient(self.settings.structure_prediction, bionemo=self.bionemo)
+        self.esm = EsmClient(self.settings.esm)
+        self.esm_atlas = EsmAtlasClient(self.settings.esm_atlas)
+        self.local_complex = LocalComplexClient(self.settings.local_complex)
+        self.design = DesignModeClient(self.settings.design_mode)
+        self.alphafold3 = AlphaFold3Client(self.settings.alphafold3)
         self.foldseek = FoldseekController(self.settings.foldseek)
         self.galaxy = GalaxyService(self.settings)
         self.data_acquisition = PublicDatasetAcquisitionService(self.settings)
@@ -204,6 +224,209 @@ class AutonomousBioPipeline:
         )
         return record.to_dict()
 
+    def predict_membrane_topology(self, sequence: str, sequence_id: str = "query") -> dict[str, object]:
+        prediction = self.protein_features.predict_topology(sequence, sequence_id)
+        return self._model_record(
+            model=prediction.model,
+            model_version=prediction.model_version,
+            tool="predict_membrane_topology",
+            input_ref={"sequence_id": sequence_id, "length": len(sequence)},
+            prediction=to_jsonable(prediction),
+            confidence_name="probability",
+            confidence_value=prediction.probability,
+            calibration_class="",
+            policy=TierPolicy(high_score_min=0.70, low_score_max=0.70),
+            source_url=prediction.source_url,
+            license_text="BioLib/DTU runner license acknowledged; see external-tool-sources snapshot",
+            caveat="Topology is a model prediction, not a measured membrane experiment.",
+        )
+
+    def predict_signal_peptide(self, sequence: str, sequence_id: str = "query") -> dict[str, object]:
+        prediction = self.protein_features.predict_signal_peptide(sequence, sequence_id)
+        return self._model_record(
+            model=prediction.model,
+            model_version=prediction.model_version,
+            tool="predict_signal_peptide",
+            input_ref={"sequence_id": sequence_id, "length": len(sequence)},
+            prediction=to_jsonable(prediction),
+            confidence_name="probability",
+            confidence_value=prediction.probability,
+            calibration_class="",
+            policy=TierPolicy(high_score_min=0.70, low_score_max=0.70),
+            source_url=prediction.source_url,
+            license_text="BioLib/DTU runner license acknowledged; see external-tool-sources snapshot",
+            caveat="Signal peptide status is predicted and should be validated experimentally.",
+        )
+
+    def predict_subcellular_localization(self, sequence: str, sequence_id: str = "query") -> dict[str, object]:
+        prediction = self.protein_features.predict_localization(sequence, sequence_id)
+        return self._model_record(
+            model=prediction.model,
+            model_version=prediction.model_version,
+            tool="predict_subcellular_localization",
+            input_ref={"sequence_id": sequence_id, "length": len(sequence)},
+            prediction=to_jsonable(prediction),
+            confidence_name="likelihood",
+            confidence_value=prediction.probability,
+            calibration_class="",
+            policy=TierPolicy(high_score_min=0.70, low_score_max=0.70),
+            source_url=prediction.source_url,
+            license_text="BioLib/DTU runner license acknowledged; see external-tool-sources snapshot",
+            caveat="Localization is predicted and should not be treated as observed compartment evidence.",
+        )
+
+    def predict_enzyme_function(self, sequence: str, sequence_id: str = "query") -> dict[str, object]:
+        prediction = self.function_prediction.predict_function(sequence, sequence_id)
+        record = self._model_record(
+            model=prediction.model,
+            model_version=prediction.model_version,
+            tool="predict_enzyme_function",
+            input_ref={"sequence_id": sequence_id, "length": len(sequence)},
+            prediction=to_jsonable(prediction),
+            confidence_name="model_score",
+            confidence_value=prediction.top_score,
+            calibration_class="",
+            policy=TierPolicy(
+                high_score_min=self.settings.function_prediction.confidence_threshold,
+                low_score_max=self.settings.function_prediction.confidence_threshold,
+            ),
+            source_url=prediction.source_url,
+            license_text="Function prediction backend license acknowledged; see external-tool-sources snapshot",
+            caveat="Function is predicted from learned representation, not from a homolog or direct assay.",
+        )
+        record["function_hypothesis"] = to_jsonable(
+            FunctionHypothesis(
+                summary=", ".join(prediction.ec_numbers or prediction.go_terms) or "No high-confidence function assignment.",
+                confidence=float(prediction.top_score or 0.0),
+                rationale=["Predicted by model backend; not observed experimental evidence."],
+                supporting_terms=list(prediction.ec_numbers or prediction.go_terms),
+                recommended_next_steps=["Validate with homology, domain, structure, and experimental evidence before manuscript claims."],
+                source=prediction.model.lower(),
+            )
+        )
+        return record
+
+    def predict_complex_affinity(
+        self,
+        components: list[dict[str, object]],
+        predict_affinity: bool = True,
+        query_id: str = "complex",
+    ) -> dict[str, object]:
+        prediction = self.bionemo.predict_complex([dict(item) for item in components], predict_affinity=predict_affinity, query_id=query_id)
+        return self._complex_record(prediction, tool="predict_complex_affinity", license_text="NVIDIA BioNeMo NIM terms; see external-tool-sources snapshot")
+
+    def predict_structure_nim(self, sequence: str, query_id: str = "query") -> dict[str, object]:
+        prediction = self.bionemo.fold(sequence, query_id=query_id)
+        return self._structure_record(prediction, tool="predict_structure_nim", license_text="NVIDIA BioNeMo NIM terms; see external-tool-sources snapshot")
+
+    def score_genomic_variant(self, sequence: str, query_id: str = "variant") -> dict[str, object]:
+        prediction = self.bionemo.score_genomic(sequence, query_id=query_id)
+        return self._model_record(
+            model=prediction.model,
+            model_version=prediction.model_version,
+            tool="score_genomic_variant",
+            input_ref={"query_id": query_id, "length": len(sequence)},
+            prediction=to_jsonable(prediction),
+            confidence_name=prediction.score_name,
+            confidence_value=None,
+            calibration_class="",
+            policy=TierPolicy(),
+            source_url=prediction.source_url,
+            license_text="NVIDIA BioNeMo NIM terms; see external-tool-sources snapshot",
+            caveat="Genomic foundation-model score is hypothesis-tier unless separately calibrated.",
+        )
+
+    def predict_protein_structure(self, sequence: str, query_id: str = "query") -> dict[str, object]:
+        prediction = self.structure_prediction.predict_structure(sequence, query_id=query_id)
+        return self._structure_record(prediction, tool="predict_protein_structure", license_text="Structure prediction backend license acknowledged; see external-tool-sources snapshot")
+
+    def fold_then_search(
+        self,
+        sequence: str | None = None,
+        accession: str | None = None,
+        query_id: str = "query",
+    ) -> StructureSearchResult:
+        if accession and self.settings.structure_prediction.predict_only_on_afdb_miss:
+            try:
+                fetched = self.alphafold.fetch_structure(accession)
+                return self.foldseek.search(fetched.structure_text, structure_format=fetched.structure_format, query_id=accession)
+            except AlphafoldNotFoundError:
+                pass
+        if not sequence:
+            raise ValueError("fold_then_search requires a sequence when AlphaFold DB lookup misses or no accession is provided.")
+        predicted = self.structure_prediction.predict_structure(sequence, query_id=query_id)
+        return self.foldseek.search(predicted.structure_text, structure_format=predicted.structure_format, query_id=predicted.query_id)
+
+    def embed_protein_sequence(self, sequence: str, sequence_id: str = "query") -> dict[str, object]:
+        prediction = self.esm.embed(sequence, sequence_id)
+        return self._model_record(
+            model=prediction.model,
+            model_version=prediction.model_version,
+            tool="embed_protein_sequence",
+            input_ref={"sequence_id": sequence_id, "length": len(sequence)},
+            prediction=to_jsonable(prediction),
+            confidence_name="",
+            confidence_value=None,
+            calibration_class="",
+            policy=TierPolicy(),
+            source_url=prediction.source_url,
+            license_text="ESM/Biohub terms; see external-tool-sources snapshot",
+            caveat="Embedding is a sequence representation, not a biological claim.",
+        )
+
+    def fetch_metagenomic_structure(self, identifier: str) -> dict[str, object]:
+        prediction = self.esm_atlas.fetch_structure(identifier)
+        return self._structure_record(prediction, tool="fetch_metagenomic_structure", license_text="ESM Atlas terms; see external-tool-sources snapshot")
+
+    def predict_complex_local(
+        self,
+        components: list[dict[str, object]],
+        predict_affinity: bool = True,
+        query_id: str = "complex",
+    ) -> dict[str, object]:
+        prediction = self.local_complex.predict_complex([dict(item) for item in components], predict_affinity=predict_affinity, query_id=query_id)
+        return self._complex_record(prediction, tool="predict_complex_local", license_text="Local complex backend license acknowledged; see external-tool-sources snapshot")
+
+    def design_protein_backbone(self, target_spec: dict[str, object], query_id: str = "design") -> dict[str, object]:
+        candidates = self.design.design_backbone(dict(target_spec or {}), query_id=query_id)
+        return self._design_record(
+            model="RFdiffusion",
+            tool="design_protein_backbone",
+            input_ref={"query_id": query_id},
+            prediction={"candidates": to_jsonable(candidates)},
+        )
+
+    def design_protein_sequence(self, backbone_pdb: str, query_id: str = "design") -> dict[str, object]:
+        candidates = self.design.design_sequence(backbone_pdb, query_id=query_id)
+        return self._design_record(
+            model="ProteinMPNN",
+            tool="design_protein_sequence",
+            input_ref={"query_id": query_id},
+            prediction={"candidates": to_jsonable(candidates)},
+        )
+
+    def dock_ligand(self, receptor_pdb: str, ligand: str, query_id: str = "dock") -> dict[str, object]:
+        poses = self.design.dock_ligand(receptor_pdb, ligand, query_id=query_id)
+        return self._design_record(
+            model="DiffDock",
+            tool="dock_ligand",
+            input_ref={"query_id": query_id, "ligand": ligand},
+            prediction={"poses": to_jsonable(poses)},
+        )
+
+    def predict_complex_alphafold3(
+        self,
+        components: list[dict[str, object]],
+        query_id: str = "complex",
+    ) -> dict[str, object]:
+        prediction = self.alphafold3.predict_complex([dict(item) for item in components], query_id=query_id)
+        return self._complex_record(
+            prediction,
+            tool="predict_complex_alphafold3",
+            license_text="AlphaFold 3 request-only non-commercial terms acknowledged; see external-tool-sources snapshot",
+            caveat="AlphaFold 3 output is predicted under non-commercial terms and is not observed evidence.",
+        )
+
     def run_structure_search(
         self,
         structure: str | None = None,
@@ -222,6 +445,108 @@ class AutonomousBioPipeline:
             resolved_format = fetched.structure_format
             resolved_query = accession
         return self.foldseek.search(resolved_structure, structure_format=resolved_format, query_id=resolved_query)
+
+    def _model_record(
+        self,
+        *,
+        model: str,
+        model_version: str,
+        tool: str,
+        input_ref: dict[str, object],
+        prediction: dict[str, object],
+        confidence_name: str,
+        confidence_value: float | None,
+        calibration_class: str,
+        policy: TierPolicy,
+        source_url: str = "",
+        license_text: str = "",
+        caveat: str = "",
+    ) -> dict[str, object]:
+        record = build_model_evidence(
+            model=model,
+            model_version=model_version,
+            tool=tool,
+            input_ref=input_ref,
+            prediction=prediction,
+            confidence_name=confidence_name,
+            confidence_value=confidence_value,
+            calibration_class=calibration_class,
+            provenance={
+                "source": model,
+                "source_url": source_url,
+                "license": license_text,
+                "access_date": datetime.now(timezone.utc).date().isoformat(),
+                "dataset_version": model_version,
+                "caveat": caveat,
+            },
+            policy=policy,
+        )
+        return record.to_dict()
+
+    def _structure_record(self, prediction: PredictedStructure, *, tool: str, license_text: str) -> dict[str, object]:
+        return self._model_record(
+            model=prediction.model,
+            model_version=prediction.model_version,
+            tool=tool,
+            input_ref={"query_id": prediction.query_id},
+            prediction=to_jsonable(prediction),
+            confidence_name="mean_plddt",
+            confidence_value=prediction.mean_plddt,
+            calibration_class="",
+            policy=TierPolicy(high_score_min=0.70, low_score_max=0.70),
+            source_url=prediction.source_url,
+            license_text=license_text,
+            caveat="Structure is predicted, not experimentally determined.",
+        )
+
+    def _complex_record(
+        self,
+        prediction: ComplexPrediction,
+        *,
+        tool: str,
+        license_text: str,
+        caveat: str = "Predicted affinity/complex structure is not a therapeutic or binding-validation claim.",
+    ) -> dict[str, object]:
+        return self._model_record(
+            model=prediction.model,
+            model_version=prediction.model_version,
+            tool=tool,
+            input_ref={"query_id": prediction.query_id, "components": to_jsonable(prediction.components)},
+            prediction=to_jsonable(prediction),
+            confidence_name="mean_confidence",
+            confidence_value=prediction.mean_confidence,
+            calibration_class="",
+            policy=TierPolicy(high_score_min=0.70, low_score_max=0.70),
+            source_url=prediction.source_url,
+            license_text=license_text,
+            caveat=caveat,
+        )
+
+    def _design_record(
+        self,
+        *,
+        model: str,
+        tool: str,
+        input_ref: dict[str, object],
+        prediction: dict[str, object],
+    ) -> dict[str, object]:
+        return self._model_record(
+            model=model,
+            model_version="",
+            tool=tool,
+            input_ref=input_ref,
+            prediction=prediction,
+            confidence_name="",
+            confidence_value=None,
+            calibration_class="",
+            policy=TierPolicy(),
+            source_url="",
+            license_text="Design mode backend license acknowledged; see external-tool-sources snapshot",
+            caveat=(
+                "De-novo design/docking hypothesis. NOT experimentally validated; NOT a claim of "
+                "function, safety, or activity. Generated under Godsgate design mode with biosecurity acknowledgment."
+            ),
+        )
 
     def annotate_domains(
         self,

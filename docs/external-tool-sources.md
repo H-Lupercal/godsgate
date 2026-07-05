@@ -175,6 +175,81 @@ inStrain (Banfield lab) · StrainPhlAn (bioBakery/MetaPhlAn).
 
 ---
 
+## Protein Feature Pack (DeepTMHMM / SignalP 6.0 / DeepLoc 2.1)
+
+- **Access date:** 2026-07-05.
+- **Sources checked:** https://services.healthtech.dtu.dk/services/DeepTMHMM-1.0/ · https://dtu.biolib.com/DeepTMHMM · https://services.healthtech.dtu.dk/services/SignalP-6.0/ · https://services.healthtech.dtu.dk/services/DeepLoc-2.1/
+- **Use in godsgate:** topology, signal-peptide, and localization predictions behind `protein_features`.
+- **Auth / runner model:** implemented through an optional `biolib` SDK path with app ids kept configurable. `GODSGATE_BIOLIB_TOKEN` can fill `protein_features.biolib_token`.
+- **License posture:** public web access and portable-package/commercial terms differ by tool. Godsgate therefore requires `protein_features.license_accepted=true` before invoking any runner and stores the license caveat in model evidence.
+- **Fail-closed implementation note:** optional SDK imports are lazy. Missing license, SDK, or parseable result blocks instead of emitting empty predictions.
+
+## Function Prediction (CLEAN / DeepFRI)
+
+- **Access date:** 2026-07-05.
+- **Sources checked:** https://github.com/tttianhao/CLEAN · https://github.com/flatironinstitute/DeepFRI
+- **Use in godsgate:** EC/GO function prediction for sequences where homology is weak or absent.
+- **License posture:** CLEAN includes a research-use license and large pretrained files; DeepFRI is BSD-3. The selected backend must be snapshotted and accepted via `function_prediction.license_accepted=true`.
+- **Invocation model:** local backend only in this slice. Repos/weights are user-provided paths; Godsgate does not download model files.
+- **Fail-closed implementation note:** missing repo/module, missing weights, unaccepted license, or GPU requirement becomes a capability blocker.
+
+## NVIDIA BioNeMo NIM
+
+- **Access date:** 2026-07-05.
+- **Sources checked:** https://docs.nvidia.com/nim/bionemo/boltz2/latest/ · https://docs.nvidia.com/nim/bionemo/openfold3/latest/overview.html · https://build.nvidia.com/explore/biology
+- **Use in godsgate:** hosted Boltz-2 complex/affinity, OpenFold3 structure prediction, and Evo 2 genomic scoring.
+- **Auth:** NVIDIA/NGC API key, configured with `bionemo.api_key` or `GODSGATE_NGC_API_KEY`. HTTP 401/403 maps to `auth_required_401/403`.
+- **Endpoint posture:** hosted base/path values are config fields. Local self-hosted Boltz-2 NIM documentation used `POST /biology/mit/boltz2/predict`; hosted paths may include `/v1` and must be rechecked before live use.
+- **Observed response fields:** Boltz-2 affinity fields are preserved as `affinity_pred_value` and `affinity_probability_binary`; structures/confidence are parsed by field name.
+
+## Structure Prediction (ESMFold2 / ColabFold / OpenFold3)
+
+- **Access date:** 2026-07-05.
+- **Sources checked:** https://github.com/Biohub/esm · https://docs.nvidia.com/nim/bionemo/openfold3/latest/overview.html · ColabFold project documentation should be rechecked before local execution.
+- **Use in godsgate:** fold novel sequences only when AlphaFold DB lookup misses, then optionally hand predicted structure to Foldseek.
+- **Auth / runner model:** Biohub token through `GODSGATE_BIOHUB_API_TOKEN` for remote ESM-style backends; local backends require user-provided weights/binaries/databases.
+- **Fail-closed implementation note:** AFDB lookup remains preferred. Missing token, weights, license, or GPU blocks prediction.
+
+## ESM Embeddings and ESM Atlas
+
+- **Access date:** 2026-07-05.
+- **Sources checked:** https://github.com/Biohub/esm · https://www.evolutionaryscale.ai/policies/cambrian-open-license-agreement · https://esmatlas.com
+- **Use in godsgate:** ESM C/ESM3 embeddings as hypothesis-tier sequence representations; ESM Atlas as best-effort predicted metagenomic structure lookup.
+- **Auth / license:** Biohub token via `GODSGATE_BIOHUB_API_TOKEN`; legacy `GODSGATE_ESM_FORGE_TOKEN` is accepted. ESM C/ESMC 300M license terms must be checked before local/commercial use.
+- **Fail-closed implementation note:** embeddings write vector artifacts to disk and do not assert function by themselves. ESM Atlas remains disabled by default and never load-bearing.
+
+## Boltz-2 (local) and Chai-1
+
+- **Access date:** 2026-07-05.
+- **Sources checked:** https://github.com/jwohlwend/boltz · https://pypi.org/project/boltz/ · https://github.com/chaidiscovery/chai-lab
+- **Use in godsgate:** local/air-gapped complex structure and affinity prediction.
+- **License posture:** Boltz-2 code and weights are MIT per current sources. Chai README currently says Apache-2.0 for code and weights, but Godsgate keeps `chai1_license_accepted=false` by default until the exact README/LICENSE and any conflicting issue context are snapshotted for the install.
+- **Invocation model:** local binaries/modules only; user provides weights. CPU may be explicitly selected but GPU is the default readiness gate.
+
+## Design Mode (RFdiffusion / ProteinMPNN / DiffDock)
+
+- **Access date:** 2026-07-05.
+- **Sources checked:** https://github.com/RosettaCommons/RFdiffusion · https://github.com/dauparas/ProteinMPNN
+- **Use in godsgate:** de-novo design and docking hypotheses only.
+- **License / safety posture:** RFdiffusion is BSD-style/free for nonprofit and for-profit use; ProteinMPNN is MIT. Execution is hard-gated behind `design_mode.biosecurity_ack=true`.
+- **Fail-closed implementation note:** all design/docking outputs are forced to `hypothesis` tier with explicit non-validation language.
+
+## AlphaFold 3 (weights)
+
+- **Access date:** 2026-07-05.
+- **Source checked:** https://github.com/google-deepmind/alphafold3/blob/main/WEIGHTS_TERMS_OF_USE.md
+- **Use in godsgate:** local AlphaFold 3 complex prediction only as a gated-last option.
+- **Terms posture:** weights are request-only, non-commercial-only, and may not be shared. Godsgate requires both `weights_terms_accepted=true` and `non_commercial_ack=true`, plus user-provided weights/databases/GPU.
+- **Preference note:** prefer Boltz-2, Chai-1, or OpenFold3 NIM when license and mission fit.
+
+## Track-only AI Model Rows
+
+- **Access date:** 2026-07-05.
+- **Tools tracked:** GigaTIME, Parabricks/DeepVariant, Evo 2 beyond lookup.
+- **Use in godsgate:** none. They are visible in capability reporting as `off_mission_track_only` so Godsgate is honest about not executing off-mission modalities.
+
+---
+
 ## Caveats & Review Notes
 
 1. **Perishable facts flagged above** (re-verify before any dependent spec):

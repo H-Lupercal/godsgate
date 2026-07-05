@@ -65,6 +65,24 @@ def get_default_pipeline() -> "AutonomousBioPipeline":
 
 def build_tool_registry(pipeline: "AutonomousBioPipeline") -> ToolRegistry:
     registry = ToolRegistry()
+    model_evidence_schema = {
+        "type": "object",
+        "required": ["model", "claim_tier", "prediction", "provenance"],
+        "properties": {
+            "model": {"type": "string"},
+            "model_version": {"type": "string"},
+            "tool": {"type": "string"},
+            "input_ref": {"type": "object"},
+            "prediction": {"type": "object"},
+            "confidence_name": {"type": "string"},
+            "confidence_value": {"type": ["number", "null"]},
+            "calibration_class": {"type": "string"},
+            "claim_tier": {"type": "string"},
+            "provenance": {"type": "object"},
+            "warnings": {"type": "array", "items": {"type": "string"}},
+            "blockers": {"type": "array", "items": {"type": "string"}},
+        },
+    }
     registry.register(
         ToolSpec(
             name="search_literature",
@@ -638,6 +656,171 @@ def build_tool_registry(pipeline: "AutonomousBioPipeline") -> ToolRegistry:
     )
     registry.register(
         ToolSpec(
+            name="predict_membrane_topology",
+            description="Predict protein membrane topology with DeepTMHMM/BioLib. Output is prediction-tier model evidence.",
+            parameters={"sequence": "str", "sequence_id": "str|None"},
+            input_schema={"type": "object", "required": ["sequence"], "properties": {"sequence": {"type": "string"}, "sequence_id": {"type": ["string", "null"]}}, "additionalProperties": False},
+            output_schema=model_evidence_schema,
+            errors=[{"type": "LocalModelUnavailableError", "when": "BioLib/DTU runner license, SDK, or config is missing."}],
+            handler=lambda sequence, sequence_id="query": pipeline.predict_membrane_topology(sequence, sequence_id or "query"),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="predict_signal_peptide",
+            description="Predict protein signal peptide/secretion class with SignalP 6.0/BioLib. Output is prediction-tier model evidence.",
+            parameters={"sequence": "str", "sequence_id": "str|None"},
+            input_schema={"type": "object", "required": ["sequence"], "properties": {"sequence": {"type": "string"}, "sequence_id": {"type": ["string", "null"]}}, "additionalProperties": False},
+            output_schema=model_evidence_schema,
+            errors=[{"type": "LocalModelUnavailableError", "when": "BioLib/DTU runner license, SDK, or config is missing."}],
+            handler=lambda sequence, sequence_id="query": pipeline.predict_signal_peptide(sequence, sequence_id or "query"),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="predict_subcellular_localization",
+            description="Predict protein subcellular localization with DeepLoc 2.1/BioLib. Output is prediction-tier model evidence.",
+            parameters={"sequence": "str", "sequence_id": "str|None"},
+            input_schema={"type": "object", "required": ["sequence"], "properties": {"sequence": {"type": "string"}, "sequence_id": {"type": ["string", "null"]}}, "additionalProperties": False},
+            output_schema=model_evidence_schema,
+            errors=[{"type": "LocalModelUnavailableError", "when": "BioLib/DTU runner license, SDK, or config is missing."}],
+            handler=lambda sequence, sequence_id="query": pipeline.predict_subcellular_localization(sequence, sequence_id or "query"),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="predict_enzyme_function",
+            description="Predict EC/GO function with a configured CLEAN/DeepFRI-style backend. Output is prediction-tier model evidence.",
+            parameters={"sequence": "str", "sequence_id": "str|None"},
+            input_schema={"type": "object", "required": ["sequence"], "properties": {"sequence": {"type": "string"}, "sequence_id": {"type": ["string", "null"]}}, "additionalProperties": False},
+            output_schema=model_evidence_schema,
+            errors=[{"type": "LocalModelUnavailableError", "when": "Backend license, repo, or weights are missing."}],
+            handler=lambda sequence, sequence_id="query": pipeline.predict_enzyme_function(sequence, sequence_id or "query"),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="predict_complex_affinity",
+            description="Predict complex structure and model-native affinity fields with hosted BioNeMo Boltz-2. Not therapeutic evidence.",
+            parameters={"components": "list[dict]", "predict_affinity": "bool|None", "query_id": "str|None"},
+            input_schema={"type": "object", "required": ["components"], "properties": {"components": {"type": "array", "items": {"type": "object"}}, "predict_affinity": {"type": ["boolean", "null"]}, "query_id": {"type": ["string", "null"]}}, "additionalProperties": False},
+            output_schema=model_evidence_schema,
+            errors=[{"type": "ModelServiceAuthError", "when": "NVIDIA/NGC API key is missing or rejected."}],
+            handler=lambda components, predict_affinity=True, query_id="complex": pipeline.predict_complex_affinity(components, bool(predict_affinity), query_id or "complex"),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="predict_structure_nim",
+            description="Predict protein structure with hosted BioNeMo OpenFold3. Output is prediction-tier model evidence.",
+            parameters={"sequence": "str", "query_id": "str|None"},
+            input_schema={"type": "object", "required": ["sequence"], "properties": {"sequence": {"type": "string"}, "query_id": {"type": ["string", "null"]}}, "additionalProperties": False},
+            output_schema=model_evidence_schema,
+            errors=[{"type": "ModelServiceAuthError", "when": "NVIDIA/NGC API key is missing or rejected."}],
+            handler=lambda sequence, query_id="query": pipeline.predict_structure_nim(sequence, query_id or "query"),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="score_genomic_variant",
+            description="Score a sequence with hosted BioNeMo Evo 2. Output is hypothesis-tier unless separately calibrated.",
+            parameters={"sequence": "str", "query_id": "str|None"},
+            input_schema={"type": "object", "required": ["sequence"], "properties": {"sequence": {"type": "string"}, "query_id": {"type": ["string", "null"]}}, "additionalProperties": False},
+            output_schema=model_evidence_schema,
+            errors=[{"type": "ModelServiceAuthError", "when": "NVIDIA/NGC API key is missing or rejected."}],
+            handler=lambda sequence, query_id="variant": pipeline.score_genomic_variant(sequence, query_id or "variant"),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="predict_protein_structure",
+            description="Predict a protein structure with the configured structure backend, normally only after AlphaFold DB misses.",
+            parameters={"sequence": "str", "query_id": "str|None"},
+            input_schema={"type": "object", "required": ["sequence"], "properties": {"sequence": {"type": "string"}, "query_id": {"type": ["string", "null"]}}, "additionalProperties": False},
+            output_schema=model_evidence_schema,
+            errors=[{"type": "LocalModelUnavailableError", "when": "Selected backend credentials, weights, license, or GPU are missing."}],
+            handler=lambda sequence, query_id="query": pipeline.predict_protein_structure(sequence, query_id or "query"),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="embed_protein_sequence",
+            description="Generate an ESM/Biohub protein embedding artifact. Embeddings are hypothesis-tier representations, not biological claims.",
+            parameters={"sequence": "str", "sequence_id": "str|None"},
+            input_schema={"type": "object", "required": ["sequence"], "properties": {"sequence": {"type": "string"}, "sequence_id": {"type": ["string", "null"]}}, "additionalProperties": False},
+            output_schema=model_evidence_schema,
+            errors=[{"type": "ModelServiceAuthError", "when": "Biohub token is missing or rejected."}],
+            handler=lambda sequence, sequence_id="query": pipeline.embed_protein_sequence(sequence, sequence_id or "query"),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="fetch_metagenomic_structure",
+            description="Fetch a best-effort ESM Atlas predicted metagenomic structure. Prefer AlphaFold DB when available.",
+            parameters={"identifier": "str"},
+            input_schema={"type": "object", "required": ["identifier"], "properties": {"identifier": {"type": "string"}}, "additionalProperties": False},
+            output_schema=model_evidence_schema,
+            errors=[{"type": "ModelServiceNotFoundError", "when": "ESM Atlas is disabled, unavailable, or has no structure."}],
+            handler=lambda identifier: pipeline.fetch_metagenomic_structure(identifier),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="predict_complex_local",
+            description="Predict complex structure and optional affinity with local Boltz-2/Chai. Requires weights/license/GPU gates.",
+            parameters={"components": "list[dict]", "predict_affinity": "bool|None", "query_id": "str|None"},
+            input_schema={"type": "object", "required": ["components"], "properties": {"components": {"type": "array", "items": {"type": "object"}}, "predict_affinity": {"type": ["boolean", "null"]}, "query_id": {"type": ["string", "null"]}}, "additionalProperties": False},
+            output_schema=model_evidence_schema,
+            errors=[{"type": "LocalModelUnavailableError", "when": "Weights, license, backend, or GPU are missing."}],
+            handler=lambda components, predict_affinity=True, query_id="complex": pipeline.predict_complex_local(components, bool(predict_affinity), query_id or "complex"),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="design_protein_backbone",
+            description="HYPOTHESIS-ONLY, not validated: design a protein backbone candidate with design mode.",
+            parameters={"target_spec": "dict", "query_id": "str|None"},
+            input_schema={"type": "object", "required": ["target_spec"], "properties": {"target_spec": {"type": "object"}, "query_id": {"type": ["string", "null"]}}, "additionalProperties": False},
+            output_schema=model_evidence_schema,
+            errors=[{"type": "LocalModelUnavailableError", "when": "Design mode is disabled, biosecurity ack is missing, or weights/GPU are absent."}],
+            handler=lambda target_spec, query_id="design": pipeline.design_protein_backbone(target_spec, query_id or "design"),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="design_protein_sequence",
+            description="HYPOTHESIS-ONLY, not validated: design sequence candidates for a provided backbone.",
+            parameters={"backbone_pdb": "str", "query_id": "str|None"},
+            input_schema={"type": "object", "required": ["backbone_pdb"], "properties": {"backbone_pdb": {"type": "string"}, "query_id": {"type": ["string", "null"]}}, "additionalProperties": False},
+            output_schema=model_evidence_schema,
+            errors=[{"type": "LocalModelUnavailableError", "when": "Design mode is disabled, biosecurity ack is missing, or weights/GPU are absent."}],
+            handler=lambda backbone_pdb, query_id="design": pipeline.design_protein_sequence(backbone_pdb, query_id or "design"),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="dock_ligand",
+            description="HYPOTHESIS-ONLY, not validated: generate docking-pose hypotheses with design mode.",
+            parameters={"receptor_pdb": "str", "ligand": "str", "query_id": "str|None"},
+            input_schema={"type": "object", "required": ["receptor_pdb", "ligand"], "properties": {"receptor_pdb": {"type": "string"}, "ligand": {"type": "string"}, "query_id": {"type": ["string", "null"]}}, "additionalProperties": False},
+            output_schema=model_evidence_schema,
+            errors=[{"type": "LocalModelUnavailableError", "when": "Design mode is disabled, biosecurity ack is missing, or weights/GPU are absent."}],
+            handler=lambda receptor_pdb, ligand, query_id="dock": pipeline.dock_ligand(receptor_pdb, ligand, query_id or "dock"),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="predict_complex_alphafold3",
+            description="Predict a complex with local AlphaFold 3 under request-only non-commercial terms. Prefer Boltz-2/Chai/OpenFold3 when possible.",
+            parameters={"components": "list[dict]", "query_id": "str|None"},
+            input_schema={"type": "object", "required": ["components"], "properties": {"components": {"type": "array", "items": {"type": "object"}}, "query_id": {"type": ["string", "null"]}}, "additionalProperties": False},
+            output_schema=model_evidence_schema,
+            errors=[{"type": "LocalModelUnavailableError", "when": "AF3 terms, non-commercial ack, weights, databases, or GPU are missing."}],
+            handler=lambda components, query_id="complex": pipeline.predict_complex_alphafold3(components, query_id or "complex"),
+        )
+    )
+    registry.register(
+        ToolSpec(
             name="run_structure_search",
             description="Search for structural homologs with Foldseek, from a provided structure or a UniProt accession (auto-fetched from AlphaFold DB). Finds remote homologs sequence search misses.",
             parameters={"structure": "str|None", "accession": "str|None", "structure_format": "str|None", "query_id": "str|None"},
@@ -881,6 +1064,66 @@ def run_alignment(sequences: list[tuple[str, str]], program: str | None = None):
 
 def predict_variant_effect(uniprot_accession: str, protein_variant: str):
     return get_default_pipeline().predict_variant_effect(uniprot_accession, protein_variant)
+
+
+def predict_membrane_topology(sequence: str, sequence_id: str | None = None):
+    return get_default_pipeline().predict_membrane_topology(sequence, sequence_id or "query")
+
+
+def predict_signal_peptide(sequence: str, sequence_id: str | None = None):
+    return get_default_pipeline().predict_signal_peptide(sequence, sequence_id or "query")
+
+
+def predict_subcellular_localization(sequence: str, sequence_id: str | None = None):
+    return get_default_pipeline().predict_subcellular_localization(sequence, sequence_id or "query")
+
+
+def predict_enzyme_function(sequence: str, sequence_id: str | None = None):
+    return get_default_pipeline().predict_enzyme_function(sequence, sequence_id or "query")
+
+
+def predict_complex_affinity(components: list[dict], predict_affinity: bool = True, query_id: str | None = None):
+    return get_default_pipeline().predict_complex_affinity(components, predict_affinity, query_id or "complex")
+
+
+def predict_structure_nim(sequence: str, query_id: str | None = None):
+    return get_default_pipeline().predict_structure_nim(sequence, query_id or "query")
+
+
+def score_genomic_variant(sequence: str, query_id: str | None = None):
+    return get_default_pipeline().score_genomic_variant(sequence, query_id or "variant")
+
+
+def predict_protein_structure(sequence: str, query_id: str | None = None):
+    return get_default_pipeline().predict_protein_structure(sequence, query_id or "query")
+
+
+def embed_protein_sequence(sequence: str, sequence_id: str | None = None):
+    return get_default_pipeline().embed_protein_sequence(sequence, sequence_id or "query")
+
+
+def fetch_metagenomic_structure(identifier: str):
+    return get_default_pipeline().fetch_metagenomic_structure(identifier)
+
+
+def predict_complex_local(components: list[dict], predict_affinity: bool = True, query_id: str | None = None):
+    return get_default_pipeline().predict_complex_local(components, predict_affinity, query_id or "complex")
+
+
+def design_protein_backbone(target_spec: dict, query_id: str | None = None):
+    return get_default_pipeline().design_protein_backbone(target_spec, query_id or "design")
+
+
+def design_protein_sequence(backbone_pdb: str, query_id: str | None = None):
+    return get_default_pipeline().design_protein_sequence(backbone_pdb, query_id or "design")
+
+
+def dock_ligand(receptor_pdb: str, ligand: str, query_id: str | None = None):
+    return get_default_pipeline().dock_ligand(receptor_pdb, ligand, query_id or "dock")
+
+
+def predict_complex_alphafold3(components: list[dict], query_id: str | None = None):
+    return get_default_pipeline().predict_complex_alphafold3(components, query_id or "complex")
 
 
 def annotate_domains(sequence: str, descriptions: list[str] | None = None):

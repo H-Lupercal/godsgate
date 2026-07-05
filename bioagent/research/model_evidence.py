@@ -74,6 +74,9 @@ class ModelEvidenceRecord:
         else:
             notes += "."
         notes += " This is predicted, not observed evidence, and is not for clinical diagnosis or treatment."
+        caveat = str(self.provenance.get("caveat") or self.prediction.get("caveat") or "").strip()
+        if caveat:
+            notes += f" {caveat}"
         source_id = ":".join(
             item
             for item in [

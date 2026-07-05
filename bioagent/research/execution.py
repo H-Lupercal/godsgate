@@ -8,7 +8,16 @@ import shutil
 from bioagent.config import Settings
 from bioagent.integrations.blast import inspect_blast_database, remote_blast_available
 from bioagent.integrations.alphamissense import AlphaMissenseClient
+from bioagent.integrations.alphafold3 import AlphaFold3Client
+from bioagent.integrations.bionemo_nim import BioNeMoClient
+from bioagent.integrations.design_mode import DesignModeClient
+from bioagent.integrations.esm_atlas import EsmAtlasClient
+from bioagent.integrations.esm_embeddings import EsmClient
+from bioagent.integrations.function_prediction import FunctionPredictionClient
 from bioagent.integrations.galaxy import GalaxyClient, classify_galaxy_execution_status, galaxy_work_executed, resolve_galaxy_server
+from bioagent.integrations.local_complex import LocalComplexClient
+from bioagent.integrations.protein_features import ProteinFeatureClient
+from bioagent.integrations.structure_prediction import StructurePredictionClient
 from bioagent.models import ResearchPlan
 from bioagent.pipeline.galaxy_contracts import can_load_dynamic_galaxy_contract
 from bioagent.pipeline.input_parser import looks_like_sequence, parse_input
@@ -400,6 +409,24 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
     galaxy_detail = next((str(dict(payload).get("detail")) for payload in galaxy_server_statuses.values() if dict(payload).get("detail")), "")
     alphamissense_client = AlphaMissenseClient(settings.alphamissense)
     alphamissense_ready = bool(settings.alphamissense.enabled and alphamissense_client.available())
+    protein_features_client = ProteinFeatureClient(settings.protein_features)
+    protein_features_ready, protein_features_blocker = _client_readiness(protein_features_client)
+    function_prediction_client = FunctionPredictionClient(settings.function_prediction)
+    function_prediction_ready, function_prediction_blocker = function_prediction_client.readiness()
+    bionemo_client = BioNeMoClient(settings.bionemo)
+    bionemo_ready, bionemo_blocker = bionemo_client.readiness()
+    structure_prediction_client = StructurePredictionClient(settings.structure_prediction, bionemo=bionemo_client)
+    structure_prediction_ready, structure_prediction_blocker = structure_prediction_client.readiness()
+    esm_client = EsmClient(settings.esm)
+    esm_ready, esm_blocker = esm_client.readiness()
+    esm_atlas_ready = bool(settings.esm_atlas.enabled and EsmAtlasClient(settings.esm_atlas).available())
+    local_complex_client = LocalComplexClient(settings.local_complex)
+    boltz2_ready, boltz2_blocker = local_complex_client.readiness("boltz2")
+    chai1_ready, chai1_blocker = local_complex_client.readiness("chai1")
+    design_client = DesignModeClient(settings.design_mode)
+    design_ready, design_blocker = design_client.readiness()
+    alphafold3_client = AlphaFold3Client(settings.alphafold3)
+    alphafold3_ready, alphafold3_blocker = alphafold3_client.readiness()
     statuses = {
         "blast_nt": {
             "configured": settings.blast.enabled,
@@ -459,6 +486,120 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
             "tool": "AlphaMissense (precomputed)",
             "blocker": None if alphamissense_ready else "alphamissense_predictions_missing",
         },
+        "protein_topology": {
+            "configured": settings.protein_features.enabled,
+            "ready": protein_features_ready,
+            "tool": "DeepTMHMM (BioLib)",
+            "blocker": None if protein_features_ready else protein_features_blocker,
+        },
+        "signal_peptide": {
+            "configured": settings.protein_features.enabled,
+            "ready": protein_features_ready,
+            "tool": "SignalP 6.0 (BioLib)",
+            "blocker": None if protein_features_ready else protein_features_blocker,
+        },
+        "subcellular_localization": {
+            "configured": settings.protein_features.enabled,
+            "ready": protein_features_ready,
+            "tool": "DeepLoc 2.1 (BioLib)",
+            "blocker": None if protein_features_ready else protein_features_blocker,
+        },
+        "function_prediction_ec": {
+            "configured": settings.function_prediction.enabled,
+            "ready": function_prediction_ready,
+            "tool": "CLEAN/DeepFRI",
+            "blocker": None if function_prediction_ready else function_prediction_blocker,
+        },
+        "complex_affinity_boltz2_nim": {
+            "configured": settings.bionemo.enabled,
+            "ready": bionemo_ready,
+            "tool": "BioNeMo Boltz-2 NIM",
+            "blocker": None if bionemo_ready else bionemo_blocker,
+        },
+        "structure_prediction_openfold3_nim": {
+            "configured": settings.bionemo.enabled,
+            "ready": bionemo_ready,
+            "tool": "BioNeMo OpenFold3 NIM",
+            "blocker": None if bionemo_ready else bionemo_blocker,
+        },
+        "genomic_scoring_evo2_nim": {
+            "configured": settings.bionemo.enabled,
+            "ready": bionemo_ready,
+            "tool": "BioNeMo Evo 2 NIM",
+            "blocker": None if bionemo_ready else bionemo_blocker,
+        },
+        "structure_prediction": {
+            "configured": settings.structure_prediction.enabled,
+            "ready": structure_prediction_ready,
+            "tool": str(settings.structure_prediction.backend or "structure_prediction"),
+            "blocker": None if structure_prediction_ready else structure_prediction_blocker,
+        },
+        "protein_embeddings_esm": {
+            "configured": settings.esm.enabled,
+            "ready": esm_ready,
+            "tool": "ESM/Biohub embeddings",
+            "blocker": None if esm_ready else esm_blocker,
+        },
+        "metagenomic_structure_esmatlas": {
+            "configured": settings.esm_atlas.enabled,
+            "ready": esm_atlas_ready,
+            "tool": "ESM Atlas",
+            "blocker": None if esm_atlas_ready else ("disabled" if not settings.esm_atlas.enabled else "esmatlas_unavailable"),
+        },
+        "complex_prediction_boltz2_local": {
+            "configured": settings.local_complex.enabled,
+            "ready": boltz2_ready,
+            "tool": "Boltz-2 local",
+            "blocker": None if boltz2_ready else boltz2_blocker,
+        },
+        "complex_prediction_chai1": {
+            "configured": settings.local_complex.enabled,
+            "ready": chai1_ready,
+            "tool": "Chai-1 local",
+            "blocker": None if chai1_ready else chai1_blocker,
+        },
+        "protein_design_rfdiffusion": {
+            "configured": settings.design_mode.enabled,
+            "ready": design_ready,
+            "tool": "RFdiffusion",
+            "blocker": None if design_ready else design_blocker,
+        },
+        "sequence_design_proteinmpnn": {
+            "configured": settings.design_mode.enabled,
+            "ready": design_ready,
+            "tool": "ProteinMPNN",
+            "blocker": None if design_ready else design_blocker,
+        },
+        "docking_diffdock": {
+            "configured": settings.design_mode.enabled,
+            "ready": design_ready,
+            "tool": "DiffDock",
+            "blocker": None if design_ready else design_blocker,
+        },
+        "complex_prediction_alphafold3": {
+            "configured": settings.alphafold3.enabled,
+            "ready": alphafold3_ready,
+            "tool": "AlphaFold 3 local",
+            "blocker": None if alphafold3_ready else alphafold3_blocker,
+        },
+        "pathology_imaging_gigatime": {
+            "configured": False,
+            "ready": False,
+            "tool": "GigaTIME (track-only)",
+            "blocker": "off_mission_track_only",
+        },
+        "variant_calling_parabricks": {
+            "configured": False,
+            "ready": False,
+            "tool": "Parabricks/DeepVariant (track-only)",
+            "blocker": "off_mission_track_only",
+        },
+        "genomic_fm_evo2_beyond_lookup": {
+            "configured": False,
+            "ready": False,
+            "tool": "Evo 2 beyond lookup (track-only)",
+            "blocker": "off_mission_track_only",
+        },
         "hermes_inference": {"configured": settings.hermes.enabled, "ready": bool(hermes_probe.get("ok"))},
         "galaxy": {
             "configured": any(server.enabled for server in settings.galaxy_servers.values()) or settings.galaxy.enabled,
@@ -474,6 +615,21 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
         },
     }
     return statuses
+
+
+def _client_readiness(client: object) -> tuple[bool, str | None]:
+    readiness = getattr(client, "readiness", None)
+    if callable(readiness):
+        return readiness()
+    available = getattr(client, "available", None)
+    if callable(available) and available():
+        return True, None
+    try:
+        ensure = getattr(client, "_ensure")
+        ensure()
+    except Exception as exc:
+        return False, str(getattr(exc, "blocker", None) or exc.__class__.__name__)
+    return False, "service_unconfigured"
 
 
 def _iqtree_binary_ready(settings: Settings) -> bool:
