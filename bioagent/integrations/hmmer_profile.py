@@ -94,7 +94,7 @@ def parse_tblout(path: Path) -> list[ProfileHmmHit]:
         if not stripped or stripped.startswith("#"):
             continue
         columns = stripped.split()
-        if len(columns) < 19:
+        if len(columns) < 18:
             continue
         hits.append(
             ProfileHmmHit(

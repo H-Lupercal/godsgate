@@ -127,6 +127,25 @@ class PhylogenyHmmControllerTests(unittest.TestCase):
         self.assertAlmostEqual(result.hits[0].evalue, 1e-20)
         self.assertEqual(result.hits[0].description, "obvious match")
 
+    def test_parse_tblout_accepts_descriptionless_rows(self) -> None:
+        module = importlib.import_module("bioagent.integrations.hmmer_profile")
+
+        with tempfile.TemporaryDirectory() as tempdir:
+            tblout = Path(tempdir) / "hits.tblout"
+            tblout.write_text(
+                "# comment rows are ignored\n"
+                "target_no_desc - query - 2e-08 42.0 0.0 2e-08 42.0 0.0 1.0 1 0 0 1 1 1 1\n",
+                encoding="utf-8",
+            )
+            hits = module.parse_tblout(tblout)
+
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].target_name, "target_no_desc")
+        self.assertIsNone(hits[0].accession)
+        self.assertAlmostEqual(hits[0].evalue, 2e-08)
+        self.assertAlmostEqual(hits[0].score, 42.0)
+        self.assertEqual(hits[0].description, "")
+
     def test_generax_controller_requires_species_tree_and_mapping_then_parses_outputs(self) -> None:
         module = importlib.import_module("bioagent.integrations.generax")
         settings_module = importlib.import_module("bioagent.config")
