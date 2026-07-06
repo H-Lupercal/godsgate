@@ -37,7 +37,7 @@ class IqtreeController:
 
     def run(self, alignment_fasta: str, model: str | None = None) -> PhylogenyResult:
         if not self.settings.enabled:
-            raise IqtreeUnavailableError("IQ-TREE binary not found in PATH.")
+            raise IqtreeUnavailableError("IQ-TREE is disabled in settings.")
         binary = self.resolve_binary()
         if binary is None:
             raise IqtreeUnavailableError("IQ-TREE binary not found in PATH.")

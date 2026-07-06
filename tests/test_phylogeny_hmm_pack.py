@@ -88,12 +88,15 @@ class PhylogenyHmmControllerTests(unittest.TestCase):
         self.assertEqual(result.n_taxa, 4)
         self.assertTrue(result.support_values_present)
 
-    def test_iqtree_controller_rejects_missing_binary_and_too_few_taxa(self) -> None:
+    def test_iqtree_controller_distinguishes_disabled_from_missing_binary(self) -> None:
         module = importlib.import_module("bioagent.integrations.iqtree")
         settings_module = importlib.import_module("bioagent.config")
 
+        with self.assertRaisesRegex(module.IqtreeUnavailableError, "disabled in settings"):
+            module.IqtreeController(settings_module.IqtreeSettings(enabled=False)).run(ALIGNMENT_FASTA)
+
         with patch("bioagent.integrations.iqtree.shutil.which", return_value=None):
-            with self.assertRaises(module.IqtreeUnavailableError):
+            with self.assertRaisesRegex(module.IqtreeUnavailableError, "binary not found in PATH"):
                 module.IqtreeController(settings_module.IqtreeSettings()).run(ALIGNMENT_FASTA)
 
         with patch("bioagent.integrations.iqtree.shutil.which", return_value="/usr/bin/iqtree3"):
