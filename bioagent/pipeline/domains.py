@@ -66,7 +66,7 @@ class DomainAnnotator:
             if not line.strip() or line.startswith("#"):
                 continue
             columns = line.split()
-            if len(columns) < 23:
+            if len(columns) < 22:
                 continue
             domains.append(
                 DomainAnnotation(
