@@ -408,7 +408,6 @@ class RetrievalOrchestrator:
             return
         for key in ("gene_symbol", "protein_name", "aliases", "entity_summary", "reviewed"):
             current = record.annotations.get(key)
-            enriched_value = enriched.annotations.get(key)
             if key in enriched.annotations and (_annotation_needs_enrichment(key, current) or not current):
                 record.annotations[key] = enriched.annotations[key]
         enriched_organism = _canonical_organism_name(enriched.organism)

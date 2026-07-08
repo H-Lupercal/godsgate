@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import Any
-
 from bioagent.config import Settings
 from bioagent.research.execution import build_capability_status, build_intent_profile, decide_execution_mode
 from bioagent.research.planning import build_research_plan

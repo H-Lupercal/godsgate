@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import urllib.parse
 import xml.etree.ElementTree as ET
 
-from bioagent.models import SequenceRecord, SequenceType
+from bioagent.models import SequenceRecord
 from bioagent.pipeline.input_parser import IdentifierKind, classify_identifier_kind, detect_sequence_type
 from bioagent.utils import http_get_text, parse_fasta_text, safe_http_call
 

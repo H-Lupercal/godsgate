@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import hashlib
 
 from bioagent.config import BlastSettings, DiamondSettings
-from bioagent.integrations.blast import BlastController, BlastRemoteTimeoutError, BlastUnavailableError
+from bioagent.integrations.blast import BlastController, BlastRemoteTimeoutError
 from bioagent.integrations.diamond import DiamondController, DiamondPrerequisiteError, DiamondTimeoutError, DiamondUnavailableError
 from bioagent.models import BlastHit, SequenceRecord, SequenceType
 from bioagent.workflow.schema import RelaxedHitPolicy

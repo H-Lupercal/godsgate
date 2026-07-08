@@ -390,8 +390,8 @@ def _source_relevance_text(source: SourceRecord, original_prompt: str, *, connec
     ]
     query_echoes = [original_prompt, connector_query or "", str(metadata.get("query", "")), str(metadata.get("relevance_query", ""))]
     cleaned: list[str] = []
-    for field in fields:
-        value = " ".join(str(field or "").split())
+    for source_field in fields:
+        value = " ".join(str(source_field or "").split())
         lowered = value.lower()
         if not value:
             continue

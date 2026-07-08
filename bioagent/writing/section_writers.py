@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from collections import defaultdict
-
 from bioagent.models import ClaimRecord, ManuscriptPlan, ResearchPlan, SectionDraft, SourceRecord
 
 

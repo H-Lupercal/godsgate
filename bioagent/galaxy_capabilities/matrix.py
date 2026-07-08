@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import Any
-
 from bioagent.config import Settings
 from bioagent.galaxy_capabilities.planner import SUPPORTED_TOOL_TEMPLATES
 from bioagent.galaxy_sources import TrustedSourceCatalog
@@ -35,7 +33,6 @@ def build_capability_matrix(settings: Settings, *, client: GalaxyClient | None =
 
 
 def _galaxy_rows(settings: Settings, client: GalaxyClient | None, galaxy_auth: dict[str, object]) -> list[dict[str, object]]:
-    server_name = str(getattr(settings, "default_galaxy_server", "base") or "base")
     source_catalog = TrustedSourceCatalog.load(settings.galaxy_tool_registry.trusted_sources_path)
     tool_registry = GalaxyToolRegistry.load(settings.galaxy_tool_registry.tool_registry_path)
     workflow_registry = GalaxyWorkflowRegistry.load(settings.galaxy_workflow_registry.workflow_registry_path)
