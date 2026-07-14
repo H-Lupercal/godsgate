@@ -39,6 +39,13 @@ successor and keep failures fail-closed.
 | AlphaMissense | Indexed lookup of precomputed human missense predictions; no GPU or API key. | Implemented local dataset client/tool with versioned index validation; prediction-only and non-clinical. | <https://github.com/google-deepmind/alphamissense> |
 | ESM Atlas | Fetch precomputed ESMFold structures for MGnify protein identifiers; no API key. | Implemented best-effort, schema-strict public API lookup; disabled by default and never load-bearing. | <https://esmatlas.com/about> |
 | Foldseek | Structure similarity search, local or remote. | Implemented local/remote runner and structural-homology gate. | <https://github.com/steineggerlab/foldseek> |
+| Biohub ESM C / ESMFold2 | Hosted residue embeddings and single-sequence structure prediction. | Implemented optional hosted SDK adapters; API token required. | <https://github.com/Biohub/esm> |
+| NVIDIA Boltz-2 / OpenFold3 NIM | Hosted complex/affinity and structure prediction. | Implemented operation-specific synchronous REST contracts; NVIDIA key required. | <https://docs.nvidia.com/nim/bionemo/> |
+| DeepTMHMM / SignalP 6 | Topology and signal-peptide prediction through BioLib. | Implemented fixed-operation isolated worker; token and accepted DTU/BioLib terms required. | <https://biolib.com/docs/using-applications/python/> |
+| ESMFold v1 / ColabFold | Optional local single-sequence structure prediction. | Implemented gated runners; local weights/SDK or binary and GPU posture required. | <https://github.com/facebookresearch/esm> |
+| Boltz-2 / Chai-1 local | Optional local complex prediction; Boltz also exposes native affinity fields. | Implemented gated, ranked-output runners. Chai affinity requests fail closed. | <https://github.com/jwohlwend/boltz> |
+| AlphaFold 3 local | Optional all-atom complex prediction using official input v4. | Implemented gated runner; weights terms, non-commercial acknowledgement, databases, and GPU required. | <https://github.com/google-deepmind/alphafold3> |
+| DeepFRI | Local GO/EC probability prediction from sequence. | Implemented gated runner with strict ontology and score validation. | <https://github.com/flatironinstitute/DeepFRI> |
 
 ## Implemented Literature, Citation, And Evidence APIs
 
@@ -146,12 +153,12 @@ artifacts, and fail-closed capability checks.
 
 | Tool | What It Adds | Suggested Godsgate Role | Link |
 |---|---|---|---|
-| DeepTMHMM | Transmembrane topology prediction. | Gated candidate; license/access gate must be surfaced. | <https://dtu.biolib.com/DeepTMHMM> |
-| SignalP 6.0 | Signal peptide prediction. | Gated candidate; academic-license terms must be surfaced. | <https://services.healthtech.dtu.dk/services/SignalP-6.0/> |
-| DeepLoc 2.1 | Protein subcellular localization prediction. | Gated candidate; academic-license terms must be surfaced. | <https://services.healthtech.dtu.dk/services/DeepLoc-2.1/> |
+| DeepTMHMM | Transmembrane topology prediction. | Implemented through the gated BioLib worker. | <https://biolib.com/DTU/DeepTMHMM/> |
+| SignalP 6.0 | Signal peptide prediction. | Implemented through the gated BioLib worker. | <https://biolib.com/DTU/SignalP-6/> |
+| DeepLoc 2.1 | Protein subcellular localization prediction. | Blocked: the configured DTU BioLib app is not published; no substitute is selected. | <https://services.healthtech.dtu.dk/services/DeepLoc-2.1/> |
 | DeepCoil2 | Coiled-coil prediction. | Candidate with Python-version friction. | <https://github.com/labstructbioinf/DeepCoil2> |
-| CLEAN | EC-number function prediction from learned representations. | Model-backed candidate; needs shared evidence contract before claims. | <https://github.com/tttianhao/CLEAN> |
-| DeepFRI | Protein function prediction for GO/EC terms using sequence/structure features. | Model-backed candidate; likely belongs with ESM-class evidence. | <https://github.com/flatironinstitute/DeepFRI> |
+| CLEAN | EC-number function prediction from learned representations. | Blocked: native outputs are lower-is-better cluster distances, while the current evidence schema assumes higher-is-better confidence. | <https://github.com/tttianhao/CLEAN> |
+| DeepFRI | Protein function prediction for GO/EC terms using sequence/structure features. | Implemented gated local sequence runner. | <https://github.com/flatironinstitute/DeepFRI> |
 
 ## Read-Only Structure And Domain Roadmap
 
@@ -170,13 +177,13 @@ Most also require GPU, API credentials, model weights, or terms review.
 | Tool | What It Adds | Status / Gate | Link |
 |---|---|---|---|
 | ESMC / ESM3 | Embeddings, logits, sequence scoring, multimodal generative model evidence. | Gated candidate; requires token/local model setup and safety guardrails. | <https://github.com/evolutionaryscale/esm> |
-| ESMFold2 | Fast single-sequence structure prediction. | Gated candidate; structure prediction remains optional, not default. | <https://github.com/evolutionaryscale/esm> |
+| ESMFold2 | Fast single-sequence structure prediction. | Implemented hosted adapter; structure prediction remains optional, not default. | <https://github.com/Biohub/esm> |
 | Structure comparison / hypothesis ranker | Cross-evidence ranking over BLAST, InterPro, RCSB, AlphaFold DB, Foldseek, ESM, citations. | Candidate Godsgate-owned layer, not a third-party tool. | n/a |
-| Boltz-2 | Complex structure and binding-affinity prediction. | Gated GPU candidate; permissive license makes it a first complex-predictor target. | <https://github.com/jwohlwend/boltz> |
-| Chai-1 | AF3-like multimodal complex prediction. | Gated GPU candidate. | <https://github.com/chaidiscovery/chai-lab> |
-| AlphaFold 3 | Biomolecular complex prediction. | Gated last; weights/outputs under separate terms, GPU/DB heavy. | <https://github.com/google-deepmind/alphafold3> |
+| Boltz-2 | Complex structure and binding-affinity prediction. | Implemented hosted and gated local runners. | <https://github.com/jwohlwend/boltz> |
+| Chai-1 | AF3-like multimodal complex prediction. | Implemented gated local structure runner; no affinity substitution. | <https://github.com/chaidiscovery/chai-lab> |
+| AlphaFold 3 | Biomolecular complex prediction. | Implemented gated local runner; weights/outputs remain under separate terms and require GPU/databases. | <https://github.com/google-deepmind/alphafold3> |
 | Protenix | AF3-style open predictor. | Track-only until maturity/license are reverified. | <https://github.com/bytedance/Protenix> |
-| ColabFold | AF2-style folding plus MMseqs2 MSA workflow. | Gated GPU/local candidate; useful but not first because AFDB lookup covers many cases. | <https://github.com/sokrypton/ColabFold> |
+| ColabFold | AF2-style folding plus MMseqs2 MSA workflow. | Implemented gated local single-sequence runner; remote/local MSA modes remain unsupported until configured explicitly. | <https://github.com/sokrypton/ColabFold> |
 | OpenFold | Trainable PyTorch AF2 reproduction/local fallback. | Track-only GPU candidate. | <https://github.com/aqlaboratory/openfold> |
 
 ## Design, Docking, Variant, Imaging, And External Skill Tracks

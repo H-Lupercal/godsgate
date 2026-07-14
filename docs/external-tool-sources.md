@@ -348,6 +348,18 @@ service remains best-effort and cannot be load-bearing for required execution.
 - **Verified limitation:** the documented `/generate` endpoint generates sequence and the `/forward` endpoint returns selected model-layer arrays. Neither defines the genomic variant score previously claimed by Godsgate's `score_genomic_variant` interface.
 - **Verdict:** capability is blocked as `unsupported_model_version` and no request is sent. Enabling it requires choosing a scientifically defined score (for example, a reference/alternate log-likelihood comparison), specifying context construction and strand handling, and validating that method against the provider's forward outputs.
 
+---
+
+## 6. Local AI model contracts (verified 2026-07-13)
+
+- **ESMFold v1:** Meta's official `facebookresearch/esm` contract uses `esm.pretrained.esmfold_v1()`, `eval()`, device selection, and `infer_pdb(sequence)`. Godsgate validates PDB coordinates and averages atomic B-factor pLDDT. The configured weights directory is used as the Torch hub cache. The newer Biohub `esm` SDK shares the Python import name but may not expose this legacy model; readiness fails as `unsupported_model_version` rather than guessing. Source: https://github.com/facebookresearch/esm
+- **ColabFold:** the official batch entry point is `colabfold_batch INPUT OUTPUT`. Godsgate supports only explicit `--msa-mode single_sequence` for the fully local adapter, passes `--model-type`, selects the documented rank-001 PDB, and reads the matching pLDDT score artifact. Full local MMseqs2 databases or shared-server MSA modes require a separate verified configuration. Source: https://github.com/sokrypton/ColabFold
+- **Boltz-2:** the official `boltz predict INPUT.yaml` schema uses typed `sequences` and `properties: [{affinity: {binder: ID}}]`. Godsgate uses the configured cache, accelerator, mmCIF output, and override flag; it pairs confidence metadata to model-indexed structures and keeps native `log10(IC50)`/binder-probability outputs distinct. Source: https://github.com/jwohlwend/boltz/blob/main/docs/prediction.md
+- **Chai-1:** the official Python entry point is `chai_lab.chai1.run_inference` over typed FASTA headers such as `protein|name=A` and `ligand|name=L`. Godsgate selects the maximum aggregate-ranked CIF, points `CHAI_DOWNLOADS_DIR` at the configured local weights, and rejects affinity requests because Chai does not expose the Boltz affinity contract. Source: https://github.com/chaidiscovery/chai-lab
+- **AlphaFold 3:** official input dialect `alphafold3`, version 4, requires `name`, non-empty `modelSeeds`, and typed `sequences`; the runner uses `--json_path`, `--model_dir`, `--db_dir`, and `--output_dir`. Godsgate accepts only unmodified protein/RNA/DNA and ligand/ion SMILES or CCD inputs, selects the highest `ranking_score`, and requires both weights terms and non-commercial acknowledgement. Source: https://github.com/google-deepmind/alphafold3/blob/main/docs/input.md
+- **DeepFRI:** official sequence inference uses `predict.py --seq SEQUENCE -ont ONTOLOGY --model_config FILE --output_fn_prefix PREFIX`. Godsgate validates probability scores in `[0,1]` and exact GO/EC identifiers. Source: https://github.com/flatironinstitute/DeepFRI
+- **CLEAN:** the official FASTA wrapper writes max-separation rows whose numeric values are pairwise distances to EC cluster centers; lower is better. The current Godsgate evidence schema assumes higher model scores mean higher confidence, so CLEAN is deliberately blocked pending an explicit lower-is-better score representation. No monotonic transformation is invented. Source: https://github.com/tttianhao/CLEAN
+
 ## Function Prediction (CLEAN / DeepFRI)
 
 - **Access date:** 2026-07-05.
