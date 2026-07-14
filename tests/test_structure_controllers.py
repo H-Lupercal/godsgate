@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from bioagent.config import AlphafoldSettings, FoldseekSettings, Settings
+from bioagent.config import AlphafoldSettings, FoldseekSettings, Settings, StructurePredictionSettings
 from bioagent.controller import AutonomousBioPipeline
 from bioagent.integrations.alphafold import (
     AlphafoldClient,
@@ -21,7 +21,9 @@ from bioagent.integrations.foldseek import (
     FoldseekRemoteError,
     FoldseekUnavailableError,
 )
+from bioagent.integrations.biohub import BiohubStructureResult
 from bioagent.integrations.model_service import ModelServiceRequestError
+from bioagent.integrations.structure_prediction import StructurePredictionClient
 from bioagent.tools.registry import build_tool_registry
 
 
@@ -112,6 +114,38 @@ class AlphafoldClientTests(unittest.TestCase):
                 with self.assertRaises(ModelServiceRequestError) as caught:
                     validate_structure_text(text, structure_format)
                 self.assertEqual(caught.exception.blocker, "output_invalid")
+
+
+class BiohubStructurePredictionTests(unittest.TestCase):
+    def test_biohub_structure_backend_returns_validated_prediction(self) -> None:
+        class FakeFacade:
+            def fold(self, sequence: str, *, model: str) -> BiohubStructureResult:
+                self.call = (sequence, model)
+                return BiohubStructureResult(
+                    structure_text="data_model\n_atom_site.id 1\n",
+                    structure_format="mmcif",
+                    mean_plddt=0.81,
+                    model="ESMFold2",
+                    model_version=model,
+                )
+
+        facade = FakeFacade()
+        settings = StructurePredictionSettings(
+            enabled=True,
+            backend="biohub_structure",
+            forge_token="token",
+            biohub_model="esmfold2-fast-2026-05",
+        )
+        client = StructurePredictionClient(settings, biohub_facade=facade)  # type: ignore[arg-type]
+
+        result = client.predict_structure("ACDE", query_id="seq1")
+
+        self.assertEqual(facade.call, ("ACDE", "esmfold2-fast-2026-05"))
+        self.assertEqual(result.query_id, "seq1")
+        self.assertEqual(result.structure_format, "mmcif")
+        self.assertEqual(result.model, "ESMFold2")
+        self.assertEqual(result.model_version, "esmfold2-fast-2026-05")
+        self.assertEqual(result.source_url, "https://biohub.ai")
 
 
 class FoldseekControllerTests(unittest.TestCase):

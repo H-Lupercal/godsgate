@@ -74,7 +74,7 @@ class CapabilityMatrixTests(unittest.TestCase):
         self.assertEqual(row["provider"], "nvidia")
         self.assertEqual(row["backend"], "bionemo-nim")
 
-    def test_known_stub_cannot_report_ready_from_legacy_tuple(self) -> None:
+    def test_implemented_esm_backend_can_report_ready_from_legacy_tuple(self) -> None:
         settings = Settings()
         settings.esm.enabled = True
         settings.esm.token = "configured-token"
@@ -89,13 +89,13 @@ class CapabilityMatrixTests(unittest.TestCase):
             status = build_capability_status(settings)
 
         row = status["protein_embeddings_esm"]
-        self.assertFalse(row["ready"])
-        self.assertFalse(row["ready_local"])
+        self.assertTrue(row["ready"])
+        self.assertTrue(row["ready_local"])
         self.assertFalse(row["live_verified"])
-        self.assertEqual(row["state"], "blocked")
-        self.assertEqual(row["blocker"], "response_schema_changed")
+        self.assertEqual(row["state"], "ready")
+        self.assertIsNone(row["blocker"])
 
-    def test_stub_detection_normalizes_structure_backend_name(self) -> None:
+    def test_legacy_structure_backend_alias_normalizes_to_implemented_backend(self) -> None:
         settings = Settings()
         settings.structure_prediction.enabled = True
         settings.structure_prediction.backend = " ESMFOLD_FORGE "
@@ -110,10 +110,10 @@ class CapabilityMatrixTests(unittest.TestCase):
             status = build_capability_status(settings)
 
         row = status["structure_prediction"]
-        self.assertFalse(row["ready"])
+        self.assertTrue(row["ready"])
         self.assertEqual(row["provider"], "biohub")
-        self.assertEqual(row["backend"], "esmfold_forge")
-        self.assertEqual(row["blocker"], "response_schema_changed")
+        self.assertEqual(row["backend"], "biohub_structure")
+        self.assertIsNone(row["blocker"])
 
     def test_disabled_adapter_cannot_report_ready_even_if_client_does(self) -> None:
         settings = Settings()

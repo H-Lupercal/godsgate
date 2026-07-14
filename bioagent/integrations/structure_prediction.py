@@ -6,8 +6,11 @@ import json
 import shutil
 import subprocess
 import tempfile
+import warnings
 
 from bioagent.config import StructurePredictionSettings
+from bioagent.integrations.alphafold import validate_structure_text
+from bioagent.integrations.biohub import BiohubFacade
 from bioagent.integrations.bionemo_nim import BioNeMoClient
 from bioagent.integrations.local_models import LocalModelUnavailableError, gpu_available, paths_present
 from bioagent.integrations.model_service import (
@@ -16,6 +19,7 @@ from bioagent.integrations.model_service import (
     ModelServiceRequestError,
     remote_readiness,
     require_credential,
+    resolve_credential,
 )
 from bioagent.models import PredictedStructure
 from bioagent.utils import normalize_sequence
@@ -25,6 +29,7 @@ from bioagent.utils import normalize_sequence
 class StructurePredictionClient:
     settings: StructurePredictionSettings
     bionemo: BioNeMoClient | None = None
+    biohub_facade: BiohubFacade | None = None
 
     def available(self) -> bool:
         ready, _ = self.readiness()
@@ -32,8 +37,8 @@ class StructurePredictionClient:
 
     def readiness(self) -> tuple[bool, str | None]:
         backend = self._backend()
-        if backend == "esmfold_forge":
-            return remote_readiness(enabled=self.settings.enabled, has_credential=bool(str(self.settings.forge_token or "").strip()))
+        if backend == "biohub_structure":
+            return remote_readiness(enabled=self.settings.enabled, has_credential=bool(self._biohub_token()))
         if backend == "openfold3_nim":
             if not self.bionemo:
                 return False, "service_unconfigured"
@@ -57,8 +62,8 @@ class StructurePredictionClient:
     def predict_structure(self, sequence: str, query_id: str = "query") -> PredictedStructure:
         normalized = _validate_protein_sequence(sequence)
         backend = self._backend()
-        if backend == "esmfold_forge":
-            return self._predict_esmfold_forge(normalized, query_id)
+        if backend == "biohub_structure":
+            return self._predict_biohub_structure(normalized, query_id)
         if backend == "openfold3_nim":
             if not self.bionemo:
                 raise ModelServiceRequestError("OpenFold3 NIM backend is not configured.")
@@ -71,7 +76,15 @@ class StructurePredictionClient:
         raise LocalModelUnavailableError(f"Unsupported structure backend '{backend}'.", blocker="unsupported_backend")
 
     def _backend(self) -> str:
-        return str(self.settings.backend or "esmfold_forge").strip().lower()
+        backend = str(self.settings.backend or "biohub_structure").strip().lower()
+        if backend == "esmfold_forge":
+            warnings.warn(
+                "structure_prediction.backend='esmfold_forge' is deprecated; use 'biohub_structure'.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            return "biohub_structure"
+        return backend
 
     def _ensure_local(self) -> None:
         ready, blocker = self.readiness()
@@ -82,22 +95,35 @@ class StructurePredictionClient:
             blocker=str(blocker or "weights_missing"),
         )
 
-    def _predict_esmfold_forge(self, sequence: str, query_id: str) -> PredictedStructure:
+    def _predict_biohub_structure(self, sequence: str, query_id: str) -> PredictedStructure:
         if not self.settings.enabled:
             raise ModelServiceDisabledError("ESMFold remote structure prediction is disabled.")
-        require_credential(
-            self.settings.forge_token,
+        token = require_credential(
+            self._biohub_token(),
             service="Biohub ESM structure inference",
             env_var="GODSGATE_BIOHUB_API_TOKEN",
             console_url="https://biohub.ai",
         )
-        try:
-            import esm  # type: ignore  # noqa: F401
-        except Exception as exc:
-            raise LocalModelUnavailableError("ESM SDK is not installed. Install the optional esm package.", blocker="esm_not_installed") from exc
-        raise ModelServiceRequestError(
-            "ESMFold remote inference requires the verified Biohub SDK request shape. "
-            "Configure a backend-specific runner before enabling this path."
+        facade = self.biohub_facade or BiohubFacade(
+            token=token,
+            base_url=self.settings.forge_url,
+        )
+        result = facade.fold(sequence, model=self.settings.biohub_model)
+        validate_structure_text(result.structure_text, result.structure_format)
+        return PredictedStructure(
+            query_id=query_id,
+            structure_format=result.structure_format,
+            structure_text=result.structure_text,
+            mean_plddt=result.mean_plddt,
+            model=result.model,
+            model_version=result.model_version,
+            source_url=self.settings.forge_url,
+        )
+
+    def _biohub_token(self) -> str:
+        return resolve_credential(
+            self.settings.forge_token,
+            ("GODSGATE_BIOHUB_API_TOKEN", "GODSGATE_ESM_FORGE_TOKEN"),
         )
 
     def _predict_esmfold_local(self, sequence: str, query_id: str) -> PredictedStructure:

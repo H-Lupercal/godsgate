@@ -153,7 +153,7 @@ def validate_structure_text(text: str, structure_format: str) -> None:
     value = str(text or "")
     normalized_format = str(structure_format or "").strip().lower()
     lines = value.splitlines()
-    if normalized_format == "cif":
+    if normalized_format in {"cif", "mmcif"}:
         valid = any(line.lstrip().startswith("data_") for line in lines) and any(
             line.lstrip().startswith("_atom_site.") for line in lines
         )

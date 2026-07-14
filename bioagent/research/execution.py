@@ -459,12 +459,10 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
         backend="bionemo-nim",
     )
     structure_prediction_client = StructurePredictionClient(settings.structure_prediction, bionemo=bionemo_client)
-    structure_backend = str(
-        settings.structure_prediction.backend or "structure-prediction"
-    ).strip().lower()
+    structure_backend = structure_prediction_client._backend()
     structure_provider = (
         "biohub"
-        if structure_backend == "esmfold_forge"
+        if structure_backend == "biohub_structure"
         else "nvidia"
         if structure_backend == "openfold3_nim"
         else "local"
@@ -474,21 +472,11 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
         provider=structure_provider,
         backend=structure_backend,
     )
-    if structure_backend == "esmfold_forge":
-        structure_prediction_readiness = _force_stub_blocker(
-            structure_prediction_readiness,
-            ModelBlocker.RESPONSE_SCHEMA_CHANGED,
-            "The Biohub ESMFold SDK request contract has not been implemented yet.",
-        )
     esm_client = EsmClient(settings.esm)
-    esm_readiness = _force_stub_blocker(
-        _client_readiness(
-            esm_client,
-            provider="biohub",
-            backend=str(settings.esm.model or "esm"),
-        ),
-        ModelBlocker.RESPONSE_SCHEMA_CHANGED,
-        "The Biohub embeddings SDK request contract has not been implemented yet.",
+    esm_readiness = _client_readiness(
+        esm_client,
+        provider="biohub",
+        backend=str(settings.esm.model or "esm"),
     )
     esm_atlas_ready = bool(settings.esm_atlas.enabled and EsmAtlasClient(settings.esm_atlas).available())
     esm_atlas_readiness = _coerce_readiness(

@@ -326,9 +326,10 @@ class BioNeMoSettings:
 @dataclass
 class StructurePredictionSettings:
     enabled: bool = False
-    backend: str = "esmfold_forge"
+    backend: str = "biohub_structure"
     forge_token: str = ""
     forge_url: str = "https://biohub.ai"
+    biohub_model: str = "esmfold2-fast-2026-05"
     esmfold_weights_dir: str = ""
     colabfold_bin: str = "colabfold_batch"
     colabfold_msa: str = ""
@@ -343,7 +344,7 @@ class EsmSettings:
     enabled: bool = False
     token: str = ""
     base_url: str = "https://biohub.ai"
-    model: str = "esmc-300m"
+    model: str = "esmc-600m-2024-12"
     use_context: str = "academic"
     embedding_store_dir: str = "data/cache/esm_embeddings"
     timeout_seconds: int = 120

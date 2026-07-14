@@ -201,10 +201,11 @@ timeout_seconds = 900
 
 [structure_prediction]
 enabled = false
-backend = "esmfold_forge"
+backend = "biohub_structure"
 # Prefer GODSGATE_BIOHUB_API_TOKEN for secrets; GODSGATE_ESM_FORGE_TOKEN is accepted as a legacy alias.
 forge_token = ""
 forge_url = "https://biohub.ai"
+biohub_model = "esmfold2-fast-2026-05"
 esmfold_weights_dir = ""
 colabfold_bin = "colabfold_batch"
 colabfold_msa = ""
@@ -218,7 +219,7 @@ enabled = false
 # Prefer GODSGATE_BIOHUB_API_TOKEN for secrets; GODSGATE_ESM_FORGE_TOKEN is accepted as a legacy alias.
 token = ""
 base_url = "https://biohub.ai"
-model = "esmc-300m"
+model = "esmc-600m-2024-12"
 use_context = "academic"
 embedding_store_dir = "data/cache/esm_embeddings"
 timeout_seconds = 120
