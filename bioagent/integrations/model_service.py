@@ -1,5 +1,93 @@
 from __future__ import annotations
 
+from dataclasses import asdict, dataclass
+from enum import Enum
+import os
+from typing import Mapping, Sequence
+
+
+class ModelLifecycleState(str, Enum):
+    DISABLED = "disabled"
+    CONFIGURED = "configured"
+    READY = "ready"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    BLOCKED = "blocked"
+    FAILED = "failed"
+
+
+class ModelBlocker(str, Enum):
+    DISABLED = "disabled"
+    CREDENTIAL_MISSING = "credential_missing"
+    CREDENTIAL_REJECTED = "credential_rejected"
+    LICENSE_NOT_ACCEPTED = "license_not_accepted"
+    SDK_MISSING = "sdk_missing"
+    BINARY_MISSING = "binary_missing"
+    REPOSITORY_MISSING = "repository_missing"
+    WEIGHTS_MISSING = "weights_missing"
+    DATABASE_MISSING = "database_missing"
+    GPU_UNAVAILABLE = "gpu_unavailable"
+    INSUFFICIENT_GPU_MEMORY = "insufficient_gpu_memory"
+    PROVIDER_RATE_LIMITED = "provider_rate_limited"
+    PROVIDER_QUOTA_EXHAUSTED = "provider_quota_exhausted"
+    PROVIDER_UNAVAILABLE = "provider_unavailable"
+    UNSUPPORTED_MODEL_VERSION = "unsupported_model_version"
+    RESPONSE_SCHEMA_CHANGED = "response_schema_changed"
+    OUTPUT_MISSING = "output_missing"
+    OUTPUT_INVALID = "output_invalid"
+    UNSAFE_DESIGN_MODE_DISABLED = "unsafe_design_mode_disabled"
+
+
+@dataclass(frozen=True)
+class CapabilityReadiness:
+    state: ModelLifecycleState
+    ready_local: bool
+    live_verified: bool = False
+    blocker: str | None = None
+    detail: str = ""
+    provider: str = ""
+    backend: str = ""
+
+    @classmethod
+    def configured_ready(
+        cls,
+        *,
+        provider: str = "",
+        backend: str = "",
+    ) -> "CapabilityReadiness":
+        return cls(
+            ModelLifecycleState.READY,
+            True,
+            False,
+            provider=provider,
+            backend=backend,
+        )
+
+    @classmethod
+    def blocked(
+        cls,
+        blocker: ModelBlocker,
+        *,
+        detail: str,
+        provider: str = "",
+        backend: str = "",
+    ) -> "CapabilityReadiness":
+        return cls(
+            ModelLifecycleState.BLOCKED,
+            False,
+            False,
+            blocker.value,
+            detail,
+            provider,
+            backend,
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        payload = asdict(self)
+        payload["state"] = self.state.value
+        payload["ready"] = self.ready_local
+        return payload
+
 
 class ModelServiceDisabledError(RuntimeError):
     """Raised when a hosted model service is disabled in config."""
@@ -8,7 +96,12 @@ class ModelServiceDisabledError(RuntimeError):
 class ModelServiceAuthError(RuntimeError):
     """Raised when a hosted model service is missing valid credentials."""
 
-    def __init__(self, message: str, *, blocker: str = "auth_required") -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        blocker: str = ModelBlocker.CREDENTIAL_MISSING.value,
+    ) -> None:
         super().__init__(message)
         self.blocker = blocker
 
@@ -26,13 +119,67 @@ class ModelServiceNotFoundError(RuntimeError):
 
 
 def auth_blocker(status: int | None) -> str:
-    if status == 401:
-        return "auth_required_401"
-    if status == 403:
-        return "auth_required_403"
+    """Translate a hosted-service HTTP state into the stable blocker vocabulary."""
+
+    if status in {401, 403}:
+        return ModelBlocker.CREDENTIAL_REJECTED.value
+    if status == 429:
+        return ModelBlocker.PROVIDER_RATE_LIMITED.value
     if status is None:
-        return "service_unreachable"
-    return f"http_error_{status}"
+        return ModelBlocker.PROVIDER_UNAVAILABLE.value
+    if status >= 500:
+        return ModelBlocker.PROVIDER_UNAVAILABLE.value
+    return ModelBlocker.RESPONSE_SCHEMA_CHANGED.value
+
+
+_HISTORICAL_BLOCKERS: dict[str, str] = {
+    "auth_required": ModelBlocker.CREDENTIAL_MISSING.value,
+    "auth_required_401": ModelBlocker.CREDENTIAL_REJECTED.value,
+    "auth_required_403": ModelBlocker.CREDENTIAL_REJECTED.value,
+    "service_unconfigured": ModelBlocker.PROVIDER_UNAVAILABLE.value,
+    "service_unreachable": ModelBlocker.PROVIDER_UNAVAILABLE.value,
+}
+
+
+def normalize_model_blocker(blocker: str | ModelBlocker | None) -> str | None:
+    """Read legacy blocker strings while emitting stable values for new records."""
+
+    if blocker is None:
+        return None
+    if isinstance(blocker, ModelBlocker):
+        return blocker.value
+    value = str(blocker).strip()
+    if not value:
+        return None
+    if value in ModelBlocker._value2member_map_:
+        return value
+    if value == "http_error_429":
+        return ModelBlocker.PROVIDER_RATE_LIMITED.value
+    if value.startswith("http_error_5"):
+        return ModelBlocker.PROVIDER_UNAVAILABLE.value
+    return _HISTORICAL_BLOCKERS.get(value, value)
+
+
+def resolve_credential(
+    setting_value: str,
+    env_names: Sequence[str],
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> str:
+    source = os.environ if environ is None else environ
+    for name in env_names:
+        value = str(source.get(name, "") or "").strip()
+        if value:
+            return value
+    return str(setting_value or "").strip()
+
+
+def redact_text(text: str, secrets: Sequence[str]) -> str:
+    redacted = str(text or "")
+    values = {str(item) for item in secrets if item is not None and str(item)}
+    for secret in sorted(values, key=len, reverse=True):
+        redacted = redacted.replace(secret, "[REDACTED]")
+    return redacted
 
 
 def bearer_headers(token: str, *, accept: str = "application/json") -> dict[str, str]:
@@ -50,7 +197,7 @@ def require_credential(token: str, *, service: str, env_var: str, console_url: s
     raise ModelServiceAuthError(
         f"{service} requires an API key. Create one at {console_url} and set {env_var} "
         "or the corresponding config key.",
-        blocker="auth_required",
+        blocker=ModelBlocker.CREDENTIAL_MISSING.value,
     )
 
 
@@ -58,9 +205,9 @@ def remote_readiness(
     *, enabled: bool, has_credential: bool, extra_ready: bool = True
 ) -> tuple[bool, str | None]:
     if not enabled:
-        return False, "disabled"
+        return False, ModelBlocker.DISABLED.value
     if not has_credential:
-        return False, "auth_required"
+        return False, ModelBlocker.CREDENTIAL_MISSING.value
     if not extra_ready:
-        return False, "service_unconfigured"
+        return False, ModelBlocker.PROVIDER_UNAVAILABLE.value
     return True, None
