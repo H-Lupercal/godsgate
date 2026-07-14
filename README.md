@@ -165,6 +165,22 @@ python3 -m bioagent.cli capability-matrix --config configs/system.toml --json
 
 Offline, AlphaMissense continues to work from its local TSV and index. AlphaFold DB and ESM Atlas fail closed when their services are unavailable; they do not fabricate structures or silently reinterpret provider failures as a missing prediction.
 
+### Optional hosted AI model tools
+
+Install the provider SDKs only when you intend to use hosted models:
+
+```bash
+python -m pip install -r requirements-hosted-models.txt
+```
+
+The hosted tools use three credentials:
+
+- `GODSGATE_BIOHUB_API_TOKEN` for ESM C embeddings and ESMFold2 structure prediction at Biohub.
+- `GODSGATE_NGC_API_KEY` for hosted NVIDIA Boltz-2 and OpenFold3 NIM requests.
+- `GODSGATE_BIOLIB_TOKEN` (or provider-native `BIOLIB_TOKEN`) for DeepTMHMM and SignalP 6 jobs on BioLib; `protein_features.license_accepted=true` is also required.
+
+Evo2 genomic scoring remains blocked because NVIDIA's documented generation/forward APIs do not define the variant score Godsgate's interface promises. DeepLoc 2.1 also remains blocked because the configured DTU app is not published on BioLib. Godsgate will not silently substitute a biologically different tool for either operation.
+
 ## Notes On "Fully Local"
 
 The orchestration, reasoning, state management, and tool execution are local. The frontend is primarily a review/dashboard layer over the local Godsgate API, while database retrieval wrappers are included for public sources and can prefer local mirrors or persist remote results into a local cache tree for lower-network or zero-network workflows.

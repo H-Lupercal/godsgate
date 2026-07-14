@@ -307,12 +307,46 @@ service remains best-effort and cannot be load-bearing for required execution.
 
 ## Protein Feature Pack (DeepTMHMM / SignalP 6.0 / DeepLoc 2.1)
 
-- **Access date:** 2026-07-05.
-- **Sources checked:** https://services.healthtech.dtu.dk/services/DeepTMHMM-1.0/ · https://dtu.biolib.com/DeepTMHMM · https://services.healthtech.dtu.dk/services/SignalP-6.0/ · https://services.healthtech.dtu.dk/services/DeepLoc-2.1/
+- **Re-verified:** 2026-07-13.
+- **Sources checked:** https://biolib.com/docs/using-applications/python/ · https://biolib.com/DTU/DeepTMHMM/ · https://biolib.com/DTU/SignalP-6/ · https://services.healthtech.dtu.dk/services/DeepLoc-2.1/
 - **Use in godsgate:** topology, signal-peptide, and localization predictions behind `protein_features`.
-- **Auth / runner model:** implemented through an optional `biolib` SDK path with app ids kept configurable. `GODSGATE_BIOLIB_TOKEN` can fill `protein_features.biolib_token`.
+- **SDK:** the PyPI distribution is `pybiolib` (verified current release `1.4.271`); the import is `biolib`. Authentication is supplied through `BIOLIB_TOKEN`. Godsgate resolves `GODSGATE_BIOLIB_TOKEN`, then `BIOLIB_TOKEN`, then the config value, and passes only the provider-native name to an isolated worker.
+- **DeepTMHMM contract:** fixed app `DTU/DeepTMHMM`, CLI `--fasta <path>`, controlled result `predicted_topologies.3line`.
+- **SignalP contract:** fixed app `DTU/SignalP-6`, CLI `--fastafile <path> --output_dir output --format all --organism eukarya --mode slow`, controlled result `prediction_results.txt`.
+- **DeepLoc blocker:** `DTU/DeepLoc-2.1` was not published on BioLib when checked. Godsgate reports `unsupported_model_version` and does not substitute a different localization model automatically. The standalone DTU service/package remains a possible future backend, subject to its separate distribution and license terms.
 - **License posture:** public web access and portable-package/commercial terms differ by tool. Godsgate therefore requires `protein_features.license_accepted=true` before invoking any runner and stores the license caveat in model evidence.
-- **Fail-closed implementation note:** optional SDK imports are lazy. Missing license, SDK, or parseable result blocks instead of emitting empty predictions.
+- **Fail-closed implementation note:** optional SDK imports are lazy. The subprocess accepts only the two fixed operation names above; missing credentials, license, SDK, successful exit, controlled output file, or parseable result blocks instead of emitting an empty prediction.
+
+---
+
+## 5. Hosted foundation-model contracts (verified 2026-07-13)
+
+### Biohub ESM C and ESMFold2
+
+- **Official source:** https://github.com/Biohub/esm
+- **Pinned SDK:** `requirements-hosted-models.txt` installs `esm @ git+https://github.com/Biohub/esm.git@c94ed8d`. The official README currently pins that commit because a PyPI release is not yet available.
+- **Authentication/base URL:** Biohub developer token, sent explicitly to the SDK client at `https://biohub.ai`. The former `forge.evolutionaryscale.ai` host is a legacy endpoint.
+- **ESM C embedding contract:** `esmc_client(model="esmc-600m-2024-12", ...)`; encode an `ESMProtein`, then request logits with `LogitsConfig(sequence=True, return_embeddings=True)`. Godsgate validates a finite rank-2 residue tensor, mean-pools it, and stores little-endian float32 residue embeddings plus hashed JSON metadata.
+- **ESMFold2 contract:** `SequenceStructureForgeInferenceClient(model="esmfold2-fast-2026-05", ...)`, `StructurePredictionInput`, and `fold_all_atom`; coordinates come from `result.complex.to_mmcif()` and confidence from `result.plddt`.
+- **Drift risks:** SDK class names retain the old “Forge” name, the distribution is Git-only, model IDs are dated, and remote quota/error types may change. Keep all SDK access inside `biohub.py` and reject malformed tensors or coordinates.
+
+### NVIDIA NIM: Boltz-2
+
+- **Official API:** https://docs.nvidia.com/nim/bionemo/boltz2/latest/inference.html · https://docs.api.nvidia.com/nim/reference/mit-boltz2-infer
+- **Hosted endpoint:** `POST https://health.api.nvidia.com/v1/biology/mit/boltz2/predict`; synchronous Bearer-authenticated JSON.
+- **Contract:** polymers contain `id`, `molecule_type`, and `sequence`; ligands contain `id`, `smiles` or `ccd`, and their own `predict_affinity`; request `output_format="mmcif"`. The response must contain `structures`, `confidence_scores`, and optional per-ligand `affinities` arrays. Godsgate records current model version `2.2.1` and validates coordinate syntax.
+
+### NVIDIA NIM: OpenFold3
+
+- **Official API:** https://docs.nvidia.com/nim/bionemo/openfold3/latest/example-requests.html · https://docs.api.nvidia.com/nim/reference/openfold-openfold3-infer
+- **Hosted endpoint:** `POST https://health.api.nvidia.com/v1/biology/openfold/openfold3/predict`; synchronous Bearer-authenticated JSON.
+- **Contract:** top-level `request_id` and exactly one `inputs` item containing `input_id`, a `molecules` array, and `output_format`. The response must contain `outputs[0].structures_with_scores`; Godsgate uses the first ranked structure and `complex_plddt_score`, validates CIF/PDB syntax, and records current NIM release `1.5.0`.
+
+### NVIDIA NIM: Evo 2
+
+- **Official endpoints:** https://docs.nvidia.com/nim/bionemo/evo2/2.0.0/endpoints.html
+- **Verified limitation:** the documented `/generate` endpoint generates sequence and the `/forward` endpoint returns selected model-layer arrays. Neither defines the genomic variant score previously claimed by Godsgate's `score_genomic_variant` interface.
+- **Verdict:** capability is blocked as `unsupported_model_version` and no request is sent. Enabling it requires choosing a scientifically defined score (for example, a reference/alternate log-likelihood comparison), specifying context construction and strand handling, and validating that method against the provider's forward outputs.
 
 ## Function Prediction (CLEAN / DeepFRI)
 
