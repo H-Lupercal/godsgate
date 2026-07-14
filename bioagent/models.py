@@ -208,6 +208,7 @@ class AlphaFoldStructure:
     structure_text: str
     mean_plddt: float | None
     source_url: str
+    model_created_date: str = ""
 
 
 @dataclass

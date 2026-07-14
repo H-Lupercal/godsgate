@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +12,8 @@ from bioagent.integrations.alphafold import (
     AlphafoldClient,
     AlphafoldNotFoundError,
     AlphafoldUnavailableError,
+    parse_alphafold_metadata,
+    validate_structure_text,
 )
 from bioagent.integrations.foldseek import (
     FoldseekController,
@@ -18,32 +21,30 @@ from bioagent.integrations.foldseek import (
     FoldseekRemoteError,
     FoldseekUnavailableError,
 )
+from bioagent.integrations.model_service import ModelServiceRequestError
 from bioagent.tools.registry import build_tool_registry
 
 
 class AlphafoldClientTests(unittest.TestCase):
     def test_fetch_structure_downloads_requested_format_and_metadata(self) -> None:
-        metadata = [
-            {
-                "cifUrl": "https://example.org/AF-P1-F1.cif",
-                "entryId": "AF-P1-F1-model_v4",
-                "uniprotAccession": "P1",
-                "latestVersion": 4,
-                "globalMetricValue": 91.2,
-            }
-        ]
+        fixture_root = Path(__file__).parent / "fixtures" / "model_lookups"
+        metadata = json.loads(
+            (fixture_root / "alphafold_prediction.json").read_text(encoding="utf-8")
+        )
+        structure = (fixture_root / "alphafold_structure.cif").read_text(encoding="utf-8")
         with patch("bioagent.integrations.alphafold.http_get_json", return_value=metadata), patch(
-            "bioagent.integrations.alphafold.http_get_text", return_value="data_AF\n#"
+            "bioagent.integrations.alphafold.http_get_text", return_value=structure
         ):
-            result = AlphafoldClient(AlphafoldSettings()).fetch_structure("p1")
+            result = AlphafoldClient(AlphafoldSettings()).fetch_structure("p69905")
 
-        self.assertEqual(result.uniprot_accession, "P1")
-        self.assertEqual(result.entry_id, "AF-P1-F1-model_v4")
-        self.assertEqual(result.model_version, "4")
+        self.assertEqual(result.uniprot_accession, "P69905")
+        self.assertEqual(result.entry_id, "AF-P69905-F1")
+        self.assertEqual(result.model_version, "6")
+        self.assertEqual(result.model_created_date, "2025-08-01T00:00:00Z")
         self.assertEqual(result.structure_format, "cif")
-        self.assertEqual(result.structure_text, "data_AF\n#")
-        self.assertAlmostEqual(result.mean_plddt or 0.0, 91.2)
-        self.assertEqual(result.source_url, "https://example.org/AF-P1-F1.cif")
+        self.assertEqual(result.structure_text, structure)
+        self.assertAlmostEqual(result.mean_plddt or 0.0, 98.06)
+        self.assertIn("model_v6.cif", result.source_url)
 
     def test_fetch_structure_reports_disabled_and_missing_models(self) -> None:
         with self.assertRaises(AlphafoldUnavailableError):
@@ -54,15 +55,63 @@ class AlphafoldClientTests(unittest.TestCase):
                 AlphafoldClient(AlphafoldSettings()).fetch_structure("P1")
 
     def test_fetch_structure_falls_back_to_available_format(self) -> None:
-        metadata = [{"pdbUrl": "https://example.org/AF-P1-F1.pdb", "uniprotAccession": "P1"}]
+        metadata = [
+            {
+                "entryId": "AF-P1-F1",
+                "latestVersion": 6,
+                "modelCreatedDate": "2025-08-01T00:00:00Z",
+                "pdbUrl": "https://example.org/AF-P1-F1.pdb",
+                "uniprotAccession": "P1",
+            }
+        ]
         with patch("bioagent.integrations.alphafold.http_get_json", return_value=metadata), patch(
-            "bioagent.integrations.alphafold.http_get_text", return_value="ATOM\n"
+            "bioagent.integrations.alphafold.http_get_text", return_value="ATOM      1  CA  ALA A   1\n"
         ):
             result = AlphafoldClient(AlphafoldSettings(structure_format="cif")).fetch_structure("P1")
 
         self.assertEqual(result.structure_format, "pdb")
-        self.assertEqual(result.structure_text, "ATOM\n")
+        self.assertEqual(result.structure_text, "ATOM      1  CA  ALA A   1\n")
         self.assertEqual(result.source_url, "https://example.org/AF-P1-F1.pdb")
+
+    def test_metadata_missing_structure_url_is_schema_error(self) -> None:
+        with self.assertRaises(ModelServiceRequestError) as caught:
+            parse_alphafold_metadata(
+                [{"entryId": "AF-P1-F1", "uniprotAccession": "P1"}],
+                "P1",
+                "cif",
+            )
+
+        self.assertEqual(caught.exception.blocker, "response_schema_changed")
+
+    def test_metadata_rejects_non_finite_or_out_of_range_confidence(self) -> None:
+        for confidence in (float("nan"), float("inf"), -1, 101):
+            with self.subTest(confidence=confidence):
+                with self.assertRaises(ModelServiceRequestError) as caught:
+                    parse_alphafold_metadata(
+                        [{"cifUrl": "https://example.org/a.cif", "globalMetricValue": confidence}],
+                        "P1",
+                        "cif",
+                    )
+                self.assertEqual(caught.exception.blocker, "response_schema_changed")
+
+    def test_metadata_distinguishes_absence_from_malformed_payload(self) -> None:
+        with self.assertRaises(AlphafoldNotFoundError):
+            parse_alphafold_metadata([], "P1", "cif")
+        for payload in ({}, [None], ["not-an-object"]):
+            with self.subTest(payload=payload):
+                with self.assertRaises(ModelServiceRequestError):
+                    parse_alphafold_metadata(payload, "P1", "cif")
+
+    def test_structure_validation_rejects_unrecognized_content(self) -> None:
+        for text, structure_format in (
+            ("<html>not a structure</html>", "cif"),
+            ("data_only\n#\n", "cif"),
+            ("HEADER only\n", "pdb"),
+        ):
+            with self.subTest(structure_format=structure_format):
+                with self.assertRaises(ModelServiceRequestError) as caught:
+                    validate_structure_text(text, structure_format)
+                self.assertEqual(caught.exception.blocker, "output_invalid")
 
 
 class FoldseekControllerTests(unittest.TestCase):
