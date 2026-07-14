@@ -458,6 +458,11 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
         provider="nvidia",
         backend="bionemo-nim",
     )
+    evo2_scoring_readiness = _coerce_readiness(
+        bionemo_client.genomic_scoring_readiness(),
+        provider="nvidia",
+        backend="evo2-nim",
+    )
     structure_prediction_client = StructurePredictionClient(settings.structure_prediction, bionemo=bionemo_client)
     structure_backend = structure_prediction_client._backend()
     structure_provider = (
@@ -598,7 +603,7 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
             settings.bionemo.enabled, "BioNeMo OpenFold3 NIM", bionemo_readiness
         ),
         "genomic_scoring_evo2_nim": _model_capability(
-            settings.bionemo.enabled, "BioNeMo Evo 2 NIM", bionemo_readiness
+            settings.bionemo.enabled, "BioNeMo Evo 2 NIM", evo2_scoring_readiness
         ),
         "structure_prediction": _model_capability(
             settings.structure_prediction.enabled, structure_backend, structure_prediction_readiness

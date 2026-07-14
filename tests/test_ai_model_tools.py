@@ -101,7 +101,12 @@ class AiModelToolsExecutionTests(unittest.TestCase):
     def test_parsers_preserve_scores_and_hypothesis_candidates(self) -> None:
         complex_prediction = parse_complex_response(
             {
-                "structures": [{"format": "mmcif", "structure": "data_complex\n"}],
+                "structures": [
+                    {
+                        "format": "mmcif",
+                        "structure": "data_complex\n_atom_site.id 1\n",
+                    }
+                ],
                 "confidence_scores": [80, 70],
                 "affinity_pred_value": -8.2,
                 "affinity_probability_binary": 0.73,

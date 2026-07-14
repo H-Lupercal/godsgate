@@ -1,0 +1,15 @@
+{
+  "structures": [
+    {
+      "structure": "data_complex\n_atom_site.id 1\n",
+      "format": "mmcif"
+    }
+  ],
+  "confidence_scores": [0.82, 0.78],
+  "affinities": {
+    "L": {
+      "affinity_pred_value": [-8.2],
+      "affinity_probability_binary": [0.73]
+    }
+  }
+}
