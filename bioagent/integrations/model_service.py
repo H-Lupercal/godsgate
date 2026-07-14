@@ -109,9 +109,16 @@ class ModelServiceAuthError(RuntimeError):
 class ModelServiceRequestError(RuntimeError):
     """Raised when a hosted model service request fails after retries."""
 
-    def __init__(self, message: str, *, status: int | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        status: int | None = None,
+        blocker: str = ModelBlocker.PROVIDER_UNAVAILABLE.value,
+    ) -> None:
         super().__init__(message)
         self.status = status
+        self.blocker = blocker
 
 
 class ModelServiceNotFoundError(RuntimeError):
