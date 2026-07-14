@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+import hashlib
 import json
 import re
 
@@ -201,19 +202,23 @@ class AutonomousBioPipeline:
         )
         model_version = self.settings.alphamissense.dataset_version or prediction.dataset_version
         access_date = datetime.now(timezone.utc).date().isoformat()
+        input_ref = {
+            "uniprot_accession": prediction.uniprot_accession,
+            "protein_variant": prediction.protein_variant,
+        }
         record = build_model_evidence(
             model="AlphaMissense",
             model_version=model_version,
             tool="predict_variant_effect",
-            input_ref={
-                "uniprot_accession": prediction.uniprot_accession,
-                "protein_variant": prediction.protein_variant,
-            },
+            input_ref=input_ref,
             prediction=to_jsonable(prediction),
             confidence_name="am_pathogenicity",
             confidence_value=prediction.am_pathogenicity,
             calibration_class=prediction.am_class,
             provenance={
+                "backend": "alphamissense-dataset",
+                "input_hash": _model_input_hash(input_ref),
+                "executed_at": _utc_now(),
                 "source": "AlphaMissense",
                 "source_url": prediction.source_url or self.settings.alphamissense.source_url,
                 "license": self.settings.alphamissense.license,
@@ -461,6 +466,7 @@ class AutonomousBioPipeline:
         source_url: str = "",
         license_text: str = "",
         caveat: str = "",
+        backend: str = "",
     ) -> dict[str, object]:
         record = build_model_evidence(
             model=model,
@@ -472,6 +478,9 @@ class AutonomousBioPipeline:
             confidence_value=confidence_value,
             calibration_class=calibration_class,
             provenance={
+                "backend": backend or tool,
+                "input_hash": _model_input_hash(input_ref),
+                "executed_at": _utc_now(),
                 "source": model,
                 "source_url": source_url,
                 "license": license_text,
@@ -1580,3 +1589,17 @@ def _tool_review_payload(
 def _hit_matches_program(hit: BlastHit, program: str) -> bool:
     source = str(hit.source_program or "")
     return source == program or source == f"diamond_{program}" or str(hit.annotations.get("program", "")) == f"diamond_{program}"
+
+
+def _model_input_hash(input_ref: dict[str, object]) -> str:
+    encoded = json.dumps(
+        to_jsonable(input_ref),
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    return "sha256:" + hashlib.sha256(encoded).hexdigest()
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")

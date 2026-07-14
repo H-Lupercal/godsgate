@@ -7,10 +7,12 @@ from pathlib import Path
 
 from bioagent.research.model_evidence import (
     ClaimTier,
+    HYPOTHESIS_ONLY_TOOLS,
     ModelEvidenceRecord,
     TierPolicy,
     build_model_evidence,
     gate_model_claim,
+    validate_model_evidence,
     write_model_evidence_artifact,
 )
 
@@ -92,6 +94,9 @@ class ModelEvidenceTests(unittest.TestCase):
             confidence_value=0.88,
             calibration_class="likely_pathogenic",
             provenance={
+                "backend": "alphamissense-dataset",
+                "input_hash": "sha256:input",
+                "executed_at": "2026-07-13T12:00:00Z",
                 "source": "AlphaMissense",
                 "source_url": "https://console.cloud.google.com/storage/browser/dm_alphamissense",
                 "license": "CC-BY-4.0",
@@ -119,6 +124,9 @@ class ModelEvidenceTests(unittest.TestCase):
             confidence_value=0.88,
             calibration_class="likely_pathogenic",
             provenance={
+                "backend": "alphamissense-dataset",
+                "input_hash": "sha256:input",
+                "executed_at": "2026-07-13T12:00:00Z",
                 "source": "AlphaMissense",
                 "source_url": "https://console.cloud.google.com/storage/browser/dm_alphamissense",
                 "license": "CC-BY-4.0",
@@ -148,7 +156,15 @@ class ModelEvidenceTests(unittest.TestCase):
             confidence_name="am_pathogenicity",
             confidence_value=0.88,
             calibration_class="likely_pathogenic",
-            provenance={"source": "AlphaMissense", "source_url": "", "license": "CC-BY-4.0", "access_date": "2026-07-04"},
+            provenance={
+                "backend": "alphamissense-dataset",
+                "input_hash": "sha256:input",
+                "executed_at": "2026-07-13T12:00:00Z",
+                "source": "AlphaMissense",
+                "source_url": "",
+                "license": "CC-BY-4.0",
+                "access_date": "2026-07-04",
+            },
             policy=self.policy,
         )
         with tempfile.TemporaryDirectory() as tempdir:
@@ -160,6 +176,89 @@ class ModelEvidenceTests(unittest.TestCase):
 
         self.assertEqual(payload[0]["model"], "AlphaMissense")
         self.assertEqual(empty_payload, [])
+
+    def test_validate_rejects_observed_model_evidence(self) -> None:
+        record = self._build_record()
+        record.claim_tier = ClaimTier.OBSERVED.value
+
+        with self.assertRaisesRegex(ValueError, "observed"):
+            validate_model_evidence(record)
+
+    def test_hypothesis_only_tools_cannot_be_promoted_by_confidence(self) -> None:
+        self.assertEqual(
+            HYPOTHESIS_ONLY_TOOLS,
+            frozenset(
+                {
+                    "embed_protein_sequence",
+                    "design_protein_backbone",
+                    "design_protein_sequence",
+                    "dock_ligand",
+                }
+            ),
+        )
+        for tool in HYPOTHESIS_ONLY_TOOLS:
+            with self.subTest(tool=tool):
+                record = self._build_record(
+                    tool=tool,
+                    confidence_value=0.99,
+                    calibration_class="likely_pathogenic",
+                )
+                self.assertEqual(record.claim_tier, ClaimTier.HYPOTHESIS.value)
+
+    def test_embedding_without_confidence_remains_a_hypothesis(self) -> None:
+        record = self._build_record(
+            tool="embed_protein_sequence",
+            confidence_value=None,
+            calibration_class="",
+        )
+
+        self.assertEqual(record.claim_tier, ClaimTier.HYPOTHESIS.value)
+        self.assertEqual(record.tool, "embed_protein_sequence")
+        self.assertIn("model_confidence_missing", record.blockers)
+
+    def test_non_finite_confidence_is_rejected(self) -> None:
+        for confidence in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(confidence=confidence):
+                with self.assertRaisesRegex(ValueError, "finite"):
+                    self._build_record(confidence_value=confidence)
+
+    def test_new_records_require_identity_and_execution_provenance(self) -> None:
+        for field in ("model", "tool"):
+            with self.subTest(field=field):
+                kwargs = {field: ""}
+                with self.assertRaisesRegex(ValueError, field):
+                    self._build_record(**kwargs)
+
+        for key in ("backend", "input_hash", "executed_at"):
+            with self.subTest(provenance_key=key):
+                provenance = self._provenance()
+                provenance.pop(key)
+                with self.assertRaisesRegex(ValueError, key):
+                    self._build_record(provenance=provenance)
+
+    def _build_record(self, **overrides: object) -> ModelEvidenceRecord:
+        values: dict[str, object] = {
+            "model": "fixture-model",
+            "model_version": "1.0",
+            "tool": "predict_variant_effect",
+            "input_ref": {"sequence_id": "seq1"},
+            "prediction": {"score": 0.9},
+            "confidence_name": "score",
+            "confidence_value": 0.9,
+            "calibration_class": "likely_pathogenic",
+            "provenance": self._provenance(),
+            "policy": self.policy,
+        }
+        values.update(overrides)
+        return build_model_evidence(**values)  # type: ignore[arg-type]
+
+    @staticmethod
+    def _provenance() -> dict[str, object]:
+        return {
+            "backend": "fixture-backend",
+            "input_hash": "sha256:input",
+            "executed_at": "2026-07-13T12:00:00Z",
+        }
 
 
 if __name__ == "__main__":

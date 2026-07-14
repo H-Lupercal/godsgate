@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,16 @@ class ClaimTier(str, Enum):
     PREDICTED_HIGH = "predicted_high"
     PREDICTED_LOW = "predicted_low"
     HYPOTHESIS = "hypothesis"
+
+
+HYPOTHESIS_ONLY_TOOLS = frozenset(
+    {
+        "embed_protein_sequence",
+        "design_protein_backbone",
+        "design_protein_sequence",
+        "dock_ligand",
+    }
+)
 
 
 @dataclass
@@ -112,6 +123,9 @@ def gate_model_claim(
     warnings: list[str] = []
     normalized_class = str(calibration_class or "").strip()
 
+    if confidence_value is not None and not math.isfinite(confidence_value):
+        raise ValueError("model confidence must be finite")
+
     if normalized_class in policy.high_classes:
         return ClaimTier.PREDICTED_HIGH, blockers, warnings
     if normalized_class in policy.low_classes:
@@ -150,7 +164,9 @@ def build_model_evidence(
         calibration_class=calibration_class,
         policy=policy,
     )
-    return ModelEvidenceRecord(
+    if tool in HYPOTHESIS_ONLY_TOOLS:
+        tier = ClaimTier.HYPOTHESIS
+    record = ModelEvidenceRecord(
         model=model,
         model_version=model_version,
         tool=tool,
@@ -164,6 +180,24 @@ def build_model_evidence(
         warnings=warnings,
         blockers=blockers,
     )
+    validate_model_evidence(record)
+    return record
+
+
+def validate_model_evidence(record: ModelEvidenceRecord) -> None:
+    if not str(record.model).strip():
+        raise ValueError("model evidence requires a non-empty model")
+    if not str(record.tool).strip():
+        raise ValueError("model evidence requires a non-empty tool")
+    if record.claim_tier == ClaimTier.OBSERVED.value:
+        raise ValueError("model evidence cannot use the observed claim tier")
+    if record.claim_tier not in {tier.value for tier in ClaimTier}:
+        raise ValueError(f"unknown model evidence claim tier: {record.claim_tier}")
+    if record.confidence_value is not None and not math.isfinite(record.confidence_value):
+        raise ValueError("model confidence must be finite")
+    for key in ("backend", "input_hash", "executed_at"):
+        if not str(record.provenance.get(key) or "").strip():
+            raise ValueError(f"model evidence provenance requires {key}")
 
 
 def write_model_evidence_artifact(records: list[ModelEvidenceRecord], analysis_dir: str | Path) -> str:
