@@ -504,15 +504,11 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
         backend="boltz2",
         readiness_args=("boltz2",),
     )
-    chai1_readiness = _force_stub_blocker(
-        _client_readiness(
-            local_complex_client,
-            provider="local",
-            backend="chai1",
-            readiness_args=("chai1",),
-        ),
-        ModelBlocker.RESPONSE_SCHEMA_CHANGED,
-        "The Chai-1 invocation contract has not been implemented yet.",
+    chai1_readiness = _client_readiness(
+        local_complex_client,
+        provider="local",
+        backend="chai1",
+        readiness_args=("chai1",),
     )
     design_client = DesignModeClient(settings.design_mode)
     design_readiness = _force_stub_blocker(
