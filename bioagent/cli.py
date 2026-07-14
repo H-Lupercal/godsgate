@@ -8,6 +8,7 @@ from pathlib import Path
 
 from bioagent.app.main import main as serve_main
 from bioagent.config import Settings
+from bioagent.environment import EnvironmentFileError, load_environment_file
 from bioagent.controller import AutonomousBioPipeline
 from bioagent.debug_loop_report import load_loop_artifact, render_loop_report, summarize_loop_results
 from bioagent.export.repo_packager import package_repo_export
@@ -121,6 +122,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve_parser.add_argument("--port", type=int, default=8080)
     serve_parser.add_argument("--config", default="configs/system.toml")
     serve_parser.add_argument("--workflow", default="configs/hermes_research_paper_workflow.yaml")
+    _add_environment_arguments(serve_parser)
 
     serve_hermes_parser = subparsers.add_parser("serve-hermes", help="Start the Godsgate Hermes inference bridge.")
     serve_hermes_parser.add_argument("--host", default=None, help="Override host from [hermes].base_url.")
@@ -250,6 +252,12 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args(_normalize_argv(sys.argv[1:]))
+    env_file = getattr(args, "env_file", None)
+    if env_file:
+        try:
+            load_environment_file(env_file, allow_insecure=bool(getattr(args, "allow_insecure_env_file", False)))
+        except EnvironmentFileError as exc:
+            parser.error(str(exc))
 
     if args.command == "init":
         print(json.dumps(initialize_workspace(args.config, agent_name=args.agent, force=args.force), indent=2))
@@ -837,6 +845,20 @@ def _add_runtime_arguments(
     if include_workflow:
         parser.add_argument("--workflow", default=None, help="Override the workflow YAML path for the selected agent.")
     parser.add_argument("--galaxy-server", default=None, help="Override the Galaxy server profile to use for Galaxy-backed routing.")
+    _add_environment_arguments(parser)
+
+
+def _add_environment_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--env-file",
+        default=None,
+        help="Explicitly load allowlisted credentials/settings from a dotenv file before configuration.",
+    )
+    parser.add_argument(
+        "--allow-insecure-env-file",
+        action="store_true",
+        help="Allow an explicit environment file with group/world permissions.",
+    )
 
 
 def _add_paper_arguments(parser: argparse.ArgumentParser) -> None:

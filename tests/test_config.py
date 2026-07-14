@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
+import tempfile
 import tomllib
 import unittest
 from unittest.mock import patch
 
 from bioagent.config import DiamondSettings, RetrievalSettings, Settings
+from bioagent.environment import EnvironmentFileError, load_environment_file
 from bioagent.integrations.http_client import is_placeholder_email
 
 
@@ -53,6 +56,36 @@ class ConfigTests(unittest.TestCase):
     def test_placeholder_email_helper_is_available_to_config_consumers(self) -> None:
         self.assertTrue(is_placeholder_email("you@example.com"))
         self.assertFalse(is_placeholder_email("real.user@uni.edu"))
+
+    def test_explicit_environment_file_loads_only_names_and_ignores_blank_values(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            path = Path(tempdir) / "credentials.env"
+            path.write_text("GODSGATE_NGC_API_KEY='secret-value'\nGODSGATE_NCBI_API_KEY=   \n", encoding="utf-8")
+            path.chmod(0o600)
+            with patch.dict(os.environ, {}, clear=True):
+                loaded = load_environment_file(path)
+                self.assertEqual(loaded, ["GODSGATE_NGC_API_KEY"])
+                self.assertEqual(os.environ["GODSGATE_NGC_API_KEY"], "secret-value")
+                self.assertNotIn("GODSGATE_NCBI_API_KEY", os.environ)
+            self.assertNotIn("secret-value", repr(loaded))
+
+    def test_environment_file_rejects_unknown_shell_and_insecure_input(self) -> None:
+        cases = [
+            "UNRELATED_SECRET=value\n",
+            "export GODSGATE_NGC_API_KEY=value\n",
+            "GODSGATE_NGC_API_KEY=$(cat /tmp/key)\n",
+        ]
+        with tempfile.TemporaryDirectory() as tempdir:
+            path = Path(tempdir) / "credentials.env"
+            for content in cases:
+                path.write_text(content, encoding="utf-8")
+                path.chmod(0o600)
+                with self.assertRaises(EnvironmentFileError):
+                    load_environment_file(path)
+            path.write_text("GODSGATE_NGC_API_KEY=value\n", encoding="utf-8")
+            path.chmod(0o644)
+            with self.assertRaises(EnvironmentFileError):
+                load_environment_file(path)
 
 
 if __name__ == "__main__":
