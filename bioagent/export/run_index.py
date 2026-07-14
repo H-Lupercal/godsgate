@@ -17,6 +17,7 @@ KNOWN_ARTIFACTS: tuple[tuple[str, str, str], ...] = (
     ("execution_summary", "analysis/execution_summary.json", "analysis"),
     ("workflow_decisions", "analysis/workflow_decisions.json", "analysis"),
     ("pipeline_state", "analysis/pipeline_state.json", "analysis"),
+    ("model_evidence", "analysis/model_evidence.json", "analysis"),
     ("galaxy_jobs", "analysis/galaxy_jobs.json", "analysis"),
     ("verification_plan", "analysis/post_run_verification_plan.json", "quality"),
     ("validation_report", "quality_checks/final_validation_report.md", "quality"),
@@ -45,6 +46,7 @@ def build_run_index(run_dir: str | Path) -> dict:
     claims_payload = _read_json(root, root / "evidence" / "claims_matrix.json", warnings, default=[])
     references_payload = _read_json(root, root / "manuscript" / "references.json", warnings, default=[])
     galaxy_jobs_payload = _read_json(root, root / "analysis" / "galaxy_jobs.json", warnings, default=[])
+    model_evidence_payload = _read_json(root, root / "analysis" / "model_evidence.json", warnings, default=[])
 
     return {
         "run_dir": str(root),
@@ -65,6 +67,7 @@ def build_run_index(run_dir: str | Path) -> dict:
         "blockers": _blockers(execution_summary, verification_plan),
         "next_actions": _list_of_dicts(verification_plan.get("unblock_plan")),
         "galaxy_jobs": galaxy_jobs_payload if isinstance(galaxy_jobs_payload, list) else [],
+        "model_executions": _model_execution_summaries(model_evidence_payload),
         "warnings": warnings,
     }
 
@@ -127,6 +130,31 @@ def _count_records(payload: Any) -> int:
             if isinstance(value, list):
                 return len(value)
     return 0
+
+
+def _model_execution_summaries(payload: Any) -> list[dict[str, Any]]:
+    if not isinstance(payload, list):
+        return []
+    summaries: list[dict[str, Any]] = []
+    for item in payload:
+        record = _dict(item)
+        if not record:
+            continue
+        provenance = _dict(record.get("provenance"))
+        summaries.append(
+            {
+                "operation": str(record.get("tool") or ""),
+                "backend": str(provenance.get("backend") or ""),
+                "model": str(record.get("model") or ""),
+                "model_version": str(record.get("model_version") or ""),
+                "input_hash": str(provenance.get("input_hash") or ""),
+                "state": "succeeded",
+                "remote_data": bool(provenance.get("remote_data", False)),
+                "cached": bool(provenance.get("cached", False)),
+                "claim_tier": str(record.get("claim_tier") or ""),
+            }
+        )
+    return summaries
 
 
 def _facet_coverage(root: Path, sources_payload: Any, warnings: list[str]) -> dict[str, Any] | None:

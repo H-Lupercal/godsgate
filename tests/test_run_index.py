@@ -32,6 +32,18 @@ class RunIndexTests(unittest.TestCase):
             _write_json(run_dir / "evidence" / "facet_coverage.json", {"overall": "covered", "facets": {"mechanism": "covered"}})
             _write_json(run_dir / "quality_checks" / "submission_readiness.json", {"submission_ready": True})
             _write_json(run_dir / "analysis" / "post_run_verification_plan.json", {"current_status": "complete"})
+            _write_json(
+                run_dir / "analysis" / "model_evidence.json",
+                [
+                    {
+                        "tool": "predict_protein_structure",
+                        "model": "ESMFold",
+                        "model_version": "v1",
+                        "claim_tier": "predicted_high",
+                        "provenance": {"backend": "esmfold_local", "input_hash": "sha256:abc"},
+                    }
+                ],
+            )
 
             index = build_run_index(run_dir)
 
@@ -44,6 +56,20 @@ class RunIndexTests(unittest.TestCase):
             self.assertEqual(index["evidence"]["claims"], 1)
             self.assertEqual(index["evidence"]["citations"], 1)
             self.assertEqual(index["evidence"]["facet_coverage"]["overall"], "covered")
+            self.assertEqual(
+                index["model_executions"][0],
+                {
+                    "operation": "predict_protein_structure",
+                    "backend": "esmfold_local",
+                    "model": "ESMFold",
+                    "model_version": "v1",
+                    "input_hash": "sha256:abc",
+                    "state": "succeeded",
+                    "remote_data": False,
+                    "cached": False,
+                    "claim_tier": "predicted_high",
+                },
+            )
             self.assertEqual(index["warnings"], [])
 
     def test_blocked_run_uses_verification_plan_next_actions_and_blockers(self) -> None:

@@ -224,6 +224,8 @@ class AutonomousBioPipeline:
                 "license": self.settings.alphamissense.license,
                 "access_date": access_date,
                 "dataset_version": model_version,
+                "remote_data": False,
+                "cached": True,
             },
             policy=policy,
         )
@@ -244,6 +246,7 @@ class AutonomousBioPipeline:
             source_url=prediction.source_url,
             license_text="BioLib/DTU runner license acknowledged; see external-tool-sources snapshot",
             caveat="Topology is a model prediction, not a measured membrane experiment.",
+            remote_data=True,
         )
 
     def predict_signal_peptide(self, sequence: str, sequence_id: str = "query") -> dict[str, object]:
@@ -261,6 +264,7 @@ class AutonomousBioPipeline:
             source_url=prediction.source_url,
             license_text="BioLib/DTU runner license acknowledged; see external-tool-sources snapshot",
             caveat="Signal peptide status is predicted and should be validated experimentally.",
+            remote_data=True,
         )
 
     def predict_subcellular_localization(self, sequence: str, sequence_id: str = "query") -> dict[str, object]:
@@ -278,6 +282,7 @@ class AutonomousBioPipeline:
             source_url=prediction.source_url,
             license_text="BioLib/DTU runner license acknowledged; see external-tool-sources snapshot",
             caveat="Localization is predicted and should not be treated as observed compartment evidence.",
+            remote_data=True,
         )
 
     def predict_enzyme_function(self, sequence: str, sequence_id: str = "query") -> dict[str, object]:
@@ -318,11 +323,11 @@ class AutonomousBioPipeline:
         query_id: str = "complex",
     ) -> dict[str, object]:
         prediction = self.bionemo.predict_complex([dict(item) for item in components], predict_affinity=predict_affinity, query_id=query_id)
-        return self._complex_record(prediction, tool="predict_complex_affinity", license_text="NVIDIA BioNeMo NIM terms; see external-tool-sources snapshot")
+        return self._complex_record(prediction, tool="predict_complex_affinity", license_text="NVIDIA BioNeMo NIM terms; see external-tool-sources snapshot", remote_data=True)
 
     def predict_structure_nim(self, sequence: str, query_id: str = "query") -> dict[str, object]:
         prediction = self.bionemo.fold(sequence, query_id=query_id)
-        return self._structure_record(prediction, tool="predict_structure_nim", license_text="NVIDIA BioNeMo NIM terms; see external-tool-sources snapshot")
+        return self._structure_record(prediction, tool="predict_structure_nim", license_text="NVIDIA BioNeMo NIM terms; see external-tool-sources snapshot", remote_data=True)
 
     def score_genomic_variant(self, sequence: str, query_id: str = "variant") -> dict[str, object]:
         prediction = self.bionemo.score_genomic(sequence, query_id=query_id)
@@ -339,11 +344,19 @@ class AutonomousBioPipeline:
             source_url=prediction.source_url,
             license_text="NVIDIA BioNeMo NIM terms; see external-tool-sources snapshot",
             caveat="Genomic foundation-model score is hypothesis-tier unless separately calibrated.",
+            remote_data=True,
         )
 
     def predict_protein_structure(self, sequence: str, query_id: str = "query") -> dict[str, object]:
         prediction = self.structure_prediction.predict_structure(sequence, query_id=query_id)
-        return self._structure_record(prediction, tool="predict_protein_structure", license_text="Structure prediction backend license acknowledged; see external-tool-sources snapshot")
+        backend = self.structure_prediction._backend()
+        return self._structure_record(
+            prediction,
+            tool="predict_protein_structure",
+            license_text="Structure prediction backend license acknowledged; see external-tool-sources snapshot",
+            backend=backend,
+            remote_data=backend in {"biohub_structure", "openfold3_nim"},
+        )
 
     def fold_then_search(
         self,
@@ -377,11 +390,12 @@ class AutonomousBioPipeline:
             source_url=prediction.source_url,
             license_text="ESM/Biohub terms; see external-tool-sources snapshot",
             caveat="Embedding is a sequence representation, not a biological claim.",
+            remote_data=True,
         )
 
     def fetch_metagenomic_structure(self, identifier: str) -> dict[str, object]:
         prediction = self.esm_atlas.fetch_structure(identifier)
-        return self._structure_record(prediction, tool="fetch_metagenomic_structure", license_text="ESM Atlas terms; see external-tool-sources snapshot")
+        return self._structure_record(prediction, tool="fetch_metagenomic_structure", license_text="ESM Atlas terms; see external-tool-sources snapshot", remote_data=True)
 
     def predict_complex_local(
         self,
@@ -467,6 +481,8 @@ class AutonomousBioPipeline:
         license_text: str = "",
         caveat: str = "",
         backend: str = "",
+        remote_data: bool = False,
+        cached: bool = False,
     ) -> dict[str, object]:
         record = build_model_evidence(
             model=model,
@@ -487,12 +503,22 @@ class AutonomousBioPipeline:
                 "access_date": datetime.now(timezone.utc).date().isoformat(),
                 "dataset_version": model_version,
                 "caveat": caveat,
+                "remote_data": remote_data,
+                "cached": cached,
             },
             policy=policy,
         )
         return record.to_dict()
 
-    def _structure_record(self, prediction: PredictedStructure, *, tool: str, license_text: str) -> dict[str, object]:
+    def _structure_record(
+        self,
+        prediction: PredictedStructure,
+        *,
+        tool: str,
+        license_text: str,
+        backend: str = "",
+        remote_data: bool = False,
+    ) -> dict[str, object]:
         return self._model_record(
             model=prediction.model,
             model_version=prediction.model_version,
@@ -506,6 +532,8 @@ class AutonomousBioPipeline:
             source_url=prediction.source_url,
             license_text=license_text,
             caveat="Structure is predicted, not experimentally determined.",
+            backend=backend,
+            remote_data=remote_data,
         )
 
     def _complex_record(
@@ -515,6 +543,7 @@ class AutonomousBioPipeline:
         tool: str,
         license_text: str,
         caveat: str = "Predicted affinity/complex structure is not a therapeutic or binding-validation claim.",
+        remote_data: bool = False,
     ) -> dict[str, object]:
         return self._model_record(
             model=prediction.model,
@@ -529,6 +558,7 @@ class AutonomousBioPipeline:
             source_url=prediction.source_url,
             license_text=license_text,
             caveat=caveat,
+            remote_data=remote_data,
         )
 
     def _design_record(

@@ -81,6 +81,7 @@ def build_tool_registry(pipeline: "AutonomousBioPipeline") -> ToolRegistry:
             "provenance": {"type": "object"},
             "warnings": {"type": "array", "items": {"type": "string"}},
             "blockers": {"type": "array", "items": {"type": "string"}},
+            "function_hypothesis": {"type": "object"},
         },
     }
     registry.register(
