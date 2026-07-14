@@ -446,6 +446,11 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
         provider="biolib",
         backend="protein-features",
     )
+    localization_readiness = _coerce_readiness(
+        protein_features_client.localization_readiness(),
+        provider="biolib",
+        backend="deeploc-2.1",
+    )
     function_prediction_client = FunctionPredictionClient(settings.function_prediction)
     function_prediction_readiness = _client_readiness(
         function_prediction_client,
@@ -591,7 +596,9 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
             settings.protein_features.enabled, "SignalP 6.0 (BioLib)", protein_features_readiness
         ),
         "subcellular_localization": _model_capability(
-            settings.protein_features.enabled, "DeepLoc 2.1 (BioLib)", protein_features_readiness
+            settings.protein_features.enabled,
+            "DeepLoc 2.1 (BioLib)",
+            localization_readiness,
         ),
         "function_prediction_ec": _model_capability(
             settings.function_prediction.enabled, "CLEAN/DeepFRI", function_prediction_readiness
