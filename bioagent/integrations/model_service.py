@@ -47,6 +47,10 @@ class CapabilityReadiness:
     detail: str = ""
     provider: str = ""
     backend: str = ""
+    model: str = ""
+    remote_data: bool = False
+    license_required: bool = False
+    accelerator: str = "unspecified"
 
     @classmethod
     def configured_ready(

@@ -799,6 +799,14 @@ def _model_capability(
     payload = readiness.to_dict()
     payload["configured"] = bool(configured)
     payload["tool"] = tool
+    if not payload.get("model"):
+        payload["model"] = readiness.backend or tool
+    if readiness.provider in {"biohub", "nvidia", "biolib", "esm-atlas"}:
+        payload["remote_data"] = True
+        if payload.get("accelerator") == "unspecified":
+            payload["accelerator"] = "provider-managed"
+    elif payload.get("accelerator") == "unspecified":
+        payload["accelerator"] = "local"
     return payload
 
 
