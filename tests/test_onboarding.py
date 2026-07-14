@@ -388,12 +388,16 @@ class OnboardingTests(unittest.TestCase):
 
     def test_run_onboarding_masks_secret_values(self) -> None:
         secret = "sk-godsgate-test-token"
+        model_secret = "model-provider-secret"
         with tempfile.TemporaryDirectory() as tempdir, patch.dict(
             "os.environ",
             {
                 "GODSGATE_GALAXY_BASE_API_KEY": secret,
                 "GODSGATE_NCBI_API_KEY": "ncbi-secret-value",
                 "GODSGATE_OPENALEX_API_KEY": "openalex-secret-value",
+                "GODSGATE_NGC_API_KEY": model_secret,
+                "GODSGATE_BIOHUB_API_TOKEN": model_secret,
+                "GODSGATE_BIOLIB_TOKEN": model_secret,
             },
             clear=False,
         ):
@@ -408,12 +412,17 @@ class OnboardingTests(unittest.TestCase):
             self.assertNotIn(secret, serialized)
             self.assertNotIn("ncbi-secret-value", serialized)
             self.assertNotIn("openalex-secret-value", serialized)
+            self.assertNotIn(model_secret, serialized)
             self.assertNotIn(secret, config_text)
             self.assertNotIn("ncbi-secret-value", config_text)
             self.assertNotIn("openalex-secret-value", config_text)
+            self.assertNotIn(model_secret, config_text)
             self.assertEqual(report["secrets"]["GODSGATE_GALAXY_BASE_API_KEY"], "set")
             self.assertEqual(report["secrets"]["GODSGATE_NCBI_API_KEY"], "set")
             self.assertEqual(report["secrets"]["GODSGATE_OPENALEX_API_KEY"], "set")
+            self.assertEqual(report["secrets"]["GODSGATE_NGC_API_KEY"], "set")
+            self.assertEqual(report["secrets"]["GODSGATE_BIOHUB_API_TOKEN"], "set")
+            self.assertEqual(report["secrets"]["GODSGATE_BIOLIB_TOKEN"], "set")
 
     def test_onboard_and_doctor_onboarding_parser_flags(self) -> None:
         parser = build_parser()

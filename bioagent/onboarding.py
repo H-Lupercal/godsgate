@@ -348,8 +348,13 @@ def _secret_status() -> dict[str, str]:
     return {
         name: "set" if os.environ.get(name, "").strip() else "not set"
         for name in (
+            "GODSGATE_API_TOKEN",
+            "GODSGATE_BIOHUB_API_TOKEN",
+            "GODSGATE_BIOLIB_TOKEN",
             "GODSGATE_GALAXY_BASE_API_KEY",
+            "GODSGATE_HERMES_BRIDGE_TOKEN",
             "GODSGATE_NCBI_API_KEY",
+            "GODSGATE_NGC_API_KEY",
             "GODSGATE_OPENALEX_API_KEY",
         )
     }
@@ -363,6 +368,10 @@ def _write_non_secret_settings(config_file: Path, settings: Settings) -> None:
     serializable.retrieval.ncbi_api_key = ""
     serializable.retrieval.openalex_api_key = ""
     serializable.hermes.auth_token = ""
+    serializable.protein_features.biolib_token = ""
+    serializable.bionemo.api_key = ""
+    serializable.structure_prediction.forge_token = ""
+    serializable.esm.token = ""
     config_file.parent.mkdir(parents=True, exist_ok=True)
     config_file.write_text(settings_to_toml(serializable), encoding="utf-8")
 
