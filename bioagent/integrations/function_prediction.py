@@ -4,14 +4,16 @@ from dataclasses import dataclass
 import csv
 import io
 import json
-from pathlib import Path
-import subprocess
-import tempfile
 from typing import Any
 
 from bioagent.config import FunctionPredictionSettings
-from bioagent.integrations.local_models import LocalModelUnavailableError, gpu_available, paths_present
-from bioagent.integrations.model_service import ModelServiceNotFoundError, ModelServiceRequestError
+from bioagent.integrations.deepfri_local import DeepFriLocalRunner
+from bioagent.integrations.local_models import LocalModelUnavailableError
+from bioagent.integrations.model_service import (
+    ModelBlocker,
+    ModelServiceNotFoundError,
+    ModelServiceRequestError,
+)
 from bioagent.models import EnzymeFunctionPrediction
 from bioagent.utils import normalize_sequence
 
@@ -19,6 +21,7 @@ from bioagent.utils import normalize_sequence
 @dataclass
 class FunctionPredictionClient:
     settings: FunctionPredictionSettings
+    deepfri_runner: DeepFriLocalRunner | None = None
 
     def available(self) -> bool:
         ready, _ = self.readiness()
@@ -31,28 +34,23 @@ class FunctionPredictionClient:
             return False, "function_model_license_not_accepted"
         backend = self._backend()
         if backend == "clean":
-            if not paths_present(self.settings.clean_repo_path):
-                return False, "function_backend_not_installed"
-            if not paths_present(self.settings.clean_weights_path):
-                return False, "function_model_weights_missing"
+            return False, ModelBlocker.UNSUPPORTED_MODEL_VERSION.value
         elif backend == "deepfri":
-            if not paths_present(self.settings.deepfri_model_dir):
-                return False, "function_model_weights_missing"
+            return (self.deepfri_runner or DeepFriLocalRunner(self.settings)).readiness()
         else:
             return False, "function_backend_not_installed"
-        if self.settings.needs_gpu and not gpu_available():
-            return False, "gpu_unavailable"
-        return True, None
 
     def predict_function(self, sequence: str, sequence_id: str = "query") -> EnzymeFunctionPrediction:
         normalized = _validate_protein_sequence(sequence)
         self._ensure()
-        output = self._run_backend(normalized, sequence_id)
-        prediction = parse_function_prediction_output(
-            output,
-            sequence_id=sequence_id,
-            model="DeepFRI" if self._backend() == "deepfri" else "CLEAN",
-            max_predictions=self.settings.max_ec_predictions,
+        if self._backend() != "deepfri":
+            raise LocalModelUnavailableError(
+                "CLEAN distance output cannot be represented as a higher-is-better "
+                "Godsgate confidence without changing the evidence schema.",
+                blocker=ModelBlocker.UNSUPPORTED_MODEL_VERSION.value,
+            )
+        prediction = (self.deepfri_runner or DeepFriLocalRunner(self.settings)).predict(
+            normalized, sequence_id
         )
         if prediction.top_score is None:
             raise ModelServiceNotFoundError("Function predictor returned no scored EC/GO prediction.")
@@ -68,38 +66,12 @@ class FunctionPredictionClient:
             "function_backend_not_installed": "Function prediction backend repository/module is not installed or configured.",
             "function_model_weights_missing": "Function prediction weights/model files are missing.",
             "gpu_unavailable": "Function prediction backend requires a GPU, but none was detected.",
+            "unsupported_model_version": "The selected function backend's score semantics are not supported by the current evidence schema.",
         }.get(str(blocker), "Function prediction is unavailable.")
         raise LocalModelUnavailableError(message, blocker=str(blocker or "function_backend_not_installed"))
 
     def _backend(self) -> str:
         return str(self.settings.backend or "clean").strip().lower()
-
-    def _run_backend(self, sequence: str, sequence_id: str) -> str:
-        backend = self._backend()
-        with tempfile.TemporaryDirectory(prefix="bioagent-function-prediction-") as tempdir:
-            fasta = Path(tempdir) / "query.fasta"
-            fasta.write_text(f">{sequence_id}\n{sequence}\n", encoding="utf-8")
-            if backend == "clean":
-                repo = Path(self.settings.clean_repo_path)
-                command = ["python3", str(repo / "predict.py"), "--fasta", str(fasta), "--weights", self.settings.clean_weights_path]
-            elif backend == "deepfri":
-                command = ["python3", "-m", "deepfri", "--fasta", str(fasta), "--model-dir", self.settings.deepfri_model_dir]
-            else:
-                raise LocalModelUnavailableError(f"Unsupported function backend '{backend}'.", blocker="function_backend_not_installed")
-            try:
-                result = subprocess.run(
-                    command,
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                    timeout=self.settings.timeout_seconds,
-                )
-            except FileNotFoundError as exc:
-                raise LocalModelUnavailableError("Function prediction backend command is not installed.", blocker="function_backend_not_installed") from exc
-            except subprocess.SubprocessError as exc:
-                raise ModelServiceRequestError(f"Function prediction backend failed: {exc}") from exc
-            return result.stdout
-
 
 def parse_function_prediction_output(
     text: str,

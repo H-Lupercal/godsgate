@@ -303,7 +303,10 @@ class FunctionPredictionSettings:
     backend: str = "clean"
     clean_repo_path: str = ""
     clean_weights_path: str = ""
+    deepfri_repo_path: str = ""
     deepfri_model_dir: str = ""
+    deepfri_model_config: str = ""
+    deepfri_ontology: str = "ec"
     license_accepted: bool = False
     max_ec_predictions: int = 5
     confidence_threshold: float = 0.5
