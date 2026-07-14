@@ -443,7 +443,9 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
         backend="bionemo-nim",
     )
     structure_prediction_client = StructurePredictionClient(settings.structure_prediction, bionemo=bionemo_client)
-    structure_backend = str(settings.structure_prediction.backend or "structure-prediction")
+    structure_backend = str(
+        settings.structure_prediction.backend or "structure-prediction"
+    ).strip().lower()
     structure_provider = (
         "biohub"
         if structure_backend == "esmfold_forge"
@@ -767,12 +769,17 @@ def _model_capability(
     readiness: CapabilityReadiness,
 ) -> dict[str, object]:
     if not configured:
+        disabled_blocker = (
+            ModelBlocker.UNSAFE_DESIGN_MODE_DISABLED.value
+            if readiness.blocker == ModelBlocker.UNSAFE_DESIGN_MODE_DISABLED.value
+            else ModelBlocker.DISABLED.value
+        )
         readiness = replace(
             readiness,
             state=ModelLifecycleState.DISABLED,
             ready_local=False,
             live_verified=False,
-            blocker=readiness.blocker or ModelBlocker.DISABLED.value,
+            blocker=disabled_blocker,
         )
     payload = readiness.to_dict()
     payload["configured"] = bool(configured)

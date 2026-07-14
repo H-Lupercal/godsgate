@@ -54,7 +54,10 @@ def test_cache_digest_changes_with_reuse_sensitive_input(field: str, value: obje
     "key",
     [
         _key(model_version=""),
+        _key(model_version="unknown"),
         _key(asset_versions={"weights": ""}),
+        _key(asset_versions={"weights": "unknown"}),
+        _key(asset_versions={"weights": None}),  # type: ignore[dict-item]
     ],
 )
 def test_unknown_model_or_asset_version_prevents_reuse(key: ModelCacheKey) -> None:
@@ -92,4 +95,3 @@ def test_cached_artifacts_reject_path_traversal(tmp_path: Path) -> None:
         {str(outside): hashlib.sha256(outside.read_bytes()).hexdigest()},
         cache_root=cache_root,
     )
-

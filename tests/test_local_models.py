@@ -68,6 +68,27 @@ class AcceleratorStatusTests(unittest.TestCase):
         self.assertEqual(status.free_memory_mb, 6)
         self.assertEqual(status.total_memory_mb, 12)
 
+    def test_torch_cuda_remains_available_when_memory_probe_fails(self) -> None:
+        def unavailable_memory(index: int) -> tuple[int, int]:
+            raise RuntimeError(f"memory unavailable for device {index}")
+
+        cuda = SimpleNamespace(
+            is_available=lambda: True,
+            device_count=lambda: 1,
+            get_device_name=lambda index: "GPU A",
+            mem_get_info=unavailable_memory,
+        )
+        with (
+            patch.dict(sys.modules, {"torch": SimpleNamespace(cuda=cuda)}),
+            patch("bioagent.integrations.local_models.shutil.which", return_value=None),
+        ):
+            status = accelerator_status()
+
+        self.assertTrue(status.available)
+        self.assertEqual(status.devices, ("GPU A",))
+        self.assertIsNone(status.free_memory_mb)
+        self.assertIsNone(status.total_memory_mb)
+
     def test_nvidia_smi_reports_device_names_and_memory(self) -> None:
         torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False))
         completed = CompletedProcess(

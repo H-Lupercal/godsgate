@@ -21,9 +21,9 @@ class ModelCacheKey:
         if (
             not str(self.backend).strip()
             or not str(self.model).strip()
-            or not str(self.model_version).strip()
+            or not _known_version(self.model_version)
             or not str(self.input_hash).strip()
-            or any(not str(value).strip() for value in self.asset_versions.values())
+            or any(not _known_version(value) for value in self.asset_versions.values())
         ):
             raise ValueError("model and asset versions are required for cache reuse")
         payload = {
@@ -41,6 +41,13 @@ class ModelCacheKey:
             allow_nan=False,
         ).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
+
+
+def _known_version(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    normalized = value.strip().lower()
+    return bool(normalized and normalized not in {"none", "unknown", "unversioned"})
 
 
 def validate_cached_artifacts(

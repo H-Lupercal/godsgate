@@ -51,9 +51,12 @@ def _torch_accelerator_status() -> AcceleratorStatus | None:
         memory: list[tuple[int, int]] = []
         mem_get_info = getattr(torch.cuda, "mem_get_info", None)
         if callable(mem_get_info):
-            for index in range(count):
-                free_bytes, total_bytes = mem_get_info(index)
-                memory.append((int(free_bytes) // 1024**2, int(total_bytes) // 1024**2))
+            try:
+                for index in range(count):
+                    free_bytes, total_bytes = mem_get_info(index)
+                    memory.append((int(free_bytes) // 1024**2, int(total_bytes) // 1024**2))
+            except Exception:
+                memory = []
         if memory:
             free_mb, total_mb = max(memory, key=lambda item: item[0])
         else:

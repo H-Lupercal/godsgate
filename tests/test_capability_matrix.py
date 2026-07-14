@@ -69,6 +69,26 @@ class CapabilityMatrixTests(unittest.TestCase):
         self.assertEqual(row["state"], "blocked")
         self.assertEqual(row["blocker"], "response_schema_changed")
 
+    def test_stub_detection_normalizes_structure_backend_name(self) -> None:
+        settings = Settings()
+        settings.structure_prediction.enabled = True
+        settings.structure_prediction.backend = " ESMFOLD_FORGE "
+
+        with patch(
+            "bioagent.integrations.structure_prediction.StructurePredictionClient.readiness",
+            return_value=(True, None),
+        ), patch(
+            "bioagent.agent.hermes_inference.HermesInferenceClient.readiness_probe",
+            return_value={"ok": False},
+        ):
+            status = build_capability_status(settings)
+
+        row = status["structure_prediction"]
+        self.assertFalse(row["ready"])
+        self.assertEqual(row["provider"], "biohub")
+        self.assertEqual(row["backend"], "esmfold_forge")
+        self.assertEqual(row["blocker"], "response_schema_changed")
+
     def test_disabled_adapter_cannot_report_ready_even_if_client_does(self) -> None:
         settings = Settings()
         settings.bionemo.enabled = False
@@ -88,6 +108,21 @@ class CapabilityMatrixTests(unittest.TestCase):
         row = status["complex_affinity_boltz2_nim"]
         self.assertFalse(row["ready"])
         self.assertFalse(row["ready_local"])
+        self.assertEqual(row["state"], "disabled")
+        self.assertEqual(row["blocker"], "disabled")
+
+    def test_disabled_alphamissense_reports_disabled_before_missing_database(self) -> None:
+        settings = Settings()
+        settings.alphamissense.enabled = False
+
+        with patch(
+            "bioagent.agent.hermes_inference.HermesInferenceClient.readiness_probe",
+            return_value={"ok": False},
+        ):
+            status = build_capability_status(settings)
+
+        row = status["variant_effect_missense"]
+        self.assertFalse(row["ready"])
         self.assertEqual(row["state"], "disabled")
         self.assertEqual(row["blocker"], "disabled")
 
