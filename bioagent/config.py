@@ -333,6 +333,8 @@ class StructurePredictionSettings:
     esmfold_weights_dir: str = ""
     colabfold_bin: str = "colabfold_batch"
     colabfold_msa: str = ""
+    colabfold_model_type: str = "alphafold2_ptm"
+    colabfold_msa_mode: str = "single_sequence"
     license_accepted: bool = False
     needs_gpu: bool = True
     predict_only_on_afdb_miss: bool = True

@@ -209,6 +209,9 @@ biohub_model = "esmfold2-fast-2026-05"
 esmfold_weights_dir = ""
 colabfold_bin = "colabfold_batch"
 colabfold_msa = ""
+colabfold_model_type = "alphafold2_ptm"
+# single_sequence is fully local; other MSA modes require a separately verified MSA setup.
+colabfold_msa_mode = "single_sequence"
 license_accepted = false
 needs_gpu = true
 predict_only_on_afdb_miss = true
