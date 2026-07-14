@@ -145,16 +145,18 @@ cache_dir = "data/cache/alphafold"
 
 [alphamissense]
 enabled = true
-# Download AlphaMissense amino-acid substitution predictions (CC-BY 4.0) from
+# Download AlphaMissense amino-acid substitution predictions from
 # gs://dm_alphamissense/AlphaMissense_aa_substitutions.tsv.gz, decompress to an
 # uncompressed TSV, and point predictions_path at it. Empty means variant-effect
-# lookup is BLOCKED, never fabricated. See docs/external-tool-sources.md.
+# lookup is BLOCKED, never fabricated. The distributed file currently embeds a
+# CC-BY-NC-SA-4.0 notice; see docs/external-tool-sources.md for the upstream
+# license discrepancy.
 predictions_path = ""
 # index_path defaults to predictions_path + ".uindex.json" and is built on first use.
 index_path = ""
 dataset_version = ""
 source_url = "https://console.cloud.google.com/storage/browser/dm_alphamissense"
-license = "CC-BY-4.0"
+license = "CC-BY-NC-SA-4.0"
 likely_benign_max = 0.34
 likely_pathogenic_min = 0.564
 timeout_seconds = 30

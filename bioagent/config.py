@@ -278,7 +278,7 @@ class AlphaMissenseSettings:
     index_path: str = ""
     dataset_version: str = ""
     source_url: str = "https://console.cloud.google.com/storage/browser/dm_alphamissense"
-    license: str = "CC-BY-4.0"
+    license: str = "CC-BY-NC-SA-4.0"
     likely_benign_max: float = 0.34
     likely_pathogenic_min: float = 0.564
     timeout_seconds: int = 30

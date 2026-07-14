@@ -11,6 +11,7 @@ from unittest.mock import patch
 from bioagent.cli import main
 from bioagent.config import Settings
 from bioagent.galaxy_capabilities.matrix import build_capability_matrix
+from bioagent.integrations.alphamissense import AlphaMissenseClient
 from bioagent.integrations.model_service import CapabilityReadiness, ModelBlocker
 from bioagent.onboarding import doctor_report
 from bioagent.research.execution import build_capability_status
@@ -21,6 +22,31 @@ BAKTA_ID = "toolshed.g2.bx.psu.edu/repos/iuc/bakta/bakta/1.9.4+galaxy0"
 
 
 class CapabilityMatrixTests(unittest.TestCase):
+    def test_alphamissense_capability_includes_bounded_dataset_status(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            predictions = Path(tempdir) / "alphamissense.tsv"
+            predictions.write_text(
+                "uniprot_id\tprotein_variant\tam_pathogenicity\tam_class\n"
+                "P00000\tV2L\t0.2\tlikely_benign\n",
+                encoding="utf-8",
+            )
+            settings = Settings()
+            settings.alphamissense.predictions_path = str(predictions)
+            settings.alphamissense.dataset_version = "fixture-v1"
+            AlphaMissenseClient(settings.alphamissense).build_index()
+
+            with patch(
+                "bioagent.agent.hermes_inference.HermesInferenceClient.readiness_probe",
+                return_value={"ok": False},
+            ):
+                status = build_capability_status(settings)
+
+        row = status["variant_effect_missense"]
+        self.assertTrue(row["ready"])
+        self.assertTrue(row["dataset_status"]["schema_valid"])
+        self.assertTrue(row["dataset_status"]["index_valid"])
+        self.assertEqual(row["dataset_status"]["dataset_version"], "fixture-v1")
+
     def test_ai_capabilities_serialize_typed_readiness(self) -> None:
         settings = Settings()
         settings.bionemo.enabled = True
@@ -321,6 +347,9 @@ class CapabilityMatrixTests(unittest.TestCase):
         self.assertEqual(row["category"], "local")
         self.assertEqual(row["runnable"], "yes")
         self.assertIsNone(row["blocker"])
+        self.assertEqual(row["dataset_status"]["configured_path"], str(fixture))
+        self.assertTrue(row["dataset_status"]["schema_valid"])
+        self.assertFalse(row["dataset_status"]["index_valid"])
 
 
 class _FakeGalaxyClient:

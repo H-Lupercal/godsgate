@@ -138,6 +138,7 @@ def _local_rows(status: dict[str, object]) -> list[dict[str, object]]:
                 "state": "local_ready" if ready else "local_unavailable",
                 "runnable": "yes" if ready else "no",
                 "blocker": None if ready else str(item.get("blocker") or "local_capability_unavailable"),
+                **({"dataset_status": item["dataset_status"]} if "dataset_status" in item else {}),
             }
         )
     return rows

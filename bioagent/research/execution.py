@@ -415,15 +415,31 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
     galaxy_blocker = next((str(dict(payload).get("blocker")) for payload in galaxy_server_statuses.values() if dict(payload).get("blocker")), None)
     galaxy_detail = next((str(dict(payload).get("detail")) for payload in galaxy_server_statuses.values() if dict(payload).get("detail")), "")
     alphamissense_client = AlphaMissenseClient(settings.alphamissense)
-    alphamissense_ready = bool(settings.alphamissense.enabled and alphamissense_client.available())
-    alphamissense_readiness = _coerce_readiness(
-        (
-            alphamissense_ready,
-            None if alphamissense_ready else "alphamissense_predictions_missing",
-        ),
-        provider="local",
-        backend="alphamissense-dataset",
+    alphamissense_status = alphamissense_client.status()
+    alphamissense_ready = bool(
+        settings.alphamissense.enabled
+        and alphamissense_status.get("schema_valid")
     )
+    if alphamissense_ready:
+        alphamissense_readiness = CapabilityReadiness.configured_ready(
+            provider="local",
+            backend="alphamissense-dataset",
+        )
+    else:
+        blocker = (
+            ModelBlocker.DATABASE_MISSING
+            if not alphamissense_status.get("exists")
+            else ModelBlocker.OUTPUT_INVALID
+        )
+        detail = str(alphamissense_status.get("detail") or "")
+        if not detail and alphamissense_status.get("schema_valid") and not alphamissense_status.get("index_valid"):
+            detail = "Build or rebuild the versioned AlphaMissense index before use."
+        alphamissense_readiness = CapabilityReadiness.blocked(
+            blocker,
+            detail=detail or "Configure a valid uncompressed AlphaMissense dataset and index.",
+            provider="local",
+            backend="alphamissense-dataset",
+        )
     protein_features_client = ProteinFeatureClient(settings.protein_features)
     protein_features_readiness = _client_readiness(
         protein_features_client,
@@ -569,9 +585,12 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
             "ready": bool(settings.alphafold.enabled),
             "tool": "AlphaFold DB API",
         },
-        "variant_effect_missense": _model_capability(
-            settings.alphamissense.enabled, "AlphaMissense (precomputed)", alphamissense_readiness
-        ),
+        "variant_effect_missense": {
+            **_model_capability(
+                settings.alphamissense.enabled, "AlphaMissense (precomputed)", alphamissense_readiness
+            ),
+            "dataset_status": alphamissense_status,
+        },
         "protein_topology": _model_capability(
             settings.protein_features.enabled, "DeepTMHMM (BioLib)", protein_features_readiness
         ),
