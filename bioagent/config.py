@@ -392,6 +392,7 @@ class AlphaFold3Settings:
     non_commercial_ack: bool = False
     databases_dir: str = ""
     run_bin: str = "run_alphafold"
+    model_seeds: list[int] = field(default_factory=lambda: [1])
     needs_gpu: bool = True
     timeout_seconds: int = 7200
 

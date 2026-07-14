@@ -260,6 +260,7 @@ weights_terms_accepted = false
 non_commercial_ack = false
 databases_dir = ""
 run_bin = "run_alphafold"
+model_seeds = [1]
 needs_gpu = true
 timeout_seconds = 7200
 
