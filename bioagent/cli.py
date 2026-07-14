@@ -141,6 +141,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Run live NCBI remote BLAST probes for configured nt/nr databases.",
     )
+    doctor_parser.add_argument(
+        "--live-models",
+        action="store_true",
+        help="Report safe hosted-model probe support without submitting biological workloads.",
+    )
 
     onboard_parser = subparsers.add_parser("onboard", help="Run the first-clone onboarding wizard.")
     _add_runtime_arguments(onboard_parser, include_agent=False)
@@ -279,7 +284,17 @@ def main() -> None:
                 )
             )
             return
-        print(json.dumps(doctor_report(args.config, workflow_path=args.workflow, deep_blast=bool(args.deep_blast)), indent=2))
+        print(
+            json.dumps(
+                doctor_report(
+                    args.config,
+                    workflow_path=args.workflow,
+                    deep_blast=bool(args.deep_blast),
+                    live_models=bool(args.live_models),
+                ),
+                indent=2,
+            )
+        )
         return
 
     if args.command == "onboard":

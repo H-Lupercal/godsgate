@@ -36,6 +36,7 @@ class ModelBlocker(str, Enum):
     OUTPUT_MISSING = "output_missing"
     OUTPUT_INVALID = "output_invalid"
     UNSAFE_DESIGN_MODE_DISABLED = "unsafe_design_mode_disabled"
+    LIVE_PROBE_UNSUPPORTED = "live_probe_unsupported"
 
 
 @dataclass(frozen=True)

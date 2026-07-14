@@ -80,7 +80,13 @@ def quickstart_guide(config_path: str | Path, agent_name: str = "hermes") -> dic
     }
 
 
-def doctor_report(config_path: str | Path, workflow_path: str | Path | None = None, *, deep_blast: bool = False) -> dict[str, object]:
+def doctor_report(
+    config_path: str | Path,
+    workflow_path: str | Path | None = None,
+    *,
+    deep_blast: bool = False,
+    live_models: bool = False,
+) -> dict[str, object]:
     config_file = Path(config_path)
     settings = Settings.load(config_file) if config_file.exists() else Settings()
     selected_workflow = Path(workflow_path) if workflow_path else Path(settings.pipeline.workflow_root) / f"{settings.pipeline.default_agent}_workflow.yaml"
@@ -88,14 +94,40 @@ def doctor_report(config_path: str | Path, workflow_path: str | Path | None = No
     workflow = validate_workflow(selected_workflow)
     connectors = check_database_connectors(settings)
     capability_matrix = build_capability_matrix(settings)
+    ai_models = build_capability_status(settings)
     return {
         "config_path": str(config_file),
         "workflow_path": str(selected_workflow),
         "environment": environment,
         "connectors": connectors,
         "capability_matrix": capability_matrix,
+        "ai_models": ai_models,
+        "live_model_probes": _live_model_probe_report(ai_models) if live_models else {},
         "workflow": workflow,
     }
+
+
+def _live_model_probe_report(status: dict[str, object]) -> dict[str, dict[str, object]]:
+    """Describe safe live-probe support without submitting biological inputs."""
+
+    report: dict[str, dict[str, object]] = {}
+    for operation, raw in status.items():
+        row = dict(raw or {}) if isinstance(raw, dict) else {}
+        if not row.get("remote_data"):
+            continue
+        if not row.get("configured") or not row.get("ready_local"):
+            report[operation] = {
+                "live_verified": False,
+                "blocker": row.get("blocker") or "disabled",
+                "detail": row.get("detail") or "Configure the backend before requesting a live probe.",
+            }
+            continue
+        report[operation] = {
+            "live_verified": False,
+            "blocker": "live_probe_unsupported",
+            "detail": "No provider-documented zero-workload probe is configured; no biological input was submitted.",
+        }
+    return report
 
 
 def run_onboarding(

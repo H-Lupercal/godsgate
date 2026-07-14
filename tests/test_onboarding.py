@@ -107,6 +107,22 @@ class OnboardingTests(unittest.TestCase):
         self.assertEqual(checks["blast.remote.nr"]["status"], "ok")
         self.assertEqual(checks["blast.remote.nt"]["metadata"]["probe_status"], "ok")
 
+    def test_doctor_live_models_never_submits_a_biological_workload(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args(["doctor", "--live-models"])
+        self.assertTrue(args.live_models)
+
+        with tempfile.TemporaryDirectory() as tempdir:
+            config_path = Path(tempdir) / "system.toml"
+            initialize_workspace(config_path)
+            report = doctor_report(config_path, live_models=True)
+
+        self.assertIn("ai_models", report)
+        probes = report["live_model_probes"]
+        self.assertIn("protein_embeddings_esm", probes)
+        self.assertFalse(probes["protein_embeddings_esm"]["live_verified"])
+        self.assertIn(probes["protein_embeddings_esm"]["blocker"], {"disabled", "credential_missing"})
+
     def test_default_doctor_does_not_run_live_remote_blast_probe(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
             config_path = Path(tempdir) / "configs" / "system.toml"
