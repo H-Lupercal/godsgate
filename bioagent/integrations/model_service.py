@@ -140,11 +140,25 @@ def auth_blocker(status: int | None) -> str:
 
 
 _HISTORICAL_BLOCKERS: dict[str, str] = {
+    "af3_terms_not_accepted": ModelBlocker.LICENSE_NOT_ACCEPTED.value,
+    "alphamissense_predictions_missing": ModelBlocker.DATABASE_MISSING.value,
     "auth_required": ModelBlocker.CREDENTIAL_MISSING.value,
     "auth_required_401": ModelBlocker.CREDENTIAL_REJECTED.value,
     "auth_required_403": ModelBlocker.CREDENTIAL_REJECTED.value,
+    "backend_not_installed": ModelBlocker.BINARY_MISSING.value,
+    "biolib_license_not_accepted": ModelBlocker.LICENSE_NOT_ACCEPTED.value,
+    "biosecurity_ack_required": ModelBlocker.UNSAFE_DESIGN_MODE_DISABLED.value,
+    "design_mode_disabled": ModelBlocker.UNSAFE_DESIGN_MODE_DISABLED.value,
+    "esmatlas_unavailable": ModelBlocker.PROVIDER_UNAVAILABLE.value,
+    "esm_not_installed": ModelBlocker.SDK_MISSING.value,
+    "function_backend_not_installed": ModelBlocker.REPOSITORY_MISSING.value,
+    "function_model_license_not_accepted": ModelBlocker.LICENSE_NOT_ACCEPTED.value,
+    "function_model_weights_missing": ModelBlocker.WEIGHTS_MISSING.value,
+    "off_mission_track_only": ModelBlocker.DISABLED.value,
+    "pybiolib_not_installed": ModelBlocker.SDK_MISSING.value,
     "service_unconfigured": ModelBlocker.PROVIDER_UNAVAILABLE.value,
     "service_unreachable": ModelBlocker.PROVIDER_UNAVAILABLE.value,
+    "unsupported_backend": ModelBlocker.UNSUPPORTED_MODEL_VERSION.value,
 }
 
 

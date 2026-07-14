@@ -60,15 +60,15 @@ class AiModelToolsExecutionTests(unittest.TestCase):
         with patch("bioagent.agent.hermes_inference.HermesInferenceClient.readiness_probe", return_value={"ok": False}):
             status = build_capability_status(Settings())
 
-        self.assertEqual(status["protein_topology"]["blocker"], "biolib_license_not_accepted")
-        self.assertEqual(status["function_prediction_ec"]["blocker"], "function_model_license_not_accepted")
+        self.assertEqual(status["protein_topology"]["blocker"], "license_not_accepted")
+        self.assertEqual(status["function_prediction_ec"]["blocker"], "license_not_accepted")
         self.assertEqual(status["complex_affinity_boltz2_nim"]["blocker"], "disabled")
         self.assertEqual(status["structure_prediction"]["blocker"], "disabled")
         self.assertEqual(status["protein_embeddings_esm"]["blocker"], "disabled")
         self.assertEqual(status["complex_prediction_boltz2_local"]["blocker"], "disabled")
-        self.assertEqual(status["protein_design_rfdiffusion"]["blocker"], "design_mode_disabled")
+        self.assertEqual(status["protein_design_rfdiffusion"]["blocker"], "unsafe_design_mode_disabled")
         self.assertEqual(status["complex_prediction_alphafold3"]["blocker"], "disabled")
-        self.assertEqual(status["pathology_imaging_gigatime"]["blocker"], "off_mission_track_only")
+        self.assertEqual(status["pathology_imaging_gigatime"]["blocker"], "disabled")
 
     def test_controller_wraps_mocked_prediction_as_model_evidence(self) -> None:
         pipeline = AutonomousBioPipeline(Settings())

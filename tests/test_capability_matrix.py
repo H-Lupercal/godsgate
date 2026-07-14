@@ -11,7 +11,9 @@ from unittest.mock import patch
 from bioagent.cli import main
 from bioagent.config import Settings
 from bioagent.galaxy_capabilities.matrix import build_capability_matrix
+from bioagent.integrations.model_service import CapabilityReadiness, ModelBlocker
 from bioagent.onboarding import doctor_report
+from bioagent.research.execution import build_capability_status
 
 
 DESEQ2_ID = "toolshed.g2.bx.psu.edu/repos/iuc/deseq2/deseq2/2.11.40.8"
@@ -19,6 +21,122 @@ BAKTA_ID = "toolshed.g2.bx.psu.edu/repos/iuc/bakta/bakta/1.9.4+galaxy0"
 
 
 class CapabilityMatrixTests(unittest.TestCase):
+    def test_ai_capabilities_serialize_typed_readiness(self) -> None:
+        settings = Settings()
+        settings.bionemo.enabled = True
+        settings.bionemo.api_key = "configured-token"
+
+        with patch(
+            "bioagent.integrations.bionemo_nim.BioNeMoClient.readiness",
+            return_value=CapabilityReadiness.configured_ready(
+                provider="nvidia",
+                backend="bionemo-nim",
+            ),
+        ), patch(
+            "bioagent.agent.hermes_inference.HermesInferenceClient.readiness_probe",
+            return_value={"ok": False},
+        ):
+            status = build_capability_status(settings)
+
+        row = status["complex_affinity_boltz2_nim"]
+        self.assertTrue(row["configured"])
+        self.assertTrue(row["ready"])
+        self.assertTrue(row["ready_local"])
+        self.assertFalse(row["live_verified"])
+        self.assertEqual(row["state"], "ready")
+        self.assertIsNone(row["blocker"])
+        self.assertEqual(row["provider"], "nvidia")
+        self.assertEqual(row["backend"], "bionemo-nim")
+
+    def test_known_stub_cannot_report_ready_from_legacy_tuple(self) -> None:
+        settings = Settings()
+        settings.esm.enabled = True
+        settings.esm.token = "configured-token"
+
+        with patch(
+            "bioagent.integrations.esm_embeddings.EsmClient.readiness",
+            return_value=(True, None),
+        ), patch(
+            "bioagent.agent.hermes_inference.HermesInferenceClient.readiness_probe",
+            return_value={"ok": False},
+        ):
+            status = build_capability_status(settings)
+
+        row = status["protein_embeddings_esm"]
+        self.assertFalse(row["ready"])
+        self.assertFalse(row["ready_local"])
+        self.assertFalse(row["live_verified"])
+        self.assertEqual(row["state"], "blocked")
+        self.assertEqual(row["blocker"], "response_schema_changed")
+
+    def test_disabled_adapter_cannot_report_ready_even_if_client_does(self) -> None:
+        settings = Settings()
+        settings.bionemo.enabled = False
+
+        with patch(
+            "bioagent.integrations.bionemo_nim.BioNeMoClient.readiness",
+            return_value=CapabilityReadiness.configured_ready(
+                provider="nvidia",
+                backend="bionemo-nim",
+            ),
+        ), patch(
+            "bioagent.agent.hermes_inference.HermesInferenceClient.readiness_probe",
+            return_value={"ok": False},
+        ):
+            status = build_capability_status(settings)
+
+        row = status["complex_affinity_boltz2_nim"]
+        self.assertFalse(row["ready"])
+        self.assertFalse(row["ready_local"])
+        self.assertEqual(row["state"], "disabled")
+        self.assertEqual(row["blocker"], "disabled")
+
+    def test_default_ai_blockers_use_only_stable_vocabulary(self) -> None:
+        with patch(
+            "bioagent.agent.hermes_inference.HermesInferenceClient.readiness_probe",
+            return_value={"ok": False},
+        ):
+            status = build_capability_status(Settings())
+
+        ai_rows = (
+            "variant_effect_missense",
+            "protein_topology",
+            "signal_peptide",
+            "subcellular_localization",
+            "function_prediction_ec",
+            "complex_affinity_boltz2_nim",
+            "structure_prediction_openfold3_nim",
+            "genomic_scoring_evo2_nim",
+            "structure_prediction",
+            "protein_embeddings_esm",
+            "metagenomic_structure_esmatlas",
+            "complex_prediction_boltz2_local",
+            "complex_prediction_chai1",
+            "protein_design_rfdiffusion",
+            "sequence_design_proteinmpnn",
+            "docking_diffdock",
+            "complex_prediction_alphafold3",
+            "pathology_imaging_gigatime",
+            "variant_calling_parabricks",
+            "genomic_fm_evo2_beyond_lookup",
+        )
+        stable = {value.value for value in ModelBlocker}
+        for key in ai_rows:
+            with self.subTest(capability=key):
+                row = status[key]
+                self.assertIn(row["blocker"], stable)
+                for field in (
+                    "ready",
+                    "ready_local",
+                    "live_verified",
+                    "state",
+                    "blocker",
+                    "detail",
+                    "provider",
+                    "backend",
+                ):
+                    self.assertIn(field, row)
+
     def test_trusted_registry_entry_without_live_visibility_is_not_runnable(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
             settings = _settings_with_catalogs(Path(tempdir), tool_status="trusted_validated")
@@ -146,7 +264,7 @@ class CapabilityMatrixTests(unittest.TestCase):
         row = _row(matrix, "variant_effect_missense", "variant_effect_missense")
         self.assertEqual(row["category"], "local")
         self.assertEqual(row["runnable"], "no")
-        self.assertEqual(row["blocker"], "alphamissense_predictions_missing")
+        self.assertEqual(row["blocker"], "database_missing")
 
     def test_variant_effect_missense_is_runnable_when_fixture_file_is_configured(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:

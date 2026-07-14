@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 import json
 import re
@@ -16,6 +17,12 @@ from bioagent.integrations.esm_embeddings import EsmClient
 from bioagent.integrations.function_prediction import FunctionPredictionClient
 from bioagent.integrations.galaxy import GalaxyClient, classify_galaxy_execution_status, galaxy_work_executed, resolve_galaxy_server
 from bioagent.integrations.local_complex import LocalComplexClient
+from bioagent.integrations.model_service import (
+    CapabilityReadiness,
+    ModelBlocker,
+    ModelLifecycleState,
+    normalize_model_blocker,
+)
 from bioagent.integrations.protein_features import ProteinFeatureClient
 from bioagent.integrations.structure_prediction import StructurePredictionClient
 from bioagent.models import ResearchPlan
@@ -409,24 +416,104 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
     galaxy_detail = next((str(dict(payload).get("detail")) for payload in galaxy_server_statuses.values() if dict(payload).get("detail")), "")
     alphamissense_client = AlphaMissenseClient(settings.alphamissense)
     alphamissense_ready = bool(settings.alphamissense.enabled and alphamissense_client.available())
+    alphamissense_readiness = _coerce_readiness(
+        (
+            alphamissense_ready,
+            None if alphamissense_ready else "alphamissense_predictions_missing",
+        ),
+        provider="local",
+        backend="alphamissense-dataset",
+    )
     protein_features_client = ProteinFeatureClient(settings.protein_features)
-    protein_features_ready, protein_features_blocker = _client_readiness(protein_features_client)
+    protein_features_readiness = _client_readiness(
+        protein_features_client,
+        provider="biolib",
+        backend="protein-features",
+    )
     function_prediction_client = FunctionPredictionClient(settings.function_prediction)
-    function_prediction_ready, function_prediction_blocker = function_prediction_client.readiness()
+    function_prediction_readiness = _client_readiness(
+        function_prediction_client,
+        provider="local",
+        backend=str(settings.function_prediction.backend or "function-prediction"),
+    )
     bionemo_client = BioNeMoClient(settings.bionemo)
-    bionemo_ready, bionemo_blocker = bionemo_client.readiness()
+    bionemo_readiness = _client_readiness(
+        bionemo_client,
+        provider="nvidia",
+        backend="bionemo-nim",
+    )
     structure_prediction_client = StructurePredictionClient(settings.structure_prediction, bionemo=bionemo_client)
-    structure_prediction_ready, structure_prediction_blocker = structure_prediction_client.readiness()
+    structure_backend = str(settings.structure_prediction.backend or "structure-prediction")
+    structure_provider = (
+        "biohub"
+        if structure_backend == "esmfold_forge"
+        else "nvidia"
+        if structure_backend == "openfold3_nim"
+        else "local"
+    )
+    structure_prediction_readiness = _client_readiness(
+        structure_prediction_client,
+        provider=structure_provider,
+        backend=structure_backend,
+    )
+    if structure_backend == "esmfold_forge":
+        structure_prediction_readiness = _force_stub_blocker(
+            structure_prediction_readiness,
+            ModelBlocker.RESPONSE_SCHEMA_CHANGED,
+            "The Biohub ESMFold SDK request contract has not been implemented yet.",
+        )
     esm_client = EsmClient(settings.esm)
-    esm_ready, esm_blocker = esm_client.readiness()
+    esm_readiness = _force_stub_blocker(
+        _client_readiness(
+            esm_client,
+            provider="biohub",
+            backend=str(settings.esm.model or "esm"),
+        ),
+        ModelBlocker.RESPONSE_SCHEMA_CHANGED,
+        "The Biohub embeddings SDK request contract has not been implemented yet.",
+    )
     esm_atlas_ready = bool(settings.esm_atlas.enabled and EsmAtlasClient(settings.esm_atlas).available())
+    esm_atlas_readiness = _coerce_readiness(
+        (
+            esm_atlas_ready,
+            None if esm_atlas_ready else ("disabled" if not settings.esm_atlas.enabled else "esmatlas_unavailable"),
+        ),
+        provider="esm-atlas",
+        backend="esm-atlas-api",
+    )
     local_complex_client = LocalComplexClient(settings.local_complex)
-    boltz2_ready, boltz2_blocker = local_complex_client.readiness("boltz2")
-    chai1_ready, chai1_blocker = local_complex_client.readiness("chai1")
+    boltz2_readiness = _client_readiness(
+        local_complex_client,
+        provider="local",
+        backend="boltz2",
+        readiness_args=("boltz2",),
+    )
+    chai1_readiness = _force_stub_blocker(
+        _client_readiness(
+            local_complex_client,
+            provider="local",
+            backend="chai1",
+            readiness_args=("chai1",),
+        ),
+        ModelBlocker.RESPONSE_SCHEMA_CHANGED,
+        "The Chai-1 invocation contract has not been implemented yet.",
+    )
     design_client = DesignModeClient(settings.design_mode)
-    design_ready, design_blocker = design_client.readiness()
+    design_readiness = _force_stub_blocker(
+        _client_readiness(
+            design_client,
+            provider="local",
+            backend="design-mode",
+        ),
+        ModelBlocker.OUTPUT_INVALID,
+        "The configured design backends do not yet have validated runners.",
+    )
     alphafold3_client = AlphaFold3Client(settings.alphafold3)
-    alphafold3_ready, alphafold3_blocker = alphafold3_client.readiness()
+    alphafold3_readiness = _client_readiness(
+        alphafold3_client,
+        provider="local",
+        backend="alphafold3",
+    )
     statuses = {
         "blast_nt": {
             "configured": settings.blast.enabled,
@@ -480,126 +567,72 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
             "ready": bool(settings.alphafold.enabled),
             "tool": "AlphaFold DB API",
         },
-        "variant_effect_missense": {
-            "configured": settings.alphamissense.enabled,
-            "ready": alphamissense_ready,
-            "tool": "AlphaMissense (precomputed)",
-            "blocker": None if alphamissense_ready else "alphamissense_predictions_missing",
-        },
-        "protein_topology": {
-            "configured": settings.protein_features.enabled,
-            "ready": protein_features_ready,
-            "tool": "DeepTMHMM (BioLib)",
-            "blocker": None if protein_features_ready else protein_features_blocker,
-        },
-        "signal_peptide": {
-            "configured": settings.protein_features.enabled,
-            "ready": protein_features_ready,
-            "tool": "SignalP 6.0 (BioLib)",
-            "blocker": None if protein_features_ready else protein_features_blocker,
-        },
-        "subcellular_localization": {
-            "configured": settings.protein_features.enabled,
-            "ready": protein_features_ready,
-            "tool": "DeepLoc 2.1 (BioLib)",
-            "blocker": None if protein_features_ready else protein_features_blocker,
-        },
-        "function_prediction_ec": {
-            "configured": settings.function_prediction.enabled,
-            "ready": function_prediction_ready,
-            "tool": "CLEAN/DeepFRI",
-            "blocker": None if function_prediction_ready else function_prediction_blocker,
-        },
-        "complex_affinity_boltz2_nim": {
-            "configured": settings.bionemo.enabled,
-            "ready": bionemo_ready,
-            "tool": "BioNeMo Boltz-2 NIM",
-            "blocker": None if bionemo_ready else bionemo_blocker,
-        },
-        "structure_prediction_openfold3_nim": {
-            "configured": settings.bionemo.enabled,
-            "ready": bionemo_ready,
-            "tool": "BioNeMo OpenFold3 NIM",
-            "blocker": None if bionemo_ready else bionemo_blocker,
-        },
-        "genomic_scoring_evo2_nim": {
-            "configured": settings.bionemo.enabled,
-            "ready": bionemo_ready,
-            "tool": "BioNeMo Evo 2 NIM",
-            "blocker": None if bionemo_ready else bionemo_blocker,
-        },
-        "structure_prediction": {
-            "configured": settings.structure_prediction.enabled,
-            "ready": structure_prediction_ready,
-            "tool": str(settings.structure_prediction.backend or "structure_prediction"),
-            "blocker": None if structure_prediction_ready else structure_prediction_blocker,
-        },
-        "protein_embeddings_esm": {
-            "configured": settings.esm.enabled,
-            "ready": esm_ready,
-            "tool": "ESM/Biohub embeddings",
-            "blocker": None if esm_ready else esm_blocker,
-        },
-        "metagenomic_structure_esmatlas": {
-            "configured": settings.esm_atlas.enabled,
-            "ready": esm_atlas_ready,
-            "tool": "ESM Atlas",
-            "blocker": None if esm_atlas_ready else ("disabled" if not settings.esm_atlas.enabled else "esmatlas_unavailable"),
-        },
-        "complex_prediction_boltz2_local": {
-            "configured": settings.local_complex.enabled,
-            "ready": boltz2_ready,
-            "tool": "Boltz-2 local",
-            "blocker": None if boltz2_ready else boltz2_blocker,
-        },
-        "complex_prediction_chai1": {
-            "configured": settings.local_complex.enabled,
-            "ready": chai1_ready,
-            "tool": "Chai-1 local",
-            "blocker": None if chai1_ready else chai1_blocker,
-        },
-        "protein_design_rfdiffusion": {
-            "configured": settings.design_mode.enabled,
-            "ready": design_ready,
-            "tool": "RFdiffusion",
-            "blocker": None if design_ready else design_blocker,
-        },
-        "sequence_design_proteinmpnn": {
-            "configured": settings.design_mode.enabled,
-            "ready": design_ready,
-            "tool": "ProteinMPNN",
-            "blocker": None if design_ready else design_blocker,
-        },
-        "docking_diffdock": {
-            "configured": settings.design_mode.enabled,
-            "ready": design_ready,
-            "tool": "DiffDock",
-            "blocker": None if design_ready else design_blocker,
-        },
-        "complex_prediction_alphafold3": {
-            "configured": settings.alphafold3.enabled,
-            "ready": alphafold3_ready,
-            "tool": "AlphaFold 3 local",
-            "blocker": None if alphafold3_ready else alphafold3_blocker,
-        },
-        "pathology_imaging_gigatime": {
-            "configured": False,
-            "ready": False,
-            "tool": "GigaTIME (track-only)",
-            "blocker": "off_mission_track_only",
-        },
-        "variant_calling_parabricks": {
-            "configured": False,
-            "ready": False,
-            "tool": "Parabricks/DeepVariant (track-only)",
-            "blocker": "off_mission_track_only",
-        },
-        "genomic_fm_evo2_beyond_lookup": {
-            "configured": False,
-            "ready": False,
-            "tool": "Evo 2 beyond lookup (track-only)",
-            "blocker": "off_mission_track_only",
-        },
+        "variant_effect_missense": _model_capability(
+            settings.alphamissense.enabled, "AlphaMissense (precomputed)", alphamissense_readiness
+        ),
+        "protein_topology": _model_capability(
+            settings.protein_features.enabled, "DeepTMHMM (BioLib)", protein_features_readiness
+        ),
+        "signal_peptide": _model_capability(
+            settings.protein_features.enabled, "SignalP 6.0 (BioLib)", protein_features_readiness
+        ),
+        "subcellular_localization": _model_capability(
+            settings.protein_features.enabled, "DeepLoc 2.1 (BioLib)", protein_features_readiness
+        ),
+        "function_prediction_ec": _model_capability(
+            settings.function_prediction.enabled, "CLEAN/DeepFRI", function_prediction_readiness
+        ),
+        "complex_affinity_boltz2_nim": _model_capability(
+            settings.bionemo.enabled, "BioNeMo Boltz-2 NIM", bionemo_readiness
+        ),
+        "structure_prediction_openfold3_nim": _model_capability(
+            settings.bionemo.enabled, "BioNeMo OpenFold3 NIM", bionemo_readiness
+        ),
+        "genomic_scoring_evo2_nim": _model_capability(
+            settings.bionemo.enabled, "BioNeMo Evo 2 NIM", bionemo_readiness
+        ),
+        "structure_prediction": _model_capability(
+            settings.structure_prediction.enabled, structure_backend, structure_prediction_readiness
+        ),
+        "protein_embeddings_esm": _model_capability(
+            settings.esm.enabled, "ESM/Biohub embeddings", esm_readiness
+        ),
+        "metagenomic_structure_esmatlas": _model_capability(
+            settings.esm_atlas.enabled, "ESM Atlas", esm_atlas_readiness
+        ),
+        "complex_prediction_boltz2_local": _model_capability(
+            settings.local_complex.enabled, "Boltz-2 local", boltz2_readiness
+        ),
+        "complex_prediction_chai1": _model_capability(
+            settings.local_complex.enabled, "Chai-1 local", chai1_readiness
+        ),
+        "protein_design_rfdiffusion": _model_capability(
+            settings.design_mode.enabled, "RFdiffusion", design_readiness
+        ),
+        "sequence_design_proteinmpnn": _model_capability(
+            settings.design_mode.enabled, "ProteinMPNN", design_readiness
+        ),
+        "docking_diffdock": _model_capability(
+            settings.design_mode.enabled, "DiffDock", design_readiness
+        ),
+        "complex_prediction_alphafold3": _model_capability(
+            settings.alphafold3.enabled, "AlphaFold 3 local", alphafold3_readiness
+        ),
+        "pathology_imaging_gigatime": _model_capability(
+            False,
+            "GigaTIME (track-only)",
+            _disabled_readiness(provider="track-only", backend="gigatime"),
+        ),
+        "variant_calling_parabricks": _model_capability(
+            False,
+            "Parabricks/DeepVariant (track-only)",
+            _disabled_readiness(provider="track-only", backend="parabricks"),
+        ),
+        "genomic_fm_evo2_beyond_lookup": _model_capability(
+            False,
+            "Evo 2 beyond lookup (track-only)",
+            _disabled_readiness(provider="track-only", backend="evo2"),
+        ),
         "hermes_inference": {"configured": settings.hermes.enabled, "ready": bool(hermes_probe.get("ok"))},
         "galaxy": {
             "configured": any(server.enabled for server in settings.galaxy_servers.values()) or settings.galaxy.enabled,
@@ -617,19 +650,134 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
     return statuses
 
 
-def _client_readiness(client: object) -> tuple[bool, str | None]:
+def _client_readiness(
+    client: object,
+    *,
+    provider: str = "",
+    backend: str = "",
+    readiness_args: tuple[object, ...] = (),
+) -> CapabilityReadiness:
     readiness = getattr(client, "readiness", None)
     if callable(readiness):
-        return readiness()
+        try:
+            return _coerce_readiness(
+                readiness(*readiness_args),
+                provider=provider,
+                backend=backend,
+            )
+        except Exception as exc:
+            return _coerce_readiness(
+                (False, str(getattr(exc, "blocker", None) or exc.__class__.__name__)),
+                provider=provider,
+                backend=backend,
+            )
     available = getattr(client, "available", None)
-    if callable(available) and available():
-        return True, None
+    try:
+        if callable(available) and available():
+            return CapabilityReadiness.configured_ready(provider=provider, backend=backend)
+    except Exception as exc:
+        return _coerce_readiness(
+            (False, str(getattr(exc, "blocker", None) or exc.__class__.__name__)),
+            provider=provider,
+            backend=backend,
+        )
     try:
         ensure = getattr(client, "_ensure")
         ensure()
     except Exception as exc:
-        return False, str(getattr(exc, "blocker", None) or exc.__class__.__name__)
-    return False, "service_unconfigured"
+        return _coerce_readiness(
+            (False, str(getattr(exc, "blocker", None) or exc.__class__.__name__)),
+            provider=provider,
+            backend=backend,
+        )
+    return _coerce_readiness(
+        (False, "service_unconfigured"),
+        provider=provider,
+        backend=backend,
+    )
+
+
+def _coerce_readiness(
+    value: CapabilityReadiness | tuple[bool, str | None],
+    *,
+    provider: str,
+    backend: str,
+) -> CapabilityReadiness:
+    if isinstance(value, CapabilityReadiness):
+        normalized = normalize_model_blocker(value.blocker)
+        if normalized not in ModelBlocker._value2member_map_ and normalized is not None:
+            normalized = ModelBlocker.PROVIDER_UNAVAILABLE.value
+        return replace(
+            value,
+            blocker=normalized,
+            provider=value.provider or provider,
+            backend=value.backend or backend,
+        )
+    ready, legacy_blocker = value
+    if ready:
+        return CapabilityReadiness.configured_ready(provider=provider, backend=backend)
+    normalized = normalize_model_blocker(legacy_blocker)
+    if normalized not in ModelBlocker._value2member_map_:
+        normalized = ModelBlocker.PROVIDER_UNAVAILABLE.value
+    state = (
+        ModelLifecycleState.DISABLED
+        if normalized == ModelBlocker.DISABLED.value
+        else ModelLifecycleState.BLOCKED
+    )
+    return CapabilityReadiness(
+        state=state,
+        ready_local=False,
+        live_verified=False,
+        blocker=normalized,
+        detail=str(legacy_blocker or ""),
+        provider=provider,
+        backend=backend,
+    )
+
+
+def _force_stub_blocker(
+    readiness: CapabilityReadiness,
+    blocker: ModelBlocker,
+    detail: str,
+) -> CapabilityReadiness:
+    if not readiness.ready_local:
+        return readiness
+    return CapabilityReadiness.blocked(
+        blocker,
+        detail=detail,
+        provider=readiness.provider,
+        backend=readiness.backend,
+    )
+
+
+def _disabled_readiness(*, provider: str, backend: str) -> CapabilityReadiness:
+    return CapabilityReadiness(
+        state=ModelLifecycleState.DISABLED,
+        ready_local=False,
+        blocker=ModelBlocker.DISABLED.value,
+        detail="This capability is outside the executable project scope.",
+        provider=provider,
+        backend=backend,
+    )
+
+
+def _model_capability(
+    configured: bool,
+    tool: str,
+    readiness: CapabilityReadiness,
+) -> dict[str, object]:
+    if not configured:
+        readiness = replace(
+            readiness,
+            state=ModelLifecycleState.DISABLED,
+            ready_local=False,
+            live_verified=False,
+            blocker=readiness.blocker or ModelBlocker.DISABLED.value,
+        )
+    payload = readiness.to_dict()
+    payload["configured"] = bool(configured)
+    payload["tool"] = tool
+    return payload
 
 
 def _iqtree_binary_ready(settings: Settings) -> bool:
