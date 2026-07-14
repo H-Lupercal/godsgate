@@ -154,6 +154,136 @@ inStrain (Banfield lab) · StrainPhlAn (bioBakery/MetaPhlAn).
 
 ---
 
+## 4. Public model lookup contracts (re-verified 2026-07-13)
+
+### AlphaFold Protein Structure Database
+
+#### Source
+
+- Interactive API documentation: https://alphafold.ebi.ac.uk/api-docs
+- Official programmatic-access guidance: https://www.ebi.ac.uk/training/online/courses/navigating-alphafold-database/what-is-the-afdb/accessing-searching-afdb/programmatic-access-api/
+- Download and licensing page: https://alphafold.ebi.ac.uk/download
+
+#### Contract
+
+`GET https://alphafold.ebi.ac.uk/api/prediction/{identifier}` returns a JSON list.
+A successful UniProt lookup currently contains an object with `entryId`,
+`uniprotAccession`, `latestVersion`, `modelCreatedDate`, `globalMetricValue`, and
+coordinate links including `cifUrl`, `pdbUrl`, and `bcifUrl`. Coordinate downloads are
+plain mmCIF/PDB text. Godsgate uses only `cifUrl` or `pdbUrl` and validates the returned
+coordinate syntax before accepting it.
+
+#### Version provenance
+
+Persist `entryId`, integer `latestVersion`, `modelCreatedDate`, selected coordinate URL,
+and retrieved format. A live 2026-07-13 response for `P69905` reported `latestVersion=6`
+and URLs ending in `model_v6`; version values must come from each response rather than a
+hard-coded database release.
+
+#### License
+
+The official download page states that AlphaFold DB data is available for academic and
+commercial use under CC BY 4.0 and is also subject to EMBL-EBI Terms of Use.
+
+#### Absence behavior
+
+A valid-shaped missing accession (`Q00000`, checked 2026-07-13) returned HTTP 404 with
+`{}`. A malformed identifier returned HTTP 400 with an error object. Godsgate treats
+404/empty-list as absence and malformed or incomplete successful responses as provider
+contract errors.
+
+#### Drift risks
+
+The interactive schema and model release can change independently. No fixed numeric
+rate limit is published on the checked API page; use bounded requests for occasional
+lookups and bulk downloads for large jobs. Coordinate URL fields, confidence range, and
+version fields must remain schema-validated.
+
+### AlphaMissense precomputed amino-acid substitutions
+
+#### Source
+
+- DeepMind repository and dataset description: https://github.com/google-deepmind/alphamissense
+- Public bucket: https://storage.googleapis.com/storage/v1/b/dm_alphamissense/o
+- Canonical file: https://storage.googleapis.com/dm_alphamissense/AlphaMissense_aa_substitutions.tsv.gz
+
+#### Contract
+
+The canonical compressed object is `AlphaMissense_aa_substitutions.tsv.gz`. Its current
+header, after three license-comment lines, is `uniprot_id`, `protein_variant`,
+`am_pathogenicity`, and `am_class`. Godsgate requires a user-downloaded, decompressed TSV
+and performs local indexed lookup; it does not silently download the multi-gigabyte
+dataset or pretend the public bucket is a per-variant API.
+
+#### Version provenance
+
+The bucket does not expose a semantic dataset version in each row. Persist the configured
+dataset version plus source file size, nanosecond mtime, header SHA-256, and index schema
+version. Rebuild the index whenever any identity field changes.
+
+#### License
+
+The repository README says AlphaMissense predictions are CC BY 4.0, while the distributed
+`AlphaMissense_aa_substitutions.tsv.gz` header currently says CC BY-NC-SA 4.0. Godsgate
+records this discrepancy and applies the more restrictive file-embedded notice for
+redistribution/commercial guidance pending owner or legal clarification. The predictions
+are explicitly non-clinical.
+
+#### Absence behavior
+
+Missing local files or stale/invalid indexes block the capability. A well-formed index
+with no matching accession/variant raises a not-found result. Invalid scores, labels,
+headers, compression, or non-contiguous accession blocks are schema failures, never
+not-found.
+
+#### Drift risks
+
+The upstream repository was archived on 2025-05-16 and the bucket has no row-level
+version field. File names, embedded license text, column order, label vocabulary, and
+threshold guidance can drift; parse by header name and pin local provenance.
+
+### ESM Metagenomic Atlas
+
+#### Source
+
+- Official API and release page: https://esmatlas.com/about
+- Official ESM repository license statement: https://github.com/facebookresearch/esm
+- Documented structure endpoint: https://api.esmatlas.com/fetchPredictedStructure/{id}
+
+#### Contract
+
+`GET /fetchPredictedStructure/{id}` accepts an MGnify protein identifier beginning with
+`MGYP` and returns PDB text. A live 2026-07-13 request for `MGYP002537940442` returned
+HTTP 200, `Content-Type: chemical/x-pdb`, and recognizable `HEADER`, `TITLE`, and `ATOM`
+records. The same official page documents `/fetchConfidencePrediction/{id}`, but the
+lookup adapter does not need it to accept a structure.
+
+#### Version provenance
+
+The official page identifies Atlas releases `v0` and `v2023_02`; the live PDB title for
+the checked record reported `ESMFOLD V0`. Persist the model/version parsed from the PDB
+title when present, the MGYP identifier, source URL, retrieval time, and PDB format.
+
+#### License
+
+The official Meta ESM repository states that ESM Atlas data is CC BY 4.0 for academic
+and commercial use, subject to Meta Open Source Terms of Use and Privacy Policy.
+
+#### Absence behavior
+
+The published contract documents HTTP 200 success but does not define a stable missing-ID
+body. Godsgate treats only HTTP 404 as clean absence. Other 4xx responses, 5xx responses,
+HTML, malformed payloads, and invalid PDB text remain provider/schema failures.
+
+#### Drift risks
+
+The API is explicitly rate limited without a published number and is described as a
+shared resource unsuitable for bulk folding. Live missing-ID behavior was inconsistent
+during verification, so absence must not be inferred from arbitrary 4xx responses. The
+service remains best-effort and cannot be load-bearing for required execution.
+
+---
+
 ## AlphaMissense
 
 - **Access date:** 2026-07-04.
@@ -163,7 +293,7 @@ inStrain (Banfield lab) · StrainPhlAn (bioBakery/MetaPhlAn).
 - **Public object listing checked with:** `curl -sSfL 'https://storage.googleapis.com/storage/v1/b/dm_alphamissense/o?fields=items(name,size,updated)'`
 - **Use in godsgate:** local, precomputed human missense variant lookup for `predict_variant_effect`; no GPU and no automatic multi-GB download.
 - **Hosting model:** precomputed predictions are hosted as downloadable GCS files in `gs://dm_alphamissense/`. The official README says the trained model weights are not provided, and the bucket exposes files, not a per-variant REST API. Godsgate should implement the local lookup path only and treat absent local data as `BLOCKED`.
-- **License:** predictions/data are Creative Commons Attribution 4.0 International (CC BY 4.0 / CC-BY). The code license is Apache-2.0, but the prediction data license is CC BY 4.0.
+- **License discrepancy:** the repository README says predictions are CC BY 4.0, while the current canonical TSV header says CC BY-NC-SA 4.0. Use the more restrictive file notice for redistribution/commercial guidance until clarified. The code license is Apache-2.0.
 - **Non-clinical caveat:** the AlphaMissense database is not validated or approved for clinical use; emitted evidence must be labeled predicted and non-clinical.
 - **Canonical amino-acid substitutions file:** `AlphaMissense_aa_substitutions.tsv.gz` (1,207,278,510 bytes; updated 2023-09-19T12:02:53.083Z). Bucket README describes it as predictions for all possible single amino-acid substitutions within 20k UniProt canonical isoforms, 216M protein variants, using UniProt accessions and no genomic coordinates.
 - **Verified bucket file list:** `AlphaMissense_aa_substitutions.tsv.gz`, `AlphaMissense_gene_hg19.tsv.gz`, `AlphaMissense_gene_hg38.tsv.gz`, `AlphaMissense_hg19.tsv.gz`, `AlphaMissense_hg38.tsv.gz`, `AlphaMissense_isoforms_aa_substitutions.tsv.gz`, `AlphaMissense_isoforms_hg38.tsv.gz`, `README.pdf`.
