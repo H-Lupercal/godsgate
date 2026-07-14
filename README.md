@@ -148,6 +148,23 @@ Each research-paper run now centers on these local artifacts:
 - optional legacy fallback workflow mappings in `workflow_mappings.<analysis_type>`; real workflow IDs are treated as trusted compatibility entries, while empty or placeholder IDs remain unconfigured
 - your exact Hermes or OpenClaw workflow schema if it differs from the example manifests in `configs/`
 
+### Public and precomputed model lookups
+
+These three lookup tools do not require API keys:
+
+- **AlphaFold DB** is enabled by default and sends the requested UniProt accession to the public AlphaFold DB API. It returns a validated precomputed PDB/mmCIF artifact; it does not run a local model.
+- **AlphaMissense** is fully local after setup. Download `AlphaMissense_aa_substitutions.tsv.gz` from `gs://dm_alphamissense/` (or the matching Google Cloud Storage HTTPS object), decompress it, set `[alphamissense].predictions_path`, and preferably set `dataset_version`. Godsgate builds a versioned sidecar index on first use and rebuilds it when the source identity changes. The distributed file currently embeds a CC-BY-NC-SA-4.0 notice even though the upstream repository describes CC BY 4.0; Godsgate uses the more restrictive default pending clarification. Outputs are predicted, human missense-only, and non-clinical.
+- **ESM Atlas** is disabled by default. Set `[esm_atlas].enabled = true` for best-effort lookup of an `MGYP...` identifier. The identifier is sent to the public ESM Atlas API. This shared, rate-limited service is not used as a required execution backend or bulk folding service.
+
+Inspect lookup readiness and AlphaMissense file/index metadata with:
+
+```bash
+python3 -m bioagent.cli doctor --config configs/system.toml
+python3 -m bioagent.cli capability-matrix --config configs/system.toml --json
+```
+
+Offline, AlphaMissense continues to work from its local TSV and index. AlphaFold DB and ESM Atlas fail closed when their services are unavailable; they do not fabricate structures or silently reinterpret provider failures as a missing prediction.
+
 ## Notes On "Fully Local"
 
 The orchestration, reasoning, state management, and tool execution are local. The frontend is primarily a review/dashboard layer over the local Godsgate API, while database retrieval wrappers are included for public sources and can prefer local mirrors or persist remote results into a local cache tree for lower-network or zero-network workflows.

@@ -35,7 +35,8 @@ class AiModelToolsExecutionTests(unittest.TestCase):
             self.assertIn(section, rendered)
 
     def test_manifest_exposes_ai_model_tools(self) -> None:
-        names = {item["name"] for item in build_tool_registry(AutonomousBioPipeline(Settings())).manifest()}
+        manifest = build_tool_registry(AutonomousBioPipeline(Settings())).manifest()
+        names = {item["name"] for item in manifest}
 
         for name in (
             "predict_membrane_topology",
@@ -55,6 +56,12 @@ class AiModelToolsExecutionTests(unittest.TestCase):
             "predict_complex_alphafold3",
         ):
             self.assertIn(name, names)
+
+        esm_atlas = next(item for item in manifest if item["name"] == "fetch_metagenomic_structure")
+        self.assertEqual(
+            {error["type"] for error in esm_atlas["errors"]},
+            {"ModelServiceDisabledError", "ModelServiceNotFoundError", "ModelServiceRequestError"},
+        )
 
     def test_default_capability_status_blocks_ai_model_tools_honestly(self) -> None:
         with patch("bioagent.agent.hermes_inference.HermesInferenceClient.readiness_probe", return_value={"ok": False}):

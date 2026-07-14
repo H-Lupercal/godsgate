@@ -3,7 +3,15 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
+from unittest.mock import patch
+
+from bioagent.config import Settings
+from bioagent.controller import AutonomousBioPipeline
+from bioagent.integrations.model_service import ModelBlocker, ModelServiceRequestError
+from bioagent.models import to_jsonable
+from bioagent.tools.registry import build_tool_registry
 
 from bioagent.research.model_evidence import (
     ClaimTier,
@@ -99,7 +107,7 @@ class ModelEvidenceTests(unittest.TestCase):
                 "executed_at": "2026-07-13T12:00:00Z",
                 "source": "AlphaMissense",
                 "source_url": "https://console.cloud.google.com/storage/browser/dm_alphamissense",
-                "license": "CC-BY-4.0",
+                "license": "CC-BY-NC-SA-4.0",
                 "access_date": "2026-07-04",
                 "dataset_version": "fixture",
             },
@@ -129,7 +137,7 @@ class ModelEvidenceTests(unittest.TestCase):
                 "executed_at": "2026-07-13T12:00:00Z",
                 "source": "AlphaMissense",
                 "source_url": "https://console.cloud.google.com/storage/browser/dm_alphamissense",
-                "license": "CC-BY-4.0",
+                "license": "CC-BY-NC-SA-4.0",
                 "access_date": "2026-07-04",
                 "dataset_version": "fixture",
             },
@@ -162,7 +170,7 @@ class ModelEvidenceTests(unittest.TestCase):
                 "executed_at": "2026-07-13T12:00:00Z",
                 "source": "AlphaMissense",
                 "source_url": "",
-                "license": "CC-BY-4.0",
+                "license": "CC-BY-NC-SA-4.0",
                 "access_date": "2026-07-04",
             },
             policy=self.policy,
@@ -235,6 +243,79 @@ class ModelEvidenceTests(unittest.TestCase):
                 provenance.pop(key)
                 with self.assertRaisesRegex(ValueError, key):
                     self._build_record(provenance=provenance)
+
+    def test_lookup_tools_preserve_fixture_identity_provenance_and_prediction_tiers(self) -> None:
+        fixture_root = Path(__file__).parent / "fixtures" / "model_lookups"
+        alphafold_metadata = json.loads(
+            (fixture_root / "alphafold_prediction.json").read_text(encoding="utf-8")
+        )
+        alphafold_structure = (fixture_root / "alphafold_structure.cif").read_text(encoding="utf-8")
+        esm_structure = (fixture_root / "esm_atlas_structure.pdb").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tempdir:
+            predictions = Path(tempdir) / "alphamissense.tsv"
+            predictions.write_text(
+                "uniprot_id\tprotein_variant\tam_pathogenicity\tam_class\n"
+                "P04637\tR175H\t0.88\tlikely_pathogenic\n",
+                encoding="utf-8",
+            )
+            settings = Settings()
+            settings.alphamissense.predictions_path = str(predictions)
+            settings.alphamissense.dataset_version = "fixture-v1"
+            settings.esm_atlas.enabled = True
+            pipeline = AutonomousBioPipeline(settings)
+            registry = build_tool_registry(pipeline)
+
+            with patch(
+                "bioagent.integrations.alphafold.http_get_json",
+                return_value=alphafold_metadata,
+            ), patch(
+                "bioagent.integrations.alphafold.http_get_text",
+                return_value=alphafold_structure,
+            ):
+                alphafold = to_jsonable(registry.call("fetch_alphafold_structure", accession="P69905"))
+            alphamissense = registry.call(
+                "predict_variant_effect",
+                uniprot_accession="P04637",
+                protein_variant="R175H",
+            )
+            with patch("bioagent.integrations.esm_atlas.http_get_text", return_value=esm_structure):
+                esm_atlas = registry.call(
+                    "fetch_metagenomic_structure",
+                    identifier="MGYP002537940442",
+                )
+
+        self.assertEqual(alphafold["uniprot_accession"], "P69905")
+        self.assertEqual(alphafold["model_version"], "6")
+        self.assertEqual(alphafold["structure_format"], "cif")
+        self.assertAlmostEqual(alphafold["mean_plddt"], 98.06)
+        self.assertIn("model_v6.cif", alphafold["source_url"])
+
+        self.assertEqual(alphamissense["input_ref"]["uniprot_accession"], "P04637")
+        self.assertEqual(alphamissense["model_version"], "fixture-v1")
+        self.assertEqual(alphamissense["claim_tier"], ClaimTier.PREDICTED_HIGH.value)
+        self.assertEqual(alphamissense["provenance"]["license"], "CC-BY-NC-SA-4.0")
+        alpha_source = ModelEvidenceRecord.from_dict(alphamissense).to_source_record()
+        self.assertIn("not for clinical", alpha_source.notes.lower())
+
+        self.assertEqual(esm_atlas["input_ref"]["query_id"], "MGYP002537940442")
+        self.assertEqual(esm_atlas["model"], "ESMFold")
+        self.assertEqual(esm_atlas["model_version"], "v0")
+        self.assertEqual(esm_atlas["prediction"]["structure_format"], "pdb")
+        self.assertAlmostEqual(esm_atlas["confidence_value"], 0.825)
+        self.assertEqual(esm_atlas["claim_tier"], ClaimTier.PREDICTED_HIGH.value)
+
+    def test_esmatlas_provider_failure_is_not_returned_as_structure_evidence(self) -> None:
+        settings = Settings()
+        settings.esm_atlas.enabled = True
+        registry = build_tool_registry(AutonomousBioPipeline(settings))
+        with patch(
+            "bioagent.integrations.esm_atlas.http_get_text",
+            side_effect=urllib.error.URLError("offline"),
+        ):
+            with self.assertRaises(ModelServiceRequestError) as caught:
+                registry.call("fetch_metagenomic_structure", identifier="MGYP002537940442")
+
+        self.assertEqual(caught.exception.blocker, ModelBlocker.PROVIDER_UNAVAILABLE.value)
 
     def _build_record(self, **overrides: object) -> ModelEvidenceRecord:
         values: dict[str, object] = {

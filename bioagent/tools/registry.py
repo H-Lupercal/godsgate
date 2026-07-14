@@ -605,6 +605,7 @@ def build_tool_registry(pipeline: "AutonomousBioPipeline") -> ToolRegistry:
                     "structure_text": {"type": "string"},
                     "mean_plddt": {"type": ["number", "null"]},
                     "source_url": {"type": "string"},
+                    "model_created_date": {"type": "string"},
                 },
             },
             errors=[
@@ -760,7 +761,11 @@ def build_tool_registry(pipeline: "AutonomousBioPipeline") -> ToolRegistry:
             parameters={"identifier": "str"},
             input_schema={"type": "object", "required": ["identifier"], "properties": {"identifier": {"type": "string"}}, "additionalProperties": False},
             output_schema=model_evidence_schema,
-            errors=[{"type": "ModelServiceNotFoundError", "when": "ESM Atlas is disabled, unavailable, or has no structure."}],
+            errors=[
+                {"type": "ModelServiceDisabledError", "when": "ESM Atlas lookup is disabled."},
+                {"type": "ModelServiceNotFoundError", "when": "ESM Atlas returns HTTP 404 for the identifier."},
+                {"type": "ModelServiceRequestError", "when": "ESM Atlas is unavailable, rate limited, or returns invalid PDB output."},
+            ],
             handler=lambda identifier: pipeline.fetch_metagenomic_structure(identifier),
         )
     )

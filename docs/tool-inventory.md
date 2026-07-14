@@ -36,6 +36,8 @@ successor and keep failures fail-closed.
 | HMMER `hmmbuild` / `hmmsearch` | Build and search custom profile HMMs. | Implemented local runner and claim gate. | <http://hmmer.org/> |
 | GeneRax | Gene-tree/species-tree reconciliation against a supplied species tree. | Implemented local runner; species tree required. | <https://github.com/BenoitMorel/GeneRax> |
 | AlphaFold DB API | Fetch precomputed AlphaFold structures by UniProt accession; no GPU. | Implemented read-only API client/tool. | <https://alphafold.ebi.ac.uk/api-docs> |
+| AlphaMissense | Indexed lookup of precomputed human missense predictions; no GPU or API key. | Implemented local dataset client/tool with versioned index validation; prediction-only and non-clinical. | <https://github.com/google-deepmind/alphamissense> |
+| ESM Atlas | Fetch precomputed ESMFold structures for MGnify protein identifiers; no API key. | Implemented best-effort, schema-strict public API lookup; disabled by default and never load-bearing. | <https://esmatlas.com/about> |
 | Foldseek | Structure similarity search, local or remote. | Implemented local/remote runner and structural-homology gate. | <https://github.com/steineggerlab/foldseek> |
 
 ## Implemented Literature, Citation, And Evidence APIs
@@ -158,7 +160,7 @@ artifacts, and fail-closed capability checks.
 | AlphaFold DB | Predicted structures and pLDDT/PAE by UniProt accession. | Implemented as API client; still useful as a roadmap row for structure evidence. | <https://alphafold.ebi.ac.uk/api-docs> |
 | RCSB PDB Data API | Experimental structure metadata, ligands, assemblies, citations. | Read-only connector exists; TODO calls for richer evidence capture. | <https://data.rcsb.org/> |
 | InterPro API | Unified families/domains/GO across Pfam, PANTHER, CDD, Gene3D, SMART. | Candidate unified connector; member connectors already exist. | <https://www.ebi.ac.uk/interpro/api/> |
-| ESM Atlas | Metagenomic predicted structures and fold/search context. | Candidate read-only lookup; terms/API must be rechecked. | <https://esmatlas.com> |
+| ESM Atlas | Metagenomic predicted structures and fold/search context. | Implemented best-effort read-only lookup; provider failures remain blockers rather than not-found results. | <https://esmatlas.com/about> |
 
 ## Model-Backed Structure, Complex, And Hypothesis Tools
 
@@ -186,7 +188,7 @@ Most also require GPU, API credentials, model weights, or terms review.
 | DiffDock | Protein-ligand docking poses and confidence, not affinity. | Gated docking candidate; no therapeutic claims. | <https://github.com/gcorso/DiffDock> |
 | AutoDock Vina | Docking and virtual-screening baseline. | Gated docking candidate; CPU-friendly. | <https://github.com/ccsb-scripps/AutoDock-Vina> |
 | GNINA | Docking with CNN scoring. | Gated candidate; component licenses must be rechecked. | <https://github.com/gnina/gnina> |
-| AlphaMissense | Precomputed human missense predictions. | Low-risk lookup candidate; explicitly non-clinical and human-only. | <https://github.com/google-deepmind/alphamissense> |
+| AlphaMissense | Precomputed human missense predictions. | Implemented local indexed lookup; explicitly non-clinical and human-only. | <https://github.com/google-deepmind/alphamissense> |
 | GigaTIME | H&E pathology to virtual multiplex immunofluorescence. | Exploratory imaging/pathology branch; non-clinical, terms unverified. | <https://huggingface.co/prov-gigatime/GigaTIME> |
 | NVIDIA Parabricks | GPU-accelerated germline/somatic/DeepVariant variant calling. | Exploratory GPU/Docker branch; EULA must be rechecked. | <https://docs.nvidia.com/clara/parabricks> |
 | NVIDIA BioNeMo / NIM | Hosted/local biological foundation-model service layer. | Exploratory credentialed model-service branch. | <https://docs.nvidia.com/bionemo-framework/> |
@@ -200,7 +202,7 @@ Most also require GPU, API credentials, model weights, or terms review.
 | Latent Strain Analysis | Python 2 abandonware. | Use inStrain / StrainPhlAn. | n/a |
 | original AnGST | Python 2 abandonware. | Use GeneRax for reconciliation. | <https://github.com/BenoitMorel/GeneRax> |
 | dbOTU3 | Runs on Python 3 but semi-dormant and overlaps QIIME-style workflows. | Low priority after Kraken/Bracken/FastSpar. | <https://github.com/avoorhis/dbotu3> |
-| ESM Atlas public ESMFold API | Snapshot flagged SSL/flakiness; not a reliable executor boundary. | Prefer AlphaFold DB lookup plus Foldseek; use ESMFold2 only behind gates. | <https://esmatlas.com> |
+| ESM Atlas as a required or bulk backend | The shared API is rate limited and missing-ID behavior is not uniformly documented. | Use it only as a best-effort lookup; prefer AlphaFold DB plus Foldseek or a gated local predictor for required execution. | <https://esmatlas.com/about> |
 | Local AlphaFold / ColabFold as default path | GPU/database/runtime heavy. | Use AFDB lookup first; keep local prediction optional. | <https://github.com/sokrypton/ColabFold> |
 
 ## Recommended Build Order From This Inventory
