@@ -60,7 +60,21 @@ class ModelServiceContractTests(unittest.TestCase):
         self.assertEqual(value.state, ModelLifecycleState.READY)
         self.assertTrue(value.ready_local)
         self.assertFalse(value.live_verified)
+        self.assertTrue(value.configured)
+        self.assertFalse(value.reachable)
+        self.assertFalse(value.authenticated)
+        self.assertFalse(value.contract_verified)
+        self.assertFalse(value.to_dict()["ready"])
         self.assertEqual(value.to_dict()["provider"], "biohub")
+
+    def test_live_ready_requires_authenticated_contract_probe(self) -> None:
+        value = CapabilityReadiness.live_ready(provider="biohub", backend="esmc")
+
+        self.assertTrue(value.reachable)
+        self.assertTrue(value.authenticated)
+        self.assertTrue(value.contract_verified)
+        self.assertTrue(value.live_verified)
+        self.assertTrue(value.to_dict()["ready"])
 
     def test_credential_precedence_is_godsgate_then_native_then_setting(self) -> None:
         with patch.dict(

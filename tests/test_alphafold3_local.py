@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from unittest.mock import ANY, patch
 
 import pytest
 
@@ -12,8 +11,10 @@ from bioagent.integrations.alphafold3 import (
     build_alphafold3_input,
     parse_alphafold3_output,
 )
-from bioagent.integrations.model_service import ModelBlocker, ModelServiceRequestError
-from bioagent.integrations.process_runner import ProcessResult
+from bioagent.integrations.model_service import (
+    ModelBlocker,
+    ModelServiceRequestError,
+)
 
 
 def test_build_alphafold3_input_uses_official_v4_schema() -> None:
@@ -78,62 +79,29 @@ def test_parse_alphafold3_output_selects_highest_ranking_score(tmp_path: Path) -
     assert result.model_version == "input-v4"
 
 
-def test_client_invokes_official_flags_and_records_input(tmp_path: Path) -> None:
-    executable = tmp_path / "run_alphafold.py"
-    executable.write_text("#!/bin/sh\n", encoding="utf-8")
-    executable.chmod(0o755)
-    weights = tmp_path / "weights"
-    databases = tmp_path / "databases"
-    weights.mkdir()
-    databases.mkdir()
+def test_client_requires_hosted_gateway_even_when_local_paths_exist(
+    tmp_path: Path,
+) -> None:
     client = AlphaFold3Client(
         AlphaFold3Settings(
             enabled=True,
-            weights_dir=str(weights),
+            weights_dir=str(tmp_path / "weights"),
             weights_terms_accepted=True,
             non_commercial_ack=True,
-            databases_dir=str(databases),
-            run_bin=str(executable),
+            databases_dir=str(tmp_path / "databases"),
+            run_bin=str(tmp_path / "run_alphafold.py"),
             needs_gpu=False,
             model_seeds=[5],
         )
     )
-    captured: dict[str, object] = {}
 
-    def fake_run(argv: list[str], **kwargs: object) -> ProcessResult:
-        captured["argv"] = list(argv)
-        input_path = Path(argv[argv.index("--json_path") + 1])
-        captured["input"] = json.loads(input_path.read_text(encoding="utf-8"))
-        output_dir = Path(argv[argv.index("--output_dir") + 1])
-        sample_dir = output_dir / "job" / "seed-5_sample-0"
-        sample_dir.mkdir(parents=True)
-        (sample_dir / "model.cif").write_text(
-            "data_model\n_atom_site.id 1\n", encoding="utf-8"
-        )
-        (sample_dir / "summary_confidences.json").write_text(
-            '{"ranking_score": 0.8}', encoding="utf-8"
-        )
-        return ProcessResult(tuple(argv), 0, "", "", 0.1)
-
-    with patch("bioagent.integrations.alphafold3.run_model_process", side_effect=fake_run):
-        result = client.predict_complex(
+    with pytest.raises(ModelServiceRequestError) as caught:
+        client.predict_complex(
             [{"id": "A", "type": "protein", "sequence": "MKT"}],
             query_id="job",
         )
 
-    assert captured["argv"] == [
-        str(executable),
-        "--json_path",
-        ANY,
-        "--model_dir",
-        str(weights),
-        "--db_dir",
-        str(databases),
-        "--output_dir",
-        ANY,
-    ]
-    assert captured["input"]["modelSeeds"] == [5]
-    assert result.mean_confidence == pytest.approx(0.8)
+    assert caught.value.blocker == ModelBlocker.MANAGED_ENDPOINT_MISSING.value
 
 
 def test_terms_remain_mandatory() -> None:

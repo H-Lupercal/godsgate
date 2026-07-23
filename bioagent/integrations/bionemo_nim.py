@@ -6,20 +6,21 @@ import re
 from typing import Callable
 import urllib.error
 
-from bioagent.config import BioNeMoSettings
+from bioagent.config import BioNeMoSettings, NimEndpointSettings
 from bioagent.integrations.alphafold import validate_structure_text
 from bioagent.integrations.model_service import (
     ModelBlocker,
+    ModelLifecycleState,
     ModelServiceAuthError,
     ModelServiceDisabledError,
     ModelServiceRequestError,
+    CapabilityReadiness,
     auth_blocker,
     bearer_headers,
-    remote_readiness,
     require_credential,
 )
 from bioagent.models import ComplexPrediction, GenomicScore, PredictedStructure
-from bioagent.utils import http_post_json
+from bioagent.utils import http_get_json, http_post_json
 
 
 @dataclass(frozen=True)
@@ -27,7 +28,7 @@ class NimOperation:
     """A single verified synchronous NVIDIA NIM operation contract."""
 
     name: str
-    path_setting: str
+    endpoint_name: str
     request_builder: Callable[[dict], dict]
     response_parser: Callable[[dict, dict], object]
     async_mode: bool = False
@@ -76,7 +77,21 @@ def _build_openfold3_request(inputs: dict) -> dict:
         "inputs": [
             {
                 "input_id": query_id,
-                "molecules": [{"type": "protein", "id": "A", "sequence": sequence}],
+                "molecules": [
+                    {
+                        "type": "protein",
+                        "id": "A",
+                        "sequence": sequence,
+                        "msa": {
+                            "main": {
+                                "a3m": {
+                                    "alignment": f">query\n{sequence}",
+                                    "format": "a3m",
+                                }
+                            }
+                        },
+                    }
+                ],
                 "output_format": "cif",
             }
         ],
@@ -101,13 +116,13 @@ def _parse_openfold3_operation(payload: dict, inputs: dict) -> PredictedStructur
 
 BOLTZ2_OPERATION = NimOperation(
     name="Boltz-2",
-    path_setting="boltz2_path",
+    endpoint_name="boltz2",
     request_builder=_build_boltz2_request,
     response_parser=_parse_boltz2_operation,
 )
 OPENFOLD3_OPERATION = NimOperation(
     name="OpenFold3",
-    path_setting="openfold3_path",
+    endpoint_name="openfold3",
     request_builder=_build_openfold3_request,
     response_parser=_parse_openfold3_operation,
 )
@@ -121,10 +136,118 @@ class BioNeMoClient:
         ready, _ = self.readiness()
         return ready
 
-    def readiness(self) -> tuple[bool, str | None]:
-        return remote_readiness(
-            enabled=self.settings.enabled,
-            has_credential=bool(str(self.settings.api_key or "").strip()),
+    def readiness(self) -> CapabilityReadiness:
+        """Compatibility readiness for the primary Boltz-2 operation.
+
+        Exact capability rows call :meth:`operation_readiness` with their own
+        operation name so one healthy NIM can never make another appear ready.
+        """
+
+        return self.operation_readiness("boltz2")
+
+    def operation_readiness(
+        self,
+        operation_name: str,
+        *,
+        live: bool = False,
+        request_json: Callable[..., object] | None = None,
+    ) -> CapabilityReadiness:
+        endpoint = self._endpoint(operation_name)
+        if not self.settings.enabled or not endpoint.enabled:
+            return CapabilityReadiness.blocked(
+                ModelBlocker.DISABLED,
+                detail=f"NVIDIA NIM operation {operation_name} is disabled.",
+                provider="nvidia",
+                backend=operation_name,
+            )
+        if not str(endpoint.base_url or "").strip():
+            blocker = (
+                ModelBlocker.MANAGED_ENDPOINT_MISSING
+                if endpoint.deployment_kind == "managed"
+                else ModelBlocker.PROVIDER_UNAVAILABLE
+            )
+            return CapabilityReadiness.blocked(
+                blocker,
+                detail=(
+                    f"Deploy {operation_name} to the hosted model gateway and configure its HTTPS URL."
+                    if blocker == ModelBlocker.MANAGED_ENDPOINT_MISSING
+                    else f"Configure the hosted endpoint URL for {operation_name}."
+                ),
+                provider="nvidia" if endpoint.deployment_kind == "hosted" else "modal",
+                backend=operation_name,
+            )
+        if endpoint.auth_mode == "bearer" and not str(self.settings.api_key or "").strip():
+            return CapabilityReadiness.blocked(
+                ModelBlocker.CREDENTIAL_MISSING,
+                detail=f"Set {endpoint.credential_env} for NVIDIA {operation_name}.",
+                provider="nvidia",
+                backend=operation_name,
+            )
+        if not live:
+            return CapabilityReadiness(
+                state=ModelLifecycleState.CONFIGURED,
+                ready_local=False,
+                configured=True,
+                blocker=ModelBlocker.LIVE_PROBE_UNSUPPORTED.value,
+                detail="Run the hosted doctor to probe this exact NIM endpoint.",
+                provider="nvidia" if endpoint.deployment_kind == "hosted" else "modal",
+                backend=operation_name,
+                model=endpoint.model_version,
+                remote_data=True,
+                accelerator="provider-managed",
+            )
+        if not str(endpoint.health_path or "").strip():
+            return CapabilityReadiness(
+                state=ModelLifecycleState.CONFIGURED,
+                ready_local=False,
+                configured=True,
+                blocker=ModelBlocker.LIVE_PROBE_UNSUPPORTED.value,
+                detail=(
+                    "NVIDIA does not document a zero-workload health route for this "
+                    "hosted operation; run its explicit workload smoke test."
+                ),
+                provider="nvidia" if endpoint.deployment_kind == "hosted" else "modal",
+                backend=operation_name,
+                model=endpoint.model_version,
+                remote_data=True,
+                accelerator="provider-managed",
+            )
+        requester = request_json or _health_request
+        headers = self._headers(endpoint)
+        url = endpoint.base_url.rstrip("/") + "/" + endpoint.health_path.lstrip("/")
+        try:
+            response = requester(
+                method="GET",
+                url=url,
+                headers=headers,
+                payload=None,
+                timeout=self.settings.timeout_seconds,
+            )
+            if not isinstance(response, dict):
+                raise ModelServiceRequestError(
+                    f"NVIDIA {operation_name} readiness response was not a JSON object.",
+                    blocker=ModelBlocker.RESPONSE_SCHEMA_CHANGED.value,
+                )
+        except urllib.error.HTTPError as exc:
+            blocker = ModelBlocker.CREDENTIAL_REJECTED if exc.code in {401, 403} else ModelBlocker.PROVIDER_UNAVAILABLE
+            return CapabilityReadiness.blocked(
+                blocker,
+                detail=f"NVIDIA {operation_name} health probe failed with HTTP {exc.code}.",
+                provider="nvidia",
+                backend=operation_name,
+            )
+        except Exception as exc:
+            return CapabilityReadiness.blocked(
+                ModelBlocker.RESPONSE_SCHEMA_CHANGED
+                if getattr(exc, "blocker", "") == ModelBlocker.RESPONSE_SCHEMA_CHANGED.value
+                else ModelBlocker.PROVIDER_UNAVAILABLE,
+                detail=f"NVIDIA {operation_name} health probe failed.",
+                provider="nvidia",
+                backend=operation_name,
+            )
+        return CapabilityReadiness.live_ready(
+            provider="nvidia" if endpoint.deployment_kind == "hosted" else "modal",
+            backend=operation_name,
         )
 
     def genomic_scoring_readiness(self) -> tuple[bool, str | None]:
@@ -182,15 +305,22 @@ class BioNeMoClient:
             env_var="GODSGATE_NGC_API_KEY",
             console_url="https://build.nvidia.com/explore/biology",
         )
-        path = str(getattr(self.settings, operation.path_setting) or "")
-        url = self.settings.base_url.rstrip("/") + "/" + path.lstrip("/")
+        endpoint = self._endpoint(operation.endpoint_name)
+        if not endpoint.enabled:
+            raise ModelServiceDisabledError(f"NVIDIA NIM {operation.name} is disabled.")
+        if not endpoint.base_url.strip():
+            raise ModelServiceRequestError(
+                f"NVIDIA NIM {operation.name} requires a deployed hosted endpoint.",
+                blocker=ModelBlocker.MANAGED_ENDPOINT_MISSING.value,
+            )
+        url = endpoint.base_url.rstrip("/") + "/" + endpoint.operation_path.lstrip("/")
         payload = operation.request_builder(inputs)
         try:
             response = http_post_json(
                 url,
                 payload,
                 timeout=self.settings.timeout_seconds,
-                headers=bearer_headers(token),
+                headers=self._headers(endpoint, token=token),
             )
         except urllib.error.HTTPError as exc:
             blocker = auth_blocker(exc.code)
@@ -214,7 +344,37 @@ class BioNeMoClient:
                 f"NVIDIA NIM {operation.name} returned a non-object JSON response.",
                 blocker=ModelBlocker.RESPONSE_SCHEMA_CHANGED.value,
             )
-        return operation.response_parser(response, inputs)
+        result = operation.response_parser(response, inputs)
+        if hasattr(result, "model_version"):
+            result.model_version = endpoint.model_version
+        if hasattr(result, "source_url"):
+            result.source_url = url
+        return result
+
+    def _endpoint(self, operation_name: str) -> NimEndpointSettings:
+        endpoint = getattr(self.settings, str(operation_name or "").strip().lower(), None)
+        if not isinstance(endpoint, NimEndpointSettings):
+            raise ValueError(f"Unknown NVIDIA NIM operation '{operation_name}'.")
+        return endpoint
+
+    def _headers(self, endpoint: NimEndpointSettings, *, token: str | None = None) -> dict[str, str]:
+        if endpoint.auth_mode == "none":
+            return {"Accept": "application/json", "Content-Type": "application/json"}
+        return bearer_headers(str(token if token is not None else self.settings.api_key))
+
+
+def _health_request(
+    *,
+    method: str,
+    url: str,
+    headers: dict[str, str],
+    payload: dict | None,
+    timeout: int,
+) -> object:
+    del payload
+    if method != "GET":
+        raise ValueError("NIM health probes only support GET.")
+    return http_get_json(url, timeout=timeout, headers=headers)
 
 
 def parse_complex_response(

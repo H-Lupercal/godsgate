@@ -217,7 +217,7 @@ def _looks_like_false_positive_control(question: str, reason_text: str) -> bool:
             "workflow candidate is named expression",
             "missing metadata",
         )
-    ) and not ("dataset_accession_routed_to_sequence" in reason_text)
+    ) and "dataset_accession_routed_to_sequence" not in reason_text
 
 
 def _not_possible_reason(question: str, reason_text: str) -> str:

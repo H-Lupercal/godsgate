@@ -1,3 +1,1 @@
-# Optional hosted AI model SDKs. These are intentionally excluded from the core install.
-esm @ git+https://github.com/Biohub/esm.git@c94ed8d
-pybiolib==1.4.271
+# Hosted provider clients use the Python standard library and install no model runtime.

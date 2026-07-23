@@ -1,10 +1,7 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
-import sys
-from unittest.mock import patch
 
 import pytest
 
@@ -12,10 +9,8 @@ from bioagent.config import ProteinFeatureSettings
 from bioagent.integrations.biolib_worker import execute_operation
 from bioagent.integrations.model_service import (
     ModelBlocker,
-    ModelServiceAuthError,
     ModelServiceRequestError,
 )
-from bioagent.integrations.process_runner import ProcessResult
 from bioagent.integrations.protein_features import ProteinFeatureClient
 
 
@@ -102,6 +97,32 @@ def test_worker_runs_documented_signalp_flags_and_output(tmp_path: Path) -> None
     assert "SP(Sec/SPI)" in payload["output_text"]
 
 
+def test_worker_accepts_only_the_configured_contract_app_id(tmp_path: Path) -> None:
+    fasta = tmp_path / "input.fasta"
+    output = tmp_path / "result.json"
+    fasta.write_text(">seq1\nMKTLL\n", encoding="utf-8")
+    loaded: list[str] = []
+    job = FakeJob("predicted_topologies.3line", ">seq1|TM\nMKTLL\nMMOOO\n")
+
+    execute_operation(
+        "deeptmhmm",
+        fasta,
+        output,
+        app_id="DTU/DeepTMHMM",
+        loader=lambda app_id: loaded.append(app_id) or FakeApp(job, []),
+    )
+
+    assert loaded == ["DTU/DeepTMHMM"]
+    with pytest.raises(ValueError, match="not allowed"):
+        execute_operation(
+            "deeptmhmm",
+            fasta,
+            output,
+            app_id="attacker/arbitrary",
+            loader=lambda _app_id: FakeApp(job, []),
+        )
+
+
 def test_worker_rejects_arbitrary_or_unpublished_operations(tmp_path: Path) -> None:
     fasta = tmp_path / "input.fasta"
     fasta.write_text(">seq1\nMKTLL\n", encoding="utf-8")
@@ -110,103 +131,49 @@ def test_worker_rejects_arbitrary_or_unpublished_operations(tmp_path: Path) -> N
             execute_operation(operation, fasta, tmp_path / f"{operation}.json")
 
 
-def test_parent_uses_credential_precedence_and_redacted_worker_protocol(
+def test_worker_reports_provider_stdout_when_failed_job_has_no_stderr(
     tmp_path: Path,
 ) -> None:
-    settings = ProteinFeatureSettings(
-        enabled=True,
-        license_accepted=True,
-        biolib_token="config-token",
-    )
-    client = ProteinFeatureClient(settings)
-    captured: dict[str, object] = {}
+    class FailedJob(FakeJob):
+        def get_exit_code(self) -> int:
+            return 1
 
-    def fake_run(argv: list[str], **kwargs: object) -> ProcessResult:
-        captured["argv"] = list(argv)
-        captured.update(kwargs)
-        output_path = Path(argv[argv.index("--output-json") + 1])
-        output_path.write_text(
-            json.dumps(
-                {
-                    "operation": "deeptmhmm",
-                    "app_id": "DTU/DeepTMHMM",
-                    "app_version": "fixture",
-                    "output_text": ">seq1|TM\nMKTLL\nMMOOO\n",
-                }
-            ),
-            encoding="utf-8",
+        def get_stdout(self) -> bytes:
+            return b"provider license is not accepted"
+
+        def get_stderr(self) -> bytes:
+            return b""
+
+    fasta = tmp_path / "input.fasta"
+    fasta.write_text(">seq1\nMKTLL\n", encoding="utf-8")
+    job = FailedJob("unused", "")
+
+    with pytest.raises(RuntimeError, match="provider license is not accepted"):
+        execute_operation(
+            "deeptmhmm",
+            fasta,
+            tmp_path / "result.json",
+            loader=lambda _app_id: FakeApp(job, []),
         )
-        return ProcessResult(tuple(argv), 0, "", "", 0.01)
-
-    with (
-        patch.dict(
-            os.environ,
-            {"GODSGATE_BIOLIB_TOKEN": "godsgate-token", "BIOLIB_TOKEN": "native-token"},
-            clear=False,
-        ),
-        patch("bioagent.integrations.protein_features._module_available", return_value=True),
-        patch(
-            "bioagent.integrations.protein_features.run_model_process",
-            side_effect=fake_run,
-        ),
-    ):
-        prediction = client.predict_topology("MKTLL", "seq1")
-
-    argv = captured["argv"]
-    env = captured["env"]
-    assert isinstance(argv, list)
-    assert argv[:3] == [sys.executable, "-m", "bioagent.integrations.biolib_worker"]
-    assert "godsgate-token" not in " ".join(argv)
-    assert isinstance(env, dict)
-    assert env["BIOLIB_TOKEN"] == "godsgate-token"
-    assert "GODSGATE_BIOLIB_TOKEN" not in env
-    assert captured["secrets"] == ("godsgate-token",)
-    assert prediction.predicted_type == "TM"
-    assert prediction.n_transmembrane_regions == 1
 
 
-def test_missing_token_and_unpublished_deeploc_are_honest_blockers() -> None:
-    client = ProteinFeatureClient(
-        ProteinFeatureSettings(enabled=True, license_accepted=True, biolib_token="")
-    )
-    with (
-        patch.dict(os.environ, {}, clear=True),
-        patch("bioagent.integrations.protein_features._module_available", return_value=True),
-    ):
-        ready, blocker = client.readiness()
-        localization_ready, localization_blocker = client.localization_readiness()
-        with pytest.raises(ModelServiceRequestError) as raised:
-            client.predict_localization("MKTLL")
-
-    assert ready is False
-    assert blocker == ModelBlocker.CREDENTIAL_MISSING.value
-    assert localization_ready is False
-    assert localization_blocker == ModelBlocker.UNSUPPORTED_MODEL_VERSION.value
-    assert raised.value.blocker == ModelBlocker.UNSUPPORTED_MODEL_VERSION.value
-
-
-def test_worker_authentication_rejection_is_stable_and_redacted() -> None:
+def test_removed_biolib_parent_routes_fail_closed_without_local_process() -> None:
     client = ProteinFeatureClient(
         ProteinFeatureSettings(
             enabled=True,
+            backend="biolib",
             license_accepted=True,
-            biolib_token="secret-token",
         )
     )
-    with (
-        patch("bioagent.integrations.protein_features._module_available", return_value=True),
-        patch(
-            "bioagent.integrations.protein_features.run_model_process",
-            side_effect=ModelServiceRequestError(
-                "Local model process exited with code 1: stderr=HTTP 401 unauthorized secret-token"
-            ),
-        ),
-    ):
-        with pytest.raises(ModelServiceAuthError) as raised:
-            client.predict_topology("MKTLL")
 
-    assert raised.value.blocker == ModelBlocker.CREDENTIAL_REJECTED.value
-    assert "secret-token" not in str(raised.value)
+    readiness = client.readiness()
+    for operation in (client.predict_topology, client.predict_signal_peptide):
+        with pytest.raises(ModelServiceRequestError) as raised:
+            operation("MKTLL")
+        assert raised.value.blocker == ModelBlocker.MANAGED_ENDPOINT_MISSING.value
+
+    assert readiness.to_dict()["ready"] is False
+    assert readiness.blocker == ModelBlocker.MANAGED_ENDPOINT_MISSING.value
 
 
 def test_capability_matrix_does_not_advertise_unpublished_deeploc() -> None:
@@ -216,16 +183,15 @@ def test_capability_matrix_does_not_advertise_unpublished_deeploc() -> None:
     settings = Settings()
     settings.protein_features = ProteinFeatureSettings(
         enabled=True,
+        backend="biolib",
         license_accepted=True,
         biolib_token="token",
     )
-    with patch("bioagent.integrations.protein_features._module_available", return_value=True):
-        status = build_capability_status(settings)
+    status = build_capability_status(settings)
 
-    assert status["protein_topology"]["ready"] is True
-    assert status["signal_peptide"]["ready"] is True
+    assert status["protein_topology"]["ready"] is False
+    assert status["protein_topology"]["blocker"] == ModelBlocker.MANAGED_ENDPOINT_MISSING.value
+    assert status["signal_peptide"]["ready"] is False
+    assert status["signal_peptide"]["blocker"] == ModelBlocker.MANAGED_ENDPOINT_MISSING.value
     assert status["subcellular_localization"]["ready"] is False
-    assert (
-        status["subcellular_localization"]["blocker"]
-        == ModelBlocker.UNSUPPORTED_MODEL_VERSION.value
-    )
+    assert status["subcellular_localization"]["blocker"] == ModelBlocker.DISABLED.value

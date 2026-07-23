@@ -5,59 +5,107 @@ import json
 from pathlib import Path
 
 from bioagent.config import DesignModeSettings
-from bioagent.integrations.local_models import LocalModelUnavailableError, gpu_available, paths_present
-from bioagent.integrations.model_service import ModelServiceNotFoundError, ModelServiceRequestError
+from bioagent.execution_policy import require_hosted_gateway
+from bioagent.integrations.model_service import (
+    CapabilityReadiness,
+    ModelServiceNotFoundError,
+    ModelServiceRequestError,
+    readiness_ready,
+)
+from bioagent.integrations.model_service import ModelBlocker
+from bioagent.integrations.modal_gateway import ModalGatewayClient
 from bioagent.models import DesignCandidate, DockingPose
 
 
 @dataclass
 class DesignModeClient:
     settings: DesignModeSettings
+    gateway: ModalGatewayClient | None = None
 
     def available(self) -> bool:
-        ready, _ = self.readiness()
-        return ready
+        return readiness_ready(self.readiness())
 
-    def readiness(self) -> tuple[bool, str | None]:
+    def readiness(self) -> CapabilityReadiness | tuple[bool, str | None]:
         if not self.settings.enabled:
-            return False, "design_mode_disabled"
+            return False, ModelBlocker.UNSAFE_DESIGN_MODE_DISABLED.value
         if not self.settings.biosecurity_ack:
-            return False, "biosecurity_ack_required"
-        if not paths_present(self.settings.weights_dir):
-            return False, "weights_missing"
-        repos = [self.settings.rfdiffusion_repo_path, self.settings.proteinmpnn_repo_path, self.settings.diffdock_repo_path]
-        if not any(paths_present(path) for path in repos):
-            return False, "weights_missing"
-        if self.settings.needs_gpu and not gpu_available():
-            return False, "gpu_unavailable"
-        return True, None
+            return False, ModelBlocker.UNSAFE_DESIGN_MODE_DISABLED.value
+        if self.gateway is None:
+            return False, ModelBlocker.MANAGED_ENDPOINT_MISSING.value
+        return self.gateway.operation_readiness("rfdiffusion")
 
     def design_backbone(self, target_spec: dict, query_id: str = "design") -> list[DesignCandidate]:
-        self._ensure()
-        return parse_design_candidates(self._run_design_backend("rfdiffusion", target_spec, query_id), method="RFdiffusion")
+        self._ensure_hosted_safety()
+        gateway = require_hosted_gateway("rfdiffusion", self.gateway)
+        output = gateway.execute(
+            "rfdiffusion",
+            {
+                "target_spec": dict(target_spec or {}),
+                "query_id": query_id,
+                "max_candidates": self.settings.max_candidates,
+            },
+        )
+        candidates = parse_design_candidates(json.dumps(output), method="RFdiffusion")
+        return self._bounded(candidates)
 
     def design_sequence(self, backbone_pdb: str, query_id: str = "design") -> list[DesignCandidate]:
-        self._ensure()
         if not str(backbone_pdb or "").strip():
             raise ValueError("backbone_pdb is required.")
-        return parse_design_candidates(self._run_design_backend("proteinmpnn", {"backbone_pdb": backbone_pdb}, query_id), method="ProteinMPNN")
+        self._ensure_hosted_safety()
+        gateway = require_hosted_gateway("proteinmpnn", self.gateway)
+        output = gateway.execute(
+            "proteinmpnn",
+            {
+                "backbone_pdb": backbone_pdb,
+                "query_id": query_id,
+                "max_candidates": self.settings.max_candidates,
+            },
+        )
+        return self._bounded(
+            parse_design_candidates(json.dumps(output), method="ProteinMPNN")
+        )
 
     def dock_ligand(self, receptor_pdb: str, ligand: str, query_id: str = "dock") -> list[DockingPose]:
-        self._ensure()
         if not str(receptor_pdb or "").strip() or not str(ligand or "").strip():
             raise ValueError("receptor_pdb and ligand are required.")
-        return parse_docking_poses(self._run_design_backend("diffdock", {"receptor_pdb": receptor_pdb, "ligand": ligand}, query_id))
-
-    def _ensure(self) -> None:
-        ready, blocker = self.readiness()
-        if ready:
-            return
-        raise LocalModelUnavailableError(f"Design mode is unavailable ({blocker}).", blocker=str(blocker or "design_mode_disabled"))
-
-    def _run_design_backend(self, backend: str, payload: dict, query_id: str) -> str:
-        raise ModelServiceRequestError(
-            f"{backend} execution requires a verified local runner. Design mode stays blocked until backend commands are configured."
+        self._ensure_hosted_safety()
+        gateway = require_hosted_gateway("diffdock", self.gateway)
+        output = gateway.execute(
+            "diffdock",
+            {
+                "receptor_pdb": receptor_pdb,
+                "ligand": ligand,
+                "query_id": query_id,
+                "max_candidates": self.settings.max_candidates,
+            },
         )
+        poses = parse_docking_poses(json.dumps(output))
+        if len(poses) > self.settings.max_candidates:
+            raise ModelServiceRequestError(
+                "Hosted DiffDock returned more poses than the configured safety cap.",
+                blocker=ModelBlocker.OUTPUT_INVALID.value,
+            )
+        return poses
+
+    def _ensure_hosted_safety(self) -> None:
+        if not self.settings.enabled or not self.settings.biosecurity_ack:
+            raise ModelServiceRequestError(
+                "Hosted design requires design_mode.enabled and explicit biosecurity_ack.",
+                blocker=ModelBlocker.UNSAFE_DESIGN_MODE_DISABLED.value,
+            )
+        if self.settings.max_candidates < 1 or self.settings.max_candidates > 32:
+            raise ModelServiceRequestError(
+                "design_mode.max_candidates must be between 1 and 32.",
+                blocker=ModelBlocker.UNSAFE_DESIGN_MODE_DISABLED.value,
+            )
+
+    def _bounded(self, candidates: list[DesignCandidate]) -> list[DesignCandidate]:
+        if len(candidates) > self.settings.max_candidates:
+            raise ModelServiceRequestError(
+                "Hosted design returned more candidates than the configured safety cap.",
+                blocker=ModelBlocker.OUTPUT_INVALID.value,
+            )
+        return candidates
 
 
 def parse_design_candidates(text: str, *, method: str) -> list[DesignCandidate]:

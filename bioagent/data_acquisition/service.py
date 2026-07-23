@@ -5,9 +5,11 @@ from typing import Any
 import csv
 import gzip
 import hashlib
+import ipaddress
 import json
 import re
 import shutil
+import socket
 import urllib.parse
 import urllib.request
 
@@ -56,6 +58,51 @@ class DataAcquisitionError(RuntimeError):
     pass
 
 
+def _validate_public_http_url(url: str, resolver: Any = socket.getaddrinfo) -> None:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in {"http", "https"}:
+        raise DataAcquisitionError("public data URL must use http or https")
+    host = parsed.hostname
+    if not host:
+        raise DataAcquisitionError("public data URL must include a hostname")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        literal_addresses = [ipaddress.ip_address(host)]
+    except ValueError:
+        try:
+            resolved = resolver(host, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise DataAcquisitionError(f"public data URL hostname could not be resolved: {host}") from exc
+        literal_addresses = []
+        for result in resolved:
+            sockaddr = result[4]
+            if not sockaddr:
+                continue
+            try:
+                literal_addresses.append(ipaddress.ip_address(sockaddr[0]))
+            except ValueError as exc:
+                raise DataAcquisitionError(f"public data URL resolved to an invalid address: {host}") from exc
+        if not literal_addresses:
+            raise DataAcquisitionError(f"public data URL hostname did not resolve: {host}")
+    for address in literal_addresses:
+        if not address.is_global:
+            raise DataAcquisitionError(f"public data URL resolves to a non-public address: {address}")
+
+
+class _PublicOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        _validate_public_http_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def candidate_from_source_record(source: SourceRecord) -> DatasetCandidate | None:
     if source_evidence_quality(source) != "resolved":
         return None
@@ -89,9 +136,10 @@ class PublicDatasetAcquisitionService:
         runtime_options: dict[str, object] | None = None,
     ) -> list[DatasetCandidate]:
         options = dict(runtime_options or {})
+        input_origin = str(options.get("_input_origin") or "trusted_local")
         candidates: list[DatasetCandidate] = []
         for url in _dedupe([*_urls_from_options(options), *URL_PATTERN.findall(topic)]):
-            candidates.append(self._candidate_from_url(url, analysis_subtype))
+            candidates.append(self._candidate_from_url(url, analysis_subtype, input_origin=input_origin))
         for accession in _dedupe([*_accessions_from_options(options), *ACCESSION_PATTERN.findall(topic)]):
             candidates.append(self._candidate_from_accession(accession, analysis_subtype))
         if not candidates:
@@ -183,7 +231,12 @@ class PublicDatasetAcquisitionService:
             role = str(hint.get("role") or _role_from_filename(url, analysis_subtype)).strip()
             if not role:
                 continue
-            staged_path, download = self._download_hint(url, files_dir, role)
+            staged_path, download = self._download_hint(
+                url,
+                files_dir,
+                role,
+                input_origin=str(candidate.metadata.get("input_origin") or "trusted_local"),
+            )
             input_files[role] = str(staged_path)
             downloads.append(download)
 
@@ -223,7 +276,13 @@ class PublicDatasetAcquisitionService:
             downloads=downloads,
         )
 
-    def _download_hint(self, url: str, files_dir: Path, role: str) -> tuple[Path, dict[str, Any]]:
+    def _download_hint(
+        self,
+        url: str,
+        files_dir: Path,
+        role: str,
+        input_origin: str = "trusted_local",
+    ) -> tuple[Path, dict[str, Any]]:
         parsed = urllib.parse.urlparse(url)
         source_name = Path(urllib.parse.unquote(parsed.path)).name or f"{role}.dat"
         suffix = _source_extension(source_name)
@@ -237,6 +296,8 @@ class PublicDatasetAcquisitionService:
         destination = _unique_path(files_dir / source_name)
         max_bytes = int(self.settings.dataset_acquisition.max_download_bytes)
         if parsed.scheme == "file":
+            if input_origin == "web_api":
+                raise DataAcquisitionError("file URLs are not allowed for web API input")
             source_path = Path(urllib.request.url2pathname(parsed.path))
             if not source_path.is_file():
                 raise DataAcquisitionError(f"local file URL does not exist: {url}")
@@ -271,8 +332,10 @@ class PublicDatasetAcquisitionService:
         }
 
     def _download_http(self, url: str, destination: Path, max_bytes: int) -> None:
+        _validate_public_http_url(url)
         request = urllib.request.Request(url, headers={"User-Agent": "godsgate-public-data-acquisition/1.0"})
-        with urllib.request.urlopen(request, timeout=int(self.settings.retrieval.timeout_seconds)) as response:
+        opener = urllib.request.build_opener(_PublicOnlyRedirectHandler())
+        with opener.open(request, timeout=int(self.settings.retrieval.timeout_seconds)) as response:
             total = 0
             with destination.open("wb") as handle:
                 while True:
@@ -284,7 +347,12 @@ class PublicDatasetAcquisitionService:
                         raise DataAcquisitionError(f"download exceeds max_download_bytes: {url}")
                     handle.write(chunk)
 
-    def _candidate_from_url(self, url: str, analysis_subtype: str | None) -> DatasetCandidate:
+    def _candidate_from_url(
+        self,
+        url: str,
+        analysis_subtype: str | None,
+        input_origin: str = "trusted_local",
+    ) -> DatasetCandidate:
         role = _role_from_filename(url, analysis_subtype or "")
         data_class = _data_class_from_role(role)
         subtypes = _analysis_subtypes_for_data_class(data_class)
@@ -300,7 +368,7 @@ class PublicDatasetAcquisitionService:
             analysis_subtypes=subtypes,
             source_url=url,
             file_hints=[{"url": url, "role": role or "input"}],
-            metadata={"discovery_method": "runtime_or_topic_url"},
+            metadata={"discovery_method": "runtime_or_topic_url", "input_origin": input_origin},
         )
 
     def _candidate_from_accession(self, accession: str, analysis_subtype: str | None) -> DatasetCandidate:

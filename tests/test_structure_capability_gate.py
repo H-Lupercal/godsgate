@@ -38,6 +38,7 @@ class StructureCapabilityStatusTests(unittest.TestCase):
             db_path = Path(tempdir) / "foldseek-db"
             db_path.write_text("db", encoding="utf-8")
             settings = Settings()
+            settings.execution_policy.scientific_tool_execution = "allow_local"
             settings.foldseek.target_database = str(db_path)
             settings.foldseek.remote_mode = "never"
 
@@ -54,6 +55,7 @@ class StructureCapabilityStatusTests(unittest.TestCase):
 
     def test_build_capability_status_reports_unavailable_or_remote_structure_search(self) -> None:
         settings = Settings()
+        settings.execution_policy.scientific_tool_execution = "allow_local"
         settings.foldseek.remote_mode = "never"
         with patch("bioagent.agent.hermes_inference.HermesInferenceClient.readiness_probe", return_value={"ok": False}), patch(
             "bioagent.research.execution.shutil.which", return_value=None

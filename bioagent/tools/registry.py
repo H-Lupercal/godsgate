@@ -86,6 +86,55 @@ def build_tool_registry(pipeline: "AutonomousBioPipeline") -> ToolRegistry:
     }
     registry.register(
         ToolSpec(
+            name="get_hosted_setup_status",
+            description=(
+                "Get secret-free hosted-provider onboarding status, acquisition links, "
+                "environment variable names, and the secure credential-file path."
+            ),
+            parameters={},
+            input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+            output_schema={"type": "object"},
+            handler=lambda: __import__(
+                "bioagent.onboarding", fromlist=["refresh_hosted_provider_setup"]
+            ).refresh_hosted_provider_setup(pipeline.settings),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="repair_hosted_setup",
+            description=(
+                "Diagnose a hosted-provider connection or run a bounded automatic repair. "
+                "Manual API keys must be entered in Godsgate's local Provider Setup dialog."
+            ),
+            parameters={"provider": "str", "action": "diagnose|repair"},
+            input_schema={
+                "type": "object",
+                "required": ["provider", "action"],
+                "properties": {
+                    "provider": {
+                        "type": "string",
+                        "enum": [
+                            "galaxy",
+                            "biohub",
+                            "nvidia",
+                            "modal",
+                            "ncbi",
+                            "openalex",
+                            "hermes",
+                        ],
+                    },
+                    "action": {"type": "string", "enum": ["diagnose", "repair"]},
+                },
+                "additionalProperties": False,
+            },
+            output_schema={"type": "object"},
+            handler=lambda provider, action: __import__(
+                "bioagent.provider_setup", fromlist=["repair_hosted_setup"]
+            ).repair_hosted_setup(provider, action),
+        )
+    )
+    registry.register(
+        ToolSpec(
             name="search_literature",
             description="Build an online-first literature search seed list for a research topic.",
             parameters={"topic": "str"},
@@ -681,11 +730,11 @@ def build_tool_registry(pipeline: "AutonomousBioPipeline") -> ToolRegistry:
     registry.register(
         ToolSpec(
             name="predict_subcellular_localization",
-            description="Predict protein subcellular localization with DeepLoc 2.1/BioLib. Output is prediction-tier model evidence.",
+            description="Predict protein subcellular localization with a hosted DeepLoc 2.1 endpoint. Output is prediction-tier model evidence.",
             parameters={"sequence": "str", "sequence_id": "str|None"},
             input_schema={"type": "object", "required": ["sequence"], "properties": {"sequence": {"type": "string"}, "sequence_id": {"type": ["string", "null"]}}, "additionalProperties": False},
             output_schema=model_evidence_schema,
-            errors=[{"type": "LocalModelUnavailableError", "when": "BioLib/DTU runner license, SDK, or config is missing."}],
+            errors=[{"type": "ModelServiceRequestError", "when": "The managed DeepLoc endpoint is missing or unavailable."}],
             handler=lambda sequence, sequence_id="query": pipeline.predict_subcellular_localization(sequence, sequence_id or "query"),
         )
     )
@@ -885,7 +934,7 @@ def build_tool_registry(pipeline: "AutonomousBioPipeline") -> ToolRegistry:
     registry.register(
         ToolSpec(
             name="annotate_domains",
-            description="Annotate domains using hmmscan when available, otherwise keyword heuristics.",
+            description="Annotate protein domains with hosted Galaxy InterProScan/Pfam; optional keyword heuristics remain evidence-labeled.",
             parameters={"sequence": "str", "descriptions": "list[str]|None"},
             input_schema={
                 "type": "object",

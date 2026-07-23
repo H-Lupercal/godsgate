@@ -37,6 +37,7 @@ class ModelBlocker(str, Enum):
     OUTPUT_INVALID = "output_invalid"
     UNSAFE_DESIGN_MODE_DISABLED = "unsafe_design_mode_disabled"
     LIVE_PROBE_UNSUPPORTED = "live_probe_unsupported"
+    MANAGED_ENDPOINT_MISSING = "managed_endpoint_missing"
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,11 @@ class CapabilityReadiness:
     state: ModelLifecycleState
     ready_local: bool
     live_verified: bool = False
+    configured: bool = False
+    reachable: bool = False
+    authenticated: bool = False
+    contract_verified: bool = False
+    workload_verified: bool = False
     blocker: str | None = None
     detail: str = ""
     provider: str = ""
@@ -64,8 +70,36 @@ class CapabilityReadiness:
             ModelLifecycleState.READY,
             True,
             False,
+            True,
+            False,
+            False,
+            False,
+            False,
             provider=provider,
             backend=backend,
+        )
+
+    @classmethod
+    def live_ready(
+        cls,
+        *,
+        provider: str,
+        backend: str = "",
+        workload_verified: bool = False,
+    ) -> "CapabilityReadiness":
+        return cls(
+            state=ModelLifecycleState.READY,
+            ready_local=True,
+            live_verified=True,
+            configured=True,
+            reachable=True,
+            authenticated=True,
+            contract_verified=True,
+            workload_verified=workload_verified,
+            provider=provider,
+            backend=backend,
+            remote_data=True,
+            accelerator="provider-managed",
         )
 
     @classmethod
@@ -78,20 +112,36 @@ class CapabilityReadiness:
         backend: str = "",
     ) -> "CapabilityReadiness":
         return cls(
-            ModelLifecycleState.BLOCKED,
-            False,
-            False,
-            blocker.value,
-            detail,
-            provider,
-            backend,
+            state=ModelLifecycleState.BLOCKED,
+            ready_local=False,
+            live_verified=False,
+            configured=blocker not in {ModelBlocker.DISABLED, ModelBlocker.CREDENTIAL_MISSING},
+            blocker=blocker.value,
+            detail=detail,
+            provider=provider,
+            backend=backend,
         )
 
     def to_dict(self) -> dict[str, object]:
         payload = asdict(self)
         payload["state"] = self.state.value
-        payload["ready"] = self.ready_local
+        payload["ready"] = bool(
+            self.state is ModelLifecycleState.READY
+            and self.reachable
+            and self.authenticated
+            and self.contract_verified
+        )
         return payload
+
+
+def readiness_ready(
+    value: CapabilityReadiness | tuple[bool, str | None],
+) -> bool:
+    """Read the ready flag from either typed or legacy readiness results."""
+
+    if isinstance(value, CapabilityReadiness):
+        return bool(value.to_dict()["ready"])
+    return bool(value[0])
 
 
 class ModelServiceDisabledError(RuntimeError):

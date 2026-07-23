@@ -1,5 +1,26 @@
 default_galaxy_server = "base"
 
+[execution_policy]
+model_execution = "remote_only"
+scientific_tool_execution = "remote_only"
+allow_public_lookup_without_auth = true
+
+[hosted_endpoint]
+enabled = false
+base_url = ""
+auth_scheme = "bearer"
+credential_env = ""
+timeout_seconds = 900
+health_path = "/v1/health/ready"
+
+[modal_gateway]
+enabled = false
+base_url = ""
+proxy_token_id = ""
+proxy_token_secret = ""
+timeout_seconds = 7200
+health_path = "/v1/health/ready"
+
 [pipeline]
 default_organism = "Homo_sapiens"
 default_agent = "hermes"
@@ -41,7 +62,7 @@ max_download_bytes = 2000000000
 allow_direct_url_downloads = true
 auto_submit_galaxy = true
 minimum_candidate_confidence = 0.75
-local_bulk_rnaseq_fallback = true
+local_bulk_rnaseq_fallback = false
 
 [galaxy_workflow_registry]
 workflow_registry_path = "configs/galaxy_workflows.toml"
@@ -162,15 +183,15 @@ likely_pathogenic_min = 0.564
 timeout_seconds = 30
 
 [protein_features]
-enabled = true
-backend = "biolib"
+enabled = false
+backend = "unavailable"
 biolib_token = ""
 deeptmhmm_app = "DTU/DeepTMHMM"
 signalp_app = "DTU/SignalP-6"
 deeploc_app = "DTU/DeepLoc-2.1"
 use_context = "academic"
-# Must be true before any BioLib/DTU runner is invoked. Verify current public-web,
-# packaged, and commercial terms in docs/external-tool-sources.md first.
+# BioLib was removed from the supported runtime after repeated hosted contract failures.
+# Keep disabled until a different verified hosted provider is implemented.
 license_accepted = false
 timeout_seconds = 600
 
@@ -195,10 +216,12 @@ timeout_seconds = 600
 enabled = false
 # Prefer GODSGATE_NGC_API_KEY for secrets.
 api_key = ""
-base_url = "https://health.api.nvidia.com"
-boltz2_path = "/v1/biology/mit/boltz2/predict"
-openfold3_path = "/v1/biology/openfold/openfold3/predict"
-evo2_path = "/v1/biology/arc/evo2/generate"
+boltz2 = { enabled = true, base_url = "https://health.api.nvidia.com", operation_path = "/v1/biology/mit/boltz2/predict", auth_mode = "bearer", credential_env = "GODSGATE_NGC_API_KEY", model_version = "2.2.1", deployment_kind = "hosted", health_path = "" }
+openfold3 = { enabled = true, base_url = "https://health.api.nvidia.com", operation_path = "/v1/biology/openfold/openfold3/predict", auth_mode = "bearer", credential_env = "GODSGATE_NGC_API_KEY", model_version = "1.5.0", deployment_kind = "hosted", health_path = "" }
+evo2 = { enabled = true, base_url = "https://health.api.nvidia.com", operation_path = "/v1/biology/arc/evo2/generate", auth_mode = "bearer", credential_env = "GODSGATE_NGC_API_KEY", model_version = "40b", deployment_kind = "hosted", health_path = "" }
+rfdiffusion = { enabled = true, base_url = "", operation_path = "/v1/design/rfdiffusion", auth_mode = "bearer", credential_env = "GODSGATE_NGC_API_KEY", model_version = "", deployment_kind = "managed", health_path = "/v1/health/ready" }
+proteinmpnn = { enabled = true, base_url = "", operation_path = "/v1/design/proteinmpnn", auth_mode = "bearer", credential_env = "GODSGATE_NGC_API_KEY", model_version = "", deployment_kind = "managed", health_path = "/v1/health/ready" }
+diffdock = { enabled = true, base_url = "", operation_path = "/v1/docking/diffdock", auth_mode = "bearer", credential_env = "GODSGATE_NGC_API_KEY", model_version = "", deployment_kind = "managed", health_path = "/v1/health/ready" }
 poll_interval_seconds = 5
 timeout_seconds = 900
 

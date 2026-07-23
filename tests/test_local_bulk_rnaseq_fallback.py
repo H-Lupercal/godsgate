@@ -17,6 +17,8 @@ class LocalBulkRnaseqFallbackTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="godsgate-local-bulk-") as tempdir:
             count_matrix, sample_sheet = _write_bulk_fixture(Path(tempdir))
             settings = Settings()
+            settings.execution_policy.scientific_tool_execution = "allow_local"
+            settings.dataset_acquisition.local_bulk_rnaseq_fallback = True
             context = WorkflowContext(
                 raw_input="bulk RNA-seq count matrix drought stress analysis",
                 agent_name="hermes",
@@ -61,6 +63,8 @@ class LocalBulkRnaseqFallbackTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="godsgate-local-bulk-branch-") as tempdir:
             count_matrix, sample_sheet = _write_bulk_fixture(Path(tempdir))
             settings = Settings()
+            settings.execution_policy.scientific_tool_execution = "allow_local"
+            settings.dataset_acquisition.local_bulk_rnaseq_fallback = True
             pipeline = SimpleNamespace(settings=settings, capability_status={})
 
             def _raise_galaxy_error(**kwargs):
@@ -147,4 +151,3 @@ def _write_bulk_fixture(root: Path) -> tuple[Path, Path]:
         encoding="utf-8",
     )
     return count_matrix, sample_sheet
-

@@ -16,12 +16,39 @@ class PipelineSettings:
 
 
 @dataclass
+class ExecutionPolicySettings:
+    model_execution: str = "remote_only"
+    scientific_tool_execution: str = "remote_only"
+    allow_public_lookup_without_auth: bool = True
+
+
+@dataclass
+class HostedEndpointSettings:
+    enabled: bool = False
+    base_url: str = ""
+    auth_scheme: str = "bearer"
+    credential_env: str = ""
+    timeout_seconds: int = 900
+    health_path: str = "/v1/health/ready"
+
+
+@dataclass
+class ModalGatewaySettings:
+    enabled: bool = False
+    base_url: str = ""
+    proxy_token_id: str = field(default="", repr=False)
+    proxy_token_secret: str = field(default="", repr=False)
+    timeout_seconds: int = 7200
+    health_path: str = "/v1/health/ready"
+
+
+@dataclass
 class RetrievalSettings:
     enabled: bool = True
     timeout_seconds: int = 20
     email: str | None = None
-    ncbi_api_key: str = ""
-    openalex_api_key: str = ""
+    ncbi_api_key: str = field(default="", repr=False)
+    openalex_api_key: str = field(default="", repr=False)
     facet_expansion_enabled: bool = True
     facet_target_resolved: int = 2
     max_query_variants_per_facet: int = 4
@@ -140,7 +167,7 @@ class DatasetAcquisitionSettings:
     allow_direct_url_downloads: bool = True
     auto_submit_galaxy: bool = True
     minimum_candidate_confidence: float = 0.75
-    local_bulk_rnaseq_fallback: bool = True
+    local_bulk_rnaseq_fallback: bool = False
 
 
 @dataclass
@@ -286,9 +313,9 @@ class AlphaMissenseSettings:
 
 @dataclass
 class ProteinFeatureSettings:
-    enabled: bool = True
-    backend: str = "biolib"
-    biolib_token: str = ""
+    enabled: bool = False
+    backend: str = "unavailable"
+    biolib_token: str = field(default="", repr=False)
     deeptmhmm_app: str = "DTU/DeepTMHMM"
     signalp_app: str = "DTU/SignalP-6"
     deeploc_app: str = "DTU/DeepLoc-2.1"
@@ -315,9 +342,69 @@ class FunctionPredictionSettings:
 
 
 @dataclass
+class NimEndpointSettings:
+    enabled: bool = True
+    base_url: str = ""
+    operation_path: str = ""
+    auth_mode: str = "bearer"
+    credential_env: str = "GODSGATE_NGC_API_KEY"
+    model_version: str = ""
+    deployment_kind: str = "managed"
+    health_path: str = "/v1/health/ready"
+
+
+def _boltz2_endpoint() -> NimEndpointSettings:
+    return NimEndpointSettings(
+        base_url="https://health.api.nvidia.com",
+        operation_path="/v1/biology/mit/boltz2/predict",
+        model_version="2.2.1",
+        deployment_kind="hosted",
+        health_path="",
+    )
+
+
+def _openfold3_endpoint() -> NimEndpointSettings:
+    return NimEndpointSettings(
+        base_url="https://health.api.nvidia.com",
+        operation_path="/v1/biology/openfold/openfold3/predict",
+        model_version="1.5.0",
+        deployment_kind="hosted",
+        health_path="",
+    )
+
+
+def _evo2_endpoint() -> NimEndpointSettings:
+    return NimEndpointSettings(
+        base_url="https://health.api.nvidia.com",
+        operation_path="/v1/biology/arc/evo2/generate",
+        model_version="40b",
+        deployment_kind="hosted",
+        health_path="",
+    )
+
+
+def _managed_nim_endpoint(path: str) -> NimEndpointSettings:
+    return NimEndpointSettings(operation_path=path, deployment_kind="managed")
+
+
+@dataclass
 class BioNeMoSettings:
     enabled: bool = False
-    api_key: str = ""
+    api_key: str = field(default="", repr=False)
+    boltz2: NimEndpointSettings = field(default_factory=_boltz2_endpoint)
+    openfold3: NimEndpointSettings = field(default_factory=_openfold3_endpoint)
+    evo2: NimEndpointSettings = field(default_factory=_evo2_endpoint)
+    rfdiffusion: NimEndpointSettings = field(
+        default_factory=lambda: _managed_nim_endpoint("/v1/design/rfdiffusion")
+    )
+    proteinmpnn: NimEndpointSettings = field(
+        default_factory=lambda: _managed_nim_endpoint("/v1/design/proteinmpnn")
+    )
+    diffdock: NimEndpointSettings = field(
+        default_factory=lambda: _managed_nim_endpoint("/v1/docking/diffdock")
+    )
+    # Legacy shared fields are read for backward compatibility only. New
+    # configuration should use the operation-specific endpoint objects above.
     base_url: str = "https://health.api.nvidia.com"
     boltz2_path: str = "/v1/biology/mit/boltz2/predict"
     openfold3_path: str = "/v1/biology/openfold/openfold3/predict"
@@ -330,7 +417,7 @@ class BioNeMoSettings:
 class StructurePredictionSettings:
     enabled: bool = False
     backend: str = "biohub_structure"
-    forge_token: str = ""
+    forge_token: str = field(default="", repr=False)
     forge_url: str = "https://biohub.ai"
     biohub_model: str = "esmfold2-fast-2026-05"
     esmfold_weights_dir: str = ""
@@ -347,7 +434,7 @@ class StructurePredictionSettings:
 @dataclass
 class EsmSettings:
     enabled: bool = False
-    token: str = ""
+    token: str = field(default="", repr=False)
     base_url: str = "https://biohub.ai"
     model: str = "esmc-600m-2024-12"
     use_context: str = "academic"
@@ -432,7 +519,7 @@ class HermesSettings:
     model: str = ""
     max_turns: int = 1
     command_timeout_seconds: int = 240
-    auth_token: str = ""
+    auth_token: str = field(default="", repr=False)
 
 
 def _default_galaxy_tool_map() -> dict[str, str]:
@@ -543,7 +630,7 @@ def _default_galaxy_workflow_map() -> dict[str, dict[str, object]]:
 class GalaxySettings:
     enabled: bool = False
     base_url: str = "https://usegalaxy.org"
-    api_key: str = ""
+    api_key: str = field(default="", repr=False)
     history_name_prefix: str = "godsgate"
     default_tools: dict[str, str] = field(default_factory=_default_galaxy_tool_map)
     workflow_mappings: dict[str, dict[str, object]] = field(default_factory=_default_galaxy_workflow_map)
@@ -560,7 +647,7 @@ class GalaxySettings:
 class GalaxyServerSettings:
     enabled: bool = False
     url: str = "https://usegalaxy.org"
-    api_key: str = ""
+    api_key: str = field(default="", repr=False)
     history_name_prefix: str = "godsgate"
     domains: list[str] = field(default_factory=list)
     default_tools: dict[str, str] = field(default_factory=_default_galaxy_tool_map)
@@ -613,6 +700,9 @@ def _default_galaxy_servers() -> dict[str, GalaxyServerSettings]:
 @dataclass
 class Settings:
     pipeline: PipelineSettings = field(default_factory=PipelineSettings)
+    execution_policy: ExecutionPolicySettings = field(default_factory=ExecutionPolicySettings)
+    hosted_endpoint: HostedEndpointSettings = field(default_factory=HostedEndpointSettings)
+    modal_gateway: ModalGatewaySettings = field(default_factory=ModalGatewaySettings)
     retrieval: RetrievalSettings = field(default_factory=RetrievalSettings)
     databases: DatabaseSettings = field(default_factory=DatabaseSettings)
     dataset_acquisition: DatasetAcquisitionSettings = field(default_factory=DatasetAcquisitionSettings)
@@ -655,6 +745,9 @@ class Settings:
         galaxy_servers = _load_galaxy_servers(raw.get("galaxy_servers", {}), legacy_galaxy)
         settings = cls(
             pipeline=PipelineSettings(**_filter_known_keys(PipelineSettings, raw.get("pipeline", {}))),
+            execution_policy=ExecutionPolicySettings(**_filter_known_keys(ExecutionPolicySettings, raw.get("execution_policy", {}))),
+            hosted_endpoint=HostedEndpointSettings(**_filter_known_keys(HostedEndpointSettings, raw.get("hosted_endpoint", {}))),
+            modal_gateway=ModalGatewaySettings(**_filter_known_keys(ModalGatewaySettings, raw.get("modal_gateway", {}))),
             retrieval=RetrievalSettings(**_filter_known_keys(RetrievalSettings, raw.get("retrieval", {}))),
             databases=DatabaseSettings(**_filter_known_keys(DatabaseSettings, raw.get("databases", {}))),
             dataset_acquisition=DatasetAcquisitionSettings(**_filter_known_keys(DatasetAcquisitionSettings, raw.get("dataset_acquisition", {}))),
@@ -672,7 +765,7 @@ class Settings:
             alphamissense=AlphaMissenseSettings(**_filter_known_keys(AlphaMissenseSettings, raw.get("alphamissense", {}))),
             protein_features=ProteinFeatureSettings(**_filter_known_keys(ProteinFeatureSettings, raw.get("protein_features", {}))),
             function_prediction=FunctionPredictionSettings(**_filter_known_keys(FunctionPredictionSettings, raw.get("function_prediction", {}))),
-            bionemo=BioNeMoSettings(**_filter_known_keys(BioNeMoSettings, raw.get("bionemo", {}))),
+            bionemo=_load_bionemo_settings(raw.get("bionemo", {})),
             structure_prediction=StructurePredictionSettings(**_filter_known_keys(StructurePredictionSettings, raw.get("structure_prediction", {}))),
             esm=EsmSettings(**_filter_known_keys(EsmSettings, raw.get("esm", {}))),
             esm_atlas=EsmAtlasSettings(**_filter_known_keys(EsmAtlasSettings, raw.get("esm_atlas", {}))),
@@ -693,6 +786,9 @@ def settings_to_toml(settings: Settings) -> str:
     lines: list[str] = [f'default_galaxy_server = {_toml_value(settings.default_galaxy_server)}', ""]
     sections = {
         "pipeline": settings.pipeline.__dict__,
+        "execution_policy": settings.execution_policy.__dict__,
+        "hosted_endpoint": settings.hosted_endpoint.__dict__,
+        "modal_gateway": settings.modal_gateway.__dict__,
         "retrieval": settings.retrieval.__dict__,
         "databases": settings.databases.__dict__,
         "dataset_acquisition": settings.dataset_acquisition.__dict__,
@@ -710,7 +806,7 @@ def settings_to_toml(settings: Settings) -> str:
         "alphamissense": settings.alphamissense.__dict__,
         "protein_features": settings.protein_features.__dict__,
         "function_prediction": settings.function_prediction.__dict__,
-        "bionemo": settings.bionemo.__dict__,
+        "bionemo": _dataclass_tree(settings.bionemo),
         "structure_prediction": settings.structure_prediction.__dict__,
         "esm": settings.esm.__dict__,
         "esm_atlas": settings.esm_atlas.__dict__,
@@ -722,6 +818,18 @@ def settings_to_toml(settings: Settings) -> str:
         "hermes": settings.hermes.__dict__,
         "galaxy": settings.galaxy.__dict__,
     }
+    for section_name, secret_keys in {
+        "retrieval": ("ncbi_api_key", "openalex_api_key"),
+        "protein_features": ("biolib_token",),
+        "bionemo": ("api_key",),
+        "structure_prediction": ("forge_token",),
+        "esm": ("token",),
+        "hermes": ("auth_token",),
+        "modal_gateway": ("proxy_token_id", "proxy_token_secret"),
+    }.items():
+        sections[section_name] = dict(sections[section_name])
+        for key in secret_keys:
+            sections[section_name][key] = ""
     for section_name, values in sections.items():
         lines.append(f"[{section_name}]")
         for key, value in values.items():
@@ -756,6 +864,31 @@ def _filter_known_keys(model_type, raw: dict) -> dict:
     return {key: value for key, value in dict(raw or {}).items() if key in allowed}
 
 
+def _dataclass_tree(value):
+    if hasattr(value, "__dataclass_fields__"):
+        return {
+            item.name: _dataclass_tree(getattr(value, item.name))
+            for item in dataclass_fields(type(value))
+        }
+    if isinstance(value, dict):
+        return {str(key): _dataclass_tree(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_dataclass_tree(item) for item in value]
+    return value
+
+
+def _load_bionemo_settings(raw: dict | None) -> BioNeMoSettings:
+    payload = _filter_known_keys(BioNeMoSettings, dict(raw or {}))
+    defaults = BioNeMoSettings()
+    for name in ("boltz2", "openfold3", "evo2", "rfdiffusion", "proteinmpnn", "diffdock"):
+        endpoint_raw = payload.get(name)
+        if isinstance(endpoint_raw, dict):
+            seeded = dict(getattr(defaults, name).__dict__)
+            seeded.update(_filter_known_keys(NimEndpointSettings, endpoint_raw))
+            payload[name] = NimEndpointSettings(**seeded)
+    return BioNeMoSettings(**payload)
+
+
 def _apply_environment_overrides(settings: Settings) -> Settings:
     base_key = os.environ.get("GODSGATE_GALAXY_BASE_API_KEY", "").strip()
     if base_key:
@@ -774,9 +907,6 @@ def _apply_environment_overrides(settings: Settings) -> Settings:
     ngc_key = os.environ.get("GODSGATE_NGC_API_KEY", "").strip()
     if ngc_key and hasattr(settings, "bionemo"):
         settings.bionemo.api_key = ngc_key
-    biolib_token = os.environ.get("GODSGATE_BIOLIB_TOKEN", "").strip()
-    if biolib_token and hasattr(settings, "protein_features"):
-        settings.protein_features.biolib_token = biolib_token
     esm_token = (
         os.environ.get("GODSGATE_BIOHUB_API_TOKEN", "").strip()
         or os.environ.get("GODSGATE_ESM_FORGE_TOKEN", "").strip()
@@ -786,7 +916,28 @@ def _apply_environment_overrides(settings: Settings) -> Settings:
             settings.esm.token = esm_token
         if hasattr(settings, "structure_prediction") and not settings.structure_prediction.forge_token:
             settings.structure_prediction.forge_token = esm_token
+    modal_url = os.environ.get("GODSGATE_MODAL_GATEWAY_URL", "").strip()
+    if modal_url:
+        settings.modal_gateway.base_url = modal_url
+        settings.modal_gateway.enabled = True
+    modal_token_id = os.environ.get("GODSGATE_MODAL_PROXY_TOKEN_ID", "").strip()
+    if modal_token_id:
+        settings.modal_gateway.proxy_token_id = modal_token_id
+    modal_token_secret = os.environ.get("GODSGATE_MODAL_PROXY_TOKEN_SECRET", "").strip()
+    if modal_token_secret:
+        settings.modal_gateway.proxy_token_secret = modal_token_secret
     return settings
+
+
+def apply_environment_overrides(settings: Settings) -> Settings:
+    """Refresh allowlisted runtime credentials on an existing settings graph.
+
+    Provider clients retain references to the nested settings objects, so this
+    mutating refresh also updates a long-running Godsgate/Hermes process without
+    reconstructing clients or exposing credential values.
+    """
+
+    return _apply_environment_overrides(settings)
 
 
 def _load_galaxy_servers(raw: dict | None, legacy: GalaxySettings) -> dict[str, GalaxyServerSettings]:

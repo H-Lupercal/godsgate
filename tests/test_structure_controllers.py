@@ -117,6 +117,16 @@ class AlphafoldClientTests(unittest.TestCase):
 
 
 class BiohubStructurePredictionTests(unittest.TestCase):
+    def test_local_structure_backends_are_rejected_by_remote_only_client(self) -> None:
+        for backend in ("esmfold_local", "colabfold"):
+            with self.subTest(backend=backend):
+                client = StructurePredictionClient(
+                    StructurePredictionSettings(enabled=True, backend=backend)
+                )
+                with self.assertRaises(ModelServiceRequestError) as caught:
+                    client.predict_structure("ACDE")
+                self.assertEqual(caught.exception.blocker, "managed_endpoint_missing")
+
     def test_biohub_structure_backend_returns_validated_prediction(self) -> None:
         class FakeFacade:
             def fold(self, sequence: str, *, model: str) -> BiohubStructureResult:

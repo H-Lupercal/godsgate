@@ -10,6 +10,7 @@ from bioagent.integrations.blast import BlastController, BlastRemoteTimeoutError
 from bioagent.integrations.diamond import DiamondController, DiamondPrerequisiteError, DiamondTimeoutError, DiamondUnavailableError
 from bioagent.models import BlastHit, SequenceRecord, SequenceType
 from bioagent.workflow.schema import RelaxedHitPolicy
+from bioagent.integrations.galaxy_tool_executor import GalaxyToolExecutor
 
 
 @dataclass
@@ -68,10 +69,15 @@ class HomologySearchEngine:
     settings: BlastSettings
     diamond_settings: DiamondSettings | None = None
     max_workers: int = 4
+    galaxy_executor: GalaxyToolExecutor | None = None
 
     def __post_init__(self) -> None:
-        self.controller = BlastController(self.settings)
-        self.diamond_controller = DiamondController(self.diamond_settings) if self.diamond_settings is not None else None
+        self.controller = BlastController(self.settings, executor=self.galaxy_executor)
+        self.diamond_controller = (
+            DiamondController(self.diamond_settings)
+            if self.diamond_settings is not None and self.galaxy_executor is None
+            else None
+        )
         self.router = SimilarityRouter(self.controller, self.diamond_controller)
 
     def search(self, record: SequenceRecord, translated_protein: str | None = None) -> dict[str, object]:

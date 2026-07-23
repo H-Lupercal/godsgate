@@ -3,35 +3,42 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 from pathlib import Path
-from bioagent.integrations.boltz_local import BoltzLocalRunner
-from bioagent.integrations.chai_local import ChaiLocalRunner
 
 from bioagent.config import LocalComplexSettings
-from bioagent.integrations.local_models import LocalModelUnavailableError
-from bioagent.integrations.model_service import ModelServiceNotFoundError, ModelServiceRequestError
+from bioagent.execution_policy import require_hosted_gateway, require_model_enabled
+from bioagent.integrations.modal_gateway import ModalGatewayClient
+from bioagent.integrations.model_service import (
+    CapabilityReadiness,
+    ModelBlocker,
+    ModelServiceNotFoundError,
+    ModelServiceRequestError,
+    readiness_ready,
+)
 from bioagent.models import ComplexPrediction
 
 
 @dataclass
 class LocalComplexClient:
     settings: LocalComplexSettings
-    boltz_runner: BoltzLocalRunner | None = None
-    chai_runner: ChaiLocalRunner | None = None
+    boltz_runner: object | None = None
+    chai_runner: object | None = None
+    gateway: ModalGatewayClient | None = None
 
     def available(self) -> bool:
-        ready, _ = self.readiness()
-        return ready
+        return readiness_ready(self.readiness())
 
-    def readiness(self, backend: str | None = None) -> tuple[bool, str | None]:
+    def readiness(
+        self,
+        backend: str | None = None,
+    ) -> CapabilityReadiness | tuple[bool, str | None]:
         selected = str(backend or self.settings.backend or "boltz2").strip().lower()
         if not self.settings.enabled:
             return False, "disabled"
-        if selected == "boltz2":
-            return (self.boltz_runner or BoltzLocalRunner(self.settings)).readiness()
-        elif selected == "chai1":
-            return (self.chai_runner or ChaiLocalRunner(self.settings)).readiness()
-        else:
-            return False, "unsupported_backend"
+        if selected not in {"boltz2", "chai1"}:
+            return False, ModelBlocker.UNSUPPORTED_MODEL_VERSION.value
+        if self.gateway is None:
+            return False, ModelBlocker.MANAGED_ENDPOINT_MISSING.value
+        return self.gateway.operation_readiness(selected)
 
     def predict_complex(
         self,
@@ -40,15 +47,30 @@ class LocalComplexClient:
         query_id: str = "complex",
     ) -> ComplexPrediction:
         selected = str(self.settings.backend or "boltz2").strip().lower()
-        if selected == "boltz2":
-            return (self.boltz_runner or BoltzLocalRunner(self.settings)).predict(
-                components, predict_affinity=predict_affinity, query_id=query_id
+        require_model_enabled(self.settings.enabled, operation=selected)
+        if selected not in {"boltz2", "chai1"}:
+            raise ModelServiceRequestError(
+                f"Unsupported hosted complex backend '{selected}'.",
+                blocker=ModelBlocker.UNSUPPORTED_MODEL_VERSION.value,
             )
-        if selected == "chai1":
-            return (self.chai_runner or ChaiLocalRunner(self.settings)).predict(
-                components, predict_affinity=predict_affinity, query_id=query_id
-            )
-        raise LocalModelUnavailableError(f"Unsupported local complex backend '{selected}'.", blocker="unsupported_backend")
+        gateway = require_hosted_gateway(selected, self.gateway)
+        payload = gateway.execute(
+            selected,
+            {
+                "components": [dict(item) for item in components],
+                "predict_affinity": bool(predict_affinity),
+                "query_id": query_id,
+            },
+        )
+        return _prediction_from_payload(
+            payload,
+            structure_text=str(
+                payload.get("structure_text") or payload.get("structure") or ""
+            ),
+            query_id=query_id,
+            components=components,
+            model="Boltz-2" if selected == "boltz2" else "Chai-1",
+        )
 
 def parse_local_complex_output(path: str | Path, *, query_id: str = "complex", components: list[dict] | None = None, model: str = "Boltz-2") -> ComplexPrediction:
     root = Path(path)

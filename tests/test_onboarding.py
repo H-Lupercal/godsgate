@@ -8,10 +8,89 @@ from unittest.mock import patch
 from bioagent.cli import build_parser
 from bioagent.config import Settings, settings_to_toml
 from bioagent.onboarding import doctor_report, initialize_workspace, quickstart_guide, run_onboarding
+from bioagent.onboarding import hosted_provider_setup, refresh_hosted_provider_setup
 import bioagent.validation as validation
 
 
 class OnboardingTests(unittest.TestCase):
+    def test_hosted_provider_setup_gives_safe_actionable_missing_credentials(self) -> None:
+        settings = Settings()
+        settings.bionemo.api_key = "nv-sensitive-value"
+        settings.modal_gateway.proxy_token_secret = "modal-sensitive-value"
+
+        setup = hosted_provider_setup(settings)
+
+        providers = {item["provider"]: item for item in setup["providers"]}
+        self.assertNotIn("biolib", providers)
+        self.assertEqual(providers["biohub"]["state"], "credential_missing")
+        self.assertEqual(providers["biohub"]["credential_env"], ["GODSGATE_BIOHUB_API_TOKEN"])
+        self.assertIn("https://", providers["biohub"]["acquisition_url"])
+        self.assertEqual(providers["modal"]["state"], "endpoint_missing")
+        self.assertEqual(
+            providers["modal"]["endpoint_env"], "GODSGATE_MODAL_GATEWAY_URL"
+        )
+        self.assertEqual(
+            providers["modal"]["credential_env"],
+            [
+                "GODSGATE_MODAL_PROXY_TOKEN_ID",
+                "GODSGATE_MODAL_PROXY_TOKEN_SECRET",
+            ],
+        )
+        self.assertIn("hosted-services.env", setup["credential_file"])
+        self.assertIn("Never paste", setup["security_message"])
+        self.assertNotIn("nv-sensitive-value", str(setup))
+        self.assertNotIn("modal-sensitive-value", str(setup))
+
+    def test_onboarding_report_includes_hosted_provider_checklist(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            config_path = Path(tempdir) / "system.toml"
+            initialize_workspace(config_path)
+            with patch(
+                "bioagent.onboarding.HermesInferenceClient.readiness_probe",
+                return_value={"ok": False, "detail": "offline"},
+            ):
+                report = run_onboarding(config_path, interactive=False)
+
+        self.assertIn("hosted_setup", report)
+        self.assertGreaterEqual(len(report["hosted_setup"]["providers"]), 6)
+
+    def test_hosted_setup_hot_reloads_protected_credentials_without_values(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            credential_file = Path(tempdir) / "hosted-services.env"
+            credential_file.write_text(
+                "GODSGATE_BIOHUB_API_TOKEN=hot-reloaded-sensitive-value\n",
+                encoding="utf-8",
+            )
+            credential_file.chmod(0o600)
+            settings = Settings()
+
+            setup = refresh_hosted_provider_setup(settings, credential_file)
+
+        providers = {item["provider"]: item for item in setup["providers"]}
+        self.assertEqual(providers["biohub"]["state"], "configured")
+        self.assertEqual(settings.esm.token, "hot-reloaded-sensitive-value")
+        self.assertEqual(
+            setup["loaded_environment_variables"],
+            ["GODSGATE_BIOHUB_API_TOKEN"],
+        )
+        self.assertNotIn("hot-reloaded-sensitive-value", str(setup))
+
+    def test_hosted_setup_rejects_insecure_hot_reload_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            credential_file = Path(tempdir) / "hosted-services.env"
+            credential_file.write_text(
+                "GODSGATE_BIOHUB_API_TOKEN=must-not-load\n",
+                encoding="utf-8",
+            )
+            credential_file.chmod(0o644)
+            settings = Settings()
+
+            setup = refresh_hosted_provider_setup(settings, credential_file)
+
+        self.assertEqual(setup["credential_reload"], "error")
+        self.assertEqual(settings.esm.token, "")
+        self.assertNotIn("must-not-load", str(setup))
+
     def setUp(self) -> None:
         self._connector_health = {
             "summary": {"ok": 0, "warning": 1, "failed": 0, "skipped": 0},
@@ -37,6 +116,7 @@ class OnboardingTests(unittest.TestCase):
     def _point_config_at_blast_root(self, config_path: Path, blast_root: Path) -> None:
         settings = Settings.load(config_path)
         settings.blast.database_root = str(blast_root)
+        settings.execution_policy.scientific_tool_execution = "allow_local"
         config_path.write_text(settings_to_toml(settings), encoding="utf-8")
 
     def test_init_creates_config_and_directories(self) -> None:
@@ -79,6 +159,9 @@ class OnboardingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tempdir:
             config_path = Path(tempdir) / "configs" / "system.toml"
             initialize_workspace(config_path)
+            settings = Settings.load(config_path)
+            settings.execution_policy.scientific_tool_execution = "allow_local"
+            config_path.write_text(settings_to_toml(settings), encoding="utf-8")
 
             original_probe = validation.probe_remote_blast_database
             calls: list[tuple[str, str]] = []
@@ -123,6 +206,30 @@ class OnboardingTests(unittest.TestCase):
         self.assertFalse(probes["protein_embeddings_esm"]["live_verified"])
         self.assertIn(probes["protein_embeddings_esm"]["blocker"], {"disabled", "credential_missing"})
 
+    def test_hermes_bridge_accepts_explicit_credential_file(self) -> None:
+        parser = build_parser()
+
+        args = parser.parse_args(
+            ["serve-hermes", "--env-file", "/tmp/godsgate-hosted.env"]
+        )
+
+        self.assertEqual(args.env_file, "/tmp/godsgate-hosted.env")
+
+    def test_cli_auto_loads_existing_default_provider_credential_file(self) -> None:
+        from bioagent.cli import _resolve_environment_file
+
+        with tempfile.TemporaryDirectory() as tempdir:
+            default_path = Path(tempdir) / "hosted-services.env"
+            with patch("bioagent.cli.DEFAULT_CREDENTIAL_FILE", default_path):
+                self.assertIsNone(_resolve_environment_file(None))
+                default_path.write_text("GODSGATE_NCBI_API_KEY=test\n", encoding="utf-8")
+                default_path.chmod(0o600)
+                self.assertEqual(_resolve_environment_file(None), str(default_path))
+                self.assertEqual(
+                    _resolve_environment_file("/tmp/explicit.env"),
+                    "/tmp/explicit.env",
+                )
+
     def test_default_doctor_does_not_run_live_remote_blast_probe(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
             config_path = Path(tempdir) / "configs" / "system.toml"
@@ -142,6 +249,17 @@ class OnboardingTests(unittest.TestCase):
         self.assertIn("blast.remote", check_names)
         self.assertNotIn("blast.remote.nt", check_names)
         self.assertNotIn("blast.remote.nr", check_names)
+
+    def test_remote_only_doctor_does_not_require_local_scientific_binaries(self) -> None:
+        settings = Settings()
+
+        report = validation.validate_environment(settings)
+
+        check_names = {item["name"] for item in report["checks"]}
+        self.assertIn("scientific_tools.remote_only", check_names)
+        self.assertNotIn("blast.blastn_bin", check_names)
+        self.assertNotIn("domains.hmmscan_bin", check_names)
+        self.assertNotIn("alignment.mafft_bin", check_names)
 
     def test_doctor_reports_ncbi_identity_warning_for_placeholder_email(self) -> None:
         settings = Settings()
@@ -397,7 +515,6 @@ class OnboardingTests(unittest.TestCase):
                 "GODSGATE_OPENALEX_API_KEY": "openalex-secret-value",
                 "GODSGATE_NGC_API_KEY": model_secret,
                 "GODSGATE_BIOHUB_API_TOKEN": model_secret,
-                "GODSGATE_BIOLIB_TOKEN": model_secret,
             },
             clear=False,
         ):
@@ -422,7 +539,6 @@ class OnboardingTests(unittest.TestCase):
             self.assertEqual(report["secrets"]["GODSGATE_OPENALEX_API_KEY"], "set")
             self.assertEqual(report["secrets"]["GODSGATE_NGC_API_KEY"], "set")
             self.assertEqual(report["secrets"]["GODSGATE_BIOHUB_API_TOKEN"], "set")
-            self.assertEqual(report["secrets"]["GODSGATE_BIOLIB_TOKEN"], "set")
 
     def test_onboard_and_doctor_onboarding_parser_flags(self) -> None:
         parser = build_parser()
@@ -433,6 +549,14 @@ class OnboardingTests(unittest.TestCase):
         self.assertFalse(onboard.interactive)
         self.assertEqual(onboard.answers, "answers.json")
         self.assertTrue(doctor.onboarding)
+
+    def test_doctor_parser_supports_explicit_hosted_json_probe(self) -> None:
+        args = build_parser().parse_args(
+            ["doctor", "--config", "local.toml", "--hosted", "--json"]
+        )
+
+        self.assertTrue(args.hosted)
+        self.assertTrue(args.json)
 
 
 def _patched_onboarding_boundaries(*, hermes_ok: bool, galaxy_authenticated: bool = False):

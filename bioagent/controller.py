@@ -38,6 +38,8 @@ from bioagent.integrations.galaxy import GalaxyIntegrationError, GalaxyJobHandle
 from bioagent.integrations.hmmer_profile import ProfileHmmController
 from bioagent.integrations.iqtree import IqtreeController
 from bioagent.integrations.local_complex import LocalComplexClient
+from bioagent.integrations.modal_gateway import ModalGatewayClient
+from bioagent.integrations.galaxy_tool_executor import GalaxyToolExecutor
 from bioagent.integrations.protein_features import ProteinFeatureClient
 from bioagent.integrations.structure_prediction import StructurePredictionClient
 from bioagent.models import (
@@ -82,30 +84,69 @@ class AutonomousBioPipeline:
             settings=self.settings.retrieval,
             default_organism=self.settings.pipeline.default_organism,
         )
+        self.galaxy = GalaxyService(self.settings)
+        self.galaxy_tools = GalaxyToolExecutor(self.settings)
         self.homology = HomologySearchEngine(
             self.settings.blast,
             diamond_settings=self.settings.diamond,
             max_workers=max(self.settings.pipeline.parallel_workers, 1),
+            galaxy_executor=self.galaxy_tools,
         )
-        self.domains = DomainAnnotator(self.settings.domains)
+        self.domains = DomainAnnotator(
+            self.settings.domains,
+            executor=self.galaxy_tools,
+        )
         self.inference = FunctionInferenceEngine(HermesInferenceClient(self.settings.hermes))
-        self.alignment = AlignmentController(self.settings.alignment)
-        self.iqtree = IqtreeController(self.settings.iqtree)
-        self.profile_hmm = ProfileHmmController(self.settings.profile_hmm)
-        self.generax = GeneraxController(self.settings.generax)
+        self.alignment = AlignmentController(
+            self.settings.alignment, executor=self.galaxy_tools
+        )
+        self.iqtree = IqtreeController(
+            self.settings.iqtree, executor=self.galaxy_tools
+        )
+        self.profile_hmm = ProfileHmmController(
+            self.settings.profile_hmm, executor=self.galaxy_tools
+        )
+        self.generax = GeneraxController(
+            self.settings.generax, executor=self.galaxy_tools
+        )
         self.alphafold = AlphafoldClient(self.settings.alphafold)
-        self.alphamissense = AlphaMissenseClient(self.settings.alphamissense)
-        self.protein_features = ProteinFeatureClient(self.settings.protein_features)
-        self.function_prediction = FunctionPredictionClient(self.settings.function_prediction)
+        self.modal_gateway = ModalGatewayClient(self.settings.modal_gateway)
+        self.alphamissense = AlphaMissenseClient(
+            self.settings.alphamissense,
+            gateway=self.modal_gateway,
+        )
+        self.protein_features = ProteinFeatureClient(
+            self.settings.protein_features,
+            gateway=self.modal_gateway,
+        )
+        self.function_prediction = FunctionPredictionClient(
+            self.settings.function_prediction,
+            gateway=self.modal_gateway,
+        )
         self.bionemo = BioNeMoClient(self.settings.bionemo)
-        self.structure_prediction = StructurePredictionClient(self.settings.structure_prediction, bionemo=self.bionemo)
+        self.structure_prediction = StructurePredictionClient(
+            self.settings.structure_prediction,
+            bionemo=self.bionemo,
+            gateway=self.modal_gateway,
+        )
         self.esm = EsmClient(self.settings.esm)
         self.esm_atlas = EsmAtlasClient(self.settings.esm_atlas)
-        self.local_complex = LocalComplexClient(self.settings.local_complex)
-        self.design = DesignModeClient(self.settings.design_mode)
-        self.alphafold3 = AlphaFold3Client(self.settings.alphafold3)
-        self.foldseek = FoldseekController(self.settings.foldseek)
-        self.galaxy = GalaxyService(self.settings)
+        self.local_complex = LocalComplexClient(
+            self.settings.local_complex,
+            gateway=self.modal_gateway,
+        )
+        self.design = DesignModeClient(
+            self.settings.design_mode,
+            gateway=self.modal_gateway,
+        )
+        self.alphafold3 = AlphaFold3Client(
+            self.settings.alphafold3,
+            gateway=self.modal_gateway,
+        )
+        self.foldseek = FoldseekController(
+            self.settings.foldseek,
+            remote_only=True,
+        )
         self.data_acquisition = PublicDatasetAcquisitionService(self.settings)
         self.workflow_registry = GalaxyWorkflowRegistry.load(self.settings.galaxy_workflow_registry.workflow_registry_path)
         self.tool_registry = GalaxyToolRegistry.load(self.settings.galaxy_tool_registry.tool_registry_path)

@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 from bioagent.config import Settings, settings_to_toml
@@ -35,8 +33,21 @@ class AiModelToolsExecutionTests(unittest.TestCase):
             self.assertIn(section, rendered)
 
     def test_manifest_exposes_ai_model_tools(self) -> None:
-        manifest = build_tool_registry(AutonomousBioPipeline(Settings())).manifest()
+        registry = build_tool_registry(AutonomousBioPipeline(Settings()))
+        manifest = registry.manifest()
         names = {item["name"] for item in manifest}
+
+        self.assertIn("get_hosted_setup_status", names)
+        self.assertIn("repair_hosted_setup", names)
+        setup = registry.call("get_hosted_setup_status")
+        self.assertIn("providers", setup)
+        self.assertNotIn("token_value", str(setup))
+        repair = next(item for item in manifest if item["name"] == "repair_hosted_setup")
+        self.assertEqual(
+            set(repair["input_schema"]["properties"]),
+            {"provider", "action"},
+        )
+        self.assertNotIn("secret", str(repair).lower())
 
         for name in (
             "predict_membrane_topology",
@@ -67,7 +78,7 @@ class AiModelToolsExecutionTests(unittest.TestCase):
         with patch("bioagent.agent.hermes_inference.HermesInferenceClient.readiness_probe", return_value={"ok": False}):
             status = build_capability_status(Settings())
 
-        self.assertEqual(status["protein_topology"]["blocker"], "license_not_accepted")
+        self.assertEqual(status["protein_topology"]["blocker"], "disabled")
         self.assertEqual(status["function_prediction_ec"]["blocker"], "license_not_accepted")
         self.assertEqual(status["complex_affinity_boltz2_nim"]["blocker"], "disabled")
         self.assertEqual(status["structure_prediction"]["blocker"], "disabled")

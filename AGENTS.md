@@ -46,6 +46,7 @@
 
 ## Safety
 
+- When adding a credentialed tool or provider, check whether its official auth flow can be automated here; automate it when safe, otherwise add it to the localhost onboarding key-entry flow.
 - Never use destructive commands such as `git reset --hard`, `rm -rf`, force-push, database drops, or production deletes unless the user explicitly approves.
 - Preserve user changes. Do not revert files you did not change.
 - Keep secrets out of commits and logs.

@@ -1,15 +1,20 @@
 from __future__ import annotations
 
 import gzip
-import json
+import socket
 import tempfile
 import unittest
+import urllib.request
 from pathlib import Path
 
 from bioagent.config import Settings
 from bioagent.controller import AutonomousBioPipeline
 from bioagent.data_acquisition import PublicDatasetAcquisitionService, candidate_from_source_record
-from bioagent.data_acquisition.service import DataAcquisitionError
+from bioagent.data_acquisition.service import (
+    DataAcquisitionError,
+    _PublicOnlyRedirectHandler,
+    _validate_public_http_url,
+)
 from bioagent.models import SourceRecord
 from bioagent.tools.registry import build_tool_registry
 
@@ -44,6 +49,59 @@ class DataAcquisitionTests(unittest.TestCase):
             self.assertIn("stress_1\tstress", sample_sheet)
             self.assertEqual(staged.source_candidate.source, "direct_url")
             self.assertTrue(staged.downloads)
+
+    def test_web_api_origin_rejects_local_file_url(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            root = Path(tempdir)
+            matrix = root / "counts.tsv"
+            matrix.write_text("gene_id\tcontrol_1\tstress_1\nGeneA\t10\t20\n", encoding="utf-8")
+            settings = Settings()
+            settings.dataset_acquisition.cache_dir = str(root / "cache")
+            service = PublicDatasetAcquisitionService(settings)
+
+            candidates = service.discover(
+                "bulk RNA-seq count matrix",
+                analysis_subtype="bulk_rnaseq_count_matrix",
+                runtime_options={"data_url": matrix.as_uri(), "_input_origin": "web_api"},
+            )
+
+            with self.assertRaisesRegex(DataAcquisitionError, "file URLs are not allowed for web API input"):
+                service.stage(candidates[0].candidate_id, "bulk_rnaseq_count_matrix", root / "run")
+
+    def test_public_http_url_validation_rejects_non_global_destinations(self) -> None:
+        _validate_public_http_url("https://93.184.216.34/data.tsv")
+
+        for url in (
+            "http://127.0.0.1/data.tsv",
+            "http://10.0.0.1/data.tsv",
+            "http://169.254.169.254/latest/meta-data.tsv",
+            "http://[::1]/data.tsv",
+        ):
+            with self.subTest(url=url), self.assertRaisesRegex(DataAcquisitionError, "non-public address"):
+                _validate_public_http_url(url)
+
+    def test_public_http_url_validation_rejects_hostname_resolving_private(self) -> None:
+        def private_resolver(host: str, port: int, *, type: int):
+            self.assertEqual(host, "internal.example")
+            self.assertEqual(type, socket.SOCK_STREAM)
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.25", port))]
+
+        with self.assertRaisesRegex(DataAcquisitionError, "non-public address"):
+            _validate_public_http_url("https://internal.example/data.tsv", resolver=private_resolver)
+
+    def test_redirect_handler_revalidates_target(self) -> None:
+        handler = _PublicOnlyRedirectHandler()
+        request = urllib.request.Request("https://93.184.216.34/data.tsv")
+
+        with self.assertRaisesRegex(DataAcquisitionError, "non-public address"):
+            handler.redirect_request(
+                request,
+                fp=None,
+                code=302,
+                msg="Found",
+                headers={},
+                newurl="http://127.0.0.1/private.tsv",
+            )
 
     def test_gzipped_count_matrix_is_decompressed_staged_and_validated(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:

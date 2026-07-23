@@ -11,6 +11,7 @@ import tempfile
 from bioagent.config import BlastSettings
 from bioagent.models import BlastHit
 from bioagent.pipeline.input_parser import detect_sequence_type
+from bioagent.integrations.galaxy_tool_executor import GalaxyToolExecutor
 
 
 _REMOTE_PROBE_PROTEIN_QUERY = (
@@ -51,6 +52,7 @@ class BlastRemoteTimeoutError(RuntimeError):
 @dataclass
 class BlastController:
     settings: BlastSettings
+    executor: GalaxyToolExecutor | None = None
 
     def _binary_for_program(self, program: str) -> str:
         mapping = {
@@ -84,6 +86,24 @@ class BlastController:
     def run(self, sequence: str, program: str, database_name: str, *, timeout_override: int | None = None) -> list[BlastHit]:
         if not self.settings.enabled:
             return []
+        if self.executor is not None:
+            fasta = ">query\n" + str(sequence).strip() + "\n"
+            galaxy_database = _galaxy_database(program, database_name)
+            outputs = self.executor.execute(
+                program,
+                {"query": fasta},
+                {
+                    "db_opts|db|database": galaxy_database,
+                    "evalue_cutoff": self.settings.evalue_threshold,
+                    "adv_opts|advanced|max_hits": self.settings.max_target_seqs,
+                },
+            )
+            return self._parse_galaxy_results(
+                outputs["results"],
+                program,
+                sequence_length=len("".join(str(sequence).split())),
+                database=galaxy_database,
+            )
         binary = self._binary_for_program(program)
         remote = self._should_use_remote(database_name)
         timeout = (int(timeout_override) if timeout_override is not None else self.settings.remote_timeout_seconds) if remote else None
@@ -213,6 +233,13 @@ class BlastController:
         return _database_for_program(self.settings, selected_program)
 
     def resolve_backend(self, database_name: str) -> dict[str, object]:
+        if self.executor is not None:
+            return {
+                "backend": "galaxy",
+                "database": database_name,
+                "database_publication_ready": True,
+                "scientific_quality": "hosted_public_snapshot",
+            }
         metadata = inspect_blast_database(self.settings.database_root, database_name)
         database_publication_ready = _blast_metadata_publication_ready(metadata)
         return {
@@ -249,6 +276,60 @@ class BlastController:
             "evalue_threshold": self.settings.evalue_threshold,
             "retrieved_at": datetime.now(timezone.utc).isoformat(),
         }
+
+    def _parse_galaxy_results(
+        self,
+        raw_output: str,
+        program: str,
+        *,
+        sequence_length: int,
+        database: str,
+    ) -> list[BlastHit]:
+        hits: list[BlastHit] = []
+        for line in str(raw_output or "").splitlines():
+            columns = line.split("\t")
+            if len(columns) < 12:
+                continue
+            try:
+                alignment_length = int(float(columns[3]))
+                coverage = (
+                    min(100.0, 100.0 * alignment_length / sequence_length)
+                    if sequence_length
+                    else 0.0
+                )
+                hits.append(
+                    BlastHit(
+                        accession=columns[1],
+                        description="",
+                        identity=float(columns[2]),
+                        coverage=coverage,
+                        evalue=float(columns[10]),
+                        bitscore=float(columns[11]),
+                        taxonomy_id=None,
+                        organism="unknown",
+                        source_program=program,
+                        annotations={
+                            "alignment_length": alignment_length,
+                            "execution_backend": "galaxy",
+                            "remote": True,
+                            "database": database,
+                            "program": program,
+                            "retrieved_at": datetime.now(timezone.utc).isoformat(),
+                        },
+                    )
+                )
+            except (TypeError, ValueError):
+                continue
+        return hits
+
+
+def _galaxy_database(program: str, database_name: str) -> str:
+    normalized = str(database_name or "").strip().lower()
+    if program in {"blastp", "blastx"}:
+        return "nr_2023-09-03"
+    if program in {"blastn", "tblastn"}:
+        return "nt_2023-09-01"
+    return normalized
 
 
 def remote_blast_available(settings: BlastSettings) -> bool:

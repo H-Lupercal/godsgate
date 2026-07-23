@@ -11,6 +11,7 @@ from bioagent.integrations.biohub import BiohubFacade
 from bioagent.integrations.biohub import BiohubEmbeddingResult, BiohubStructureResult
 from bioagent.integrations.esm_embeddings import EsmClient
 from bioagent.integrations.model_service import (
+    CapabilityReadiness,
     ModelBlocker,
     ModelServiceAuthError,
     ModelServiceRequestError,
@@ -76,6 +77,21 @@ class _ProviderError(RuntimeError):
 
 
 class BiohubFacadeTests(unittest.TestCase):
+    def test_configured_biohub_client_is_not_live_ready_before_workload(self) -> None:
+        client = EsmClient(
+            EsmSettings(enabled=True, token="token"),
+            facade=object(),  # type: ignore[arg-type]
+        )
+
+        readiness = client.readiness()
+
+        self.assertIsInstance(readiness, CapabilityReadiness)
+        self.assertTrue(readiness.configured)
+        self.assertFalse(readiness.to_dict()["ready"])
+        self.assertEqual(readiness.blocker, ModelBlocker.LIVE_PROBE_UNSUPPORTED.value)
+        self.assertEqual(readiness.provider, "biohub")
+        self.assertEqual(readiness.model, "esmc-600m-2024-12")
+
     def test_embed_passes_explicit_config_and_mean_pools_residues(self) -> None:
         client = _EmbeddingClient(
             [[[99.0, 99.0], [1.0, 3.0], [3.0, 5.0], [88.0, 88.0]]]

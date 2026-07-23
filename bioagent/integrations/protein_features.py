@@ -2,26 +2,25 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import csv
-import importlib.util
 import io
 import json
-import os
-from pathlib import Path
 import re
-import sys
-import tempfile
 from typing import Any
 
 from bioagent.config import ProteinFeatureSettings
-from bioagent.integrations.local_models import LocalModelUnavailableError
+from bioagent.execution_policy import (
+    require_hosted_gateway,
+    require_model_enabled,
+    require_model_license,
+)
 from bioagent.integrations.model_service import (
+    CapabilityReadiness,
     ModelBlocker,
-    ModelServiceAuthError,
     ModelServiceNotFoundError,
     ModelServiceRequestError,
-    resolve_credential,
+    readiness_ready,
 )
-from bioagent.integrations.process_runner import run_model_process
+from bioagent.integrations.modal_gateway import ModalGatewayClient
 from bioagent.models import LocalizationPrediction, SignalPeptidePrediction, TopologyPrediction
 from bioagent.utils import normalize_sequence
 
@@ -29,150 +28,74 @@ from bioagent.utils import normalize_sequence
 @dataclass
 class ProteinFeatureClient:
     settings: ProteinFeatureSettings
+    gateway: ModalGatewayClient | None = None
 
     def available(self) -> bool:
-        ready, _ = self.readiness()
-        return ready
+        return readiness_ready(self.readiness())
 
-    def readiness(self) -> tuple[bool, str | None]:
+    def readiness(self) -> CapabilityReadiness:
+        if not self.settings.enabled:
+            return CapabilityReadiness.blocked(
+                ModelBlocker.DISABLED,
+                detail="Hosted protein-feature prediction is disabled.",
+                provider="modal",
+                backend="protein-features",
+            )
+        if not self.settings.license_accepted:
+            return CapabilityReadiness.blocked(
+                ModelBlocker.LICENSE_NOT_ACCEPTED,
+                detail="Accept the applicable hosted model terms.",
+                provider="modal",
+                backend="protein-features",
+            )
+        return CapabilityReadiness.blocked(
+            ModelBlocker.MANAGED_ENDPOINT_MISSING,
+            detail="No supported hosted DeepTMHMM or SignalP worker is deployed.",
+            provider="modal",
+            backend="protein-features",
+        )
+
+    def localization_readiness(self) -> CapabilityReadiness | tuple[bool, str | None]:
         if not self.settings.enabled:
             return False, ModelBlocker.DISABLED.value
         if not self.settings.license_accepted:
             return False, ModelBlocker.LICENSE_NOT_ACCEPTED.value
-        if str(self.settings.backend or "").lower() != "biolib":
-            return False, ModelBlocker.UNSUPPORTED_MODEL_VERSION.value
-        if not _module_available("biolib"):
-            return False, ModelBlocker.SDK_MISSING.value
-        if not self._token():
-            return False, ModelBlocker.CREDENTIAL_MISSING.value
-        return True, None
-
-    def localization_readiness(self) -> tuple[bool, str | None]:
-        if not self.settings.enabled:
-            return False, ModelBlocker.DISABLED.value
-        return False, ModelBlocker.UNSUPPORTED_MODEL_VERSION.value
-
-    def _ensure(self) -> None:
-        if not self.settings.enabled:
-            raise LocalModelUnavailableError(
-                "Protein-feature prediction is disabled. Enable protein_features.enabled to use DeepTMHMM/SignalP/DeepLoc.",
-                blocker="disabled",
-            )
-        if not self.settings.license_accepted:
-            raise LocalModelUnavailableError(
-                "Protein-feature prediction requires acknowledging the current BioLib/DTU runner license in protein_features.license_accepted.",
-                blocker="biolib_license_not_accepted",
-            )
-        if str(self.settings.backend or "").lower() != "biolib":
-            raise LocalModelUnavailableError(
-                f"Unsupported protein-feature backend '{self.settings.backend}'. Only 'biolib' is implemented.",
-                blocker="unsupported_backend",
-            )
-        if not _module_available("biolib"):
-            raise LocalModelUnavailableError(
-                "BioLib protein-feature backend is not installed. Install pybiolib and re-run.",
-                blocker="pybiolib_not_installed",
-            )
-        if not self._token():
-            raise ModelServiceAuthError(
-                "BioLib authentication requires GODSGATE_BIOLIB_TOKEN, BIOLIB_TOKEN, "
-                "or protein_features.biolib_token.",
-                blocker=ModelBlocker.CREDENTIAL_MISSING.value,
-            )
+        if self.gateway is not None:
+            return self.gateway.operation_readiness("deeploc")
+        return False, ModelBlocker.MANAGED_ENDPOINT_MISSING.value
 
     def predict_topology(self, sequence: str, sequence_id: str = "query") -> TopologyPrediction:
-        _validate_protein_sequence(sequence)
-        payload = self._run_biolib_operation("deeptmhmm", sequence, sequence_id)
-        prediction = parse_topology_output(payload["output_text"], sequence_id=sequence_id)
-        return _annotate_prediction(prediction, payload)
-
-    def predict_signal_peptide(self, sequence: str, sequence_id: str = "query") -> SignalPeptidePrediction:
-        _validate_protein_sequence(sequence)
-        payload = self._run_biolib_operation("signalp", sequence, sequence_id)
-        prediction = parse_signalp_output(payload["output_text"], sequence_id=sequence_id)
-        return _annotate_prediction(prediction, payload)
-
-    def predict_localization(self, sequence: str, sequence_id: str = "query") -> LocalizationPrediction:
+        self._require_enabled_and_license("deeptmhmm")
         _validate_protein_sequence(sequence)
         raise ModelServiceRequestError(
-            "DeepLoc 2.1 is not published as the configured DTU/DeepLoc-2.1 BioLib app. "
-            "No biologically different substitute will be selected automatically.",
-            blocker=ModelBlocker.UNSUPPORTED_MODEL_VERSION.value,
+            "DeepTMHMM has no supported hosted provider or deployed managed worker.",
+            blocker=ModelBlocker.MANAGED_ENDPOINT_MISSING.value,
         )
 
-    def _run_biolib_operation(
-        self,
-        operation: str,
-        sequence: str,
-        sequence_id: str,
-    ) -> dict[str, str]:
-        self._ensure()
-        token = self._token()
-        with tempfile.TemporaryDirectory(prefix="bioagent-protein-features-") as tempdir:
-            temp_root = Path(tempdir)
-            fasta = temp_root / "query.fasta"
-            output = temp_root / "result.json"
-            fasta_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(sequence_id)).strip("_")
-            fasta.write_text(
-                f">{fasta_id or 'query'}\n{normalize_sequence(sequence)}\n",
-                encoding="utf-8",
-            )
-            worker_env = dict(os.environ)
-            worker_env.pop("GODSGATE_BIOLIB_TOKEN", None)
-            worker_env["BIOLIB_TOKEN"] = token
-            argv = [
-                sys.executable,
-                "-m",
-                "bioagent.integrations.biolib_worker",
-                "--operation",
-                operation,
-                "--input-fasta",
-                str(fasta),
-                "--output-json",
-                str(output),
-            ]
-            try:
-                run_model_process(
-                    argv,
-                    cwd=Path(__file__).resolve().parents[2],
-                    timeout_seconds=self.settings.timeout_seconds,
-                    env=worker_env,
-                    secrets=(token,),
-                    required_outputs=(output,),
-                )
-            except ModelServiceRequestError as exc:
-                message = str(exc)
-                lowered = message.lower()
-                if any(marker in lowered for marker in ("401", "403", "unauthorized")):
-                    raise ModelServiceAuthError(
-                        "BioLib authentication was rejected. Refresh BIOLIB_TOKEN or "
-                        "GODSGATE_BIOLIB_TOKEN.",
-                        blocker=ModelBlocker.CREDENTIAL_REJECTED.value,
-                    ) from exc
-                raise
-            try:
-                payload = json.loads(output.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
-                raise ModelServiceRequestError(
-                    "BioLib worker returned an invalid result envelope.",
-                    blocker=ModelBlocker.OUTPUT_INVALID.value,
-                ) from exc
-            if (
-                not isinstance(payload, dict)
-                or payload.get("operation") != operation
-                or not str(payload.get("output_text") or "").strip()
-            ):
-                raise ModelServiceRequestError(
-                    "BioLib worker result did not match the requested operation.",
-                    blocker=ModelBlocker.OUTPUT_INVALID.value,
-                )
-            return {str(key): str(value) for key, value in payload.items()}
-
-    def _token(self) -> str:
-        return resolve_credential(
-            self.settings.biolib_token,
-            ("GODSGATE_BIOLIB_TOKEN", "BIOLIB_TOKEN"),
+    def predict_signal_peptide(self, sequence: str, sequence_id: str = "query") -> SignalPeptidePrediction:
+        self._require_enabled_and_license("signalp")
+        _validate_protein_sequence(sequence)
+        raise ModelServiceRequestError(
+            "SignalP has no supported hosted provider or deployed managed worker.",
+            blocker=ModelBlocker.MANAGED_ENDPOINT_MISSING.value,
         )
+
+    def predict_localization(self, sequence: str, sequence_id: str = "query") -> LocalizationPrediction:
+        self._require_enabled_and_license("deeploc")
+        normalized = _validate_protein_sequence(sequence)
+        gateway = require_hosted_gateway("deeploc", self.gateway)
+        payload = gateway.execute(
+            "deeploc",
+            {"sequence": normalized, "sequence_id": sequence_id},
+        )
+        return parse_localization_output(
+            json.dumps(payload),
+            sequence_id=sequence_id,
+        )
+
+    def _require_enabled_and_license(self, operation: str) -> None:
+        require_model_enabled(self.settings.enabled, operation=operation)
+        require_model_license(self.settings.license_accepted, operation=operation)
 
 
 def parse_topology_output(text: str, *, sequence_id: str = "query") -> TopologyPrediction:
@@ -303,12 +226,6 @@ def parse_localization_output(text: str, *, sequence_id: str = "query") -> Local
     raise ModelServiceNotFoundError("DeepLoc returned no parseable localization prediction.")
 
 
-def _module_available(name: str) -> bool:
-    if name in sys.modules:
-        return True
-    return importlib.util.find_spec(name) is not None
-
-
 def _validate_protein_sequence(sequence: str) -> str:
     normalized = normalize_sequence(sequence)
     if not normalized:
@@ -413,11 +330,3 @@ def _cleavage_position(value: Any) -> int | None:
         return numeric
     match = re.search(r"(?:CS\s+pos:\s*)?(\d+)(?:-\d+)?", str(value or ""), re.I)
     return int(match.group(1)) if match else None
-
-
-def _annotate_prediction(prediction: Any, payload: dict[str, str]) -> Any:
-    prediction.model_version = str(payload.get("app_version") or "")
-    app_id = str(payload.get("app_id") or "")
-    if app_id:
-        prediction.source_url = f"https://biolib.com/{app_id}/"
-    return prediction

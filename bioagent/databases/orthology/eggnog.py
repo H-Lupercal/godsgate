@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from bioagent.databases.common import SeededConnector
+from bioagent.integrations.modal_gateway import ModalGatewayClient
 
 
 class EggNOGConnector(SeededConnector):
@@ -19,6 +20,21 @@ class EggNOGConnector(SeededConnector):
     routed_subreason = "broad_orthology_context"
     overlap_group = "orthology_secondary"
     fallback_tier = "secondary"
+
+    def __init__(self, settings, gateway: ModalGatewayClient | None = None) -> None:
+        super().__init__(settings)
+        self.gateway = gateway or ModalGatewayClient(settings.modal_gateway)
+
+    def _fetch(self, query):
+        payload = self.gateway.execute(
+            "eggnog_lookup", {"query": query.normalized_query}
+        )
+        return {
+            **dict(payload),
+            "query": query.normalized_query,
+            "seed_only": False,
+            "execution_backend": "modal_connector_relay",
+        }
 
     def can_handle(self, task) -> float:
         if task.task_intent == "orthology_lookup":

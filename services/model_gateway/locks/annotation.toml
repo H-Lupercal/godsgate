@@ -1,0 +1,15 @@
+family = "annotation"
+base_image = "python@sha256:d50fb7611f86d04a3b0471b46d7557818d88983fc3136726336b2a4c657aa30b"
+license_gate = "annotation-model-licenses"
+license_url = "https://raw.githubusercontent.com/flatironinstitute/DeepFRI/3bd6c7eae67894ccedbe1117e33b3abe544bca71/LICENSE"
+license_digest = "8972b268a9e5939ef4db048ab7ea9e3fd884c36d166d6f0f287c1bb919f88b0c"
+python_packages = ["numpy==2.2.6", "onnxruntime==1.22.0"]
+
+[operation_versions]
+clean = "1"
+deeploc = "2.1"
+deepfri = "1"
+
+[[sources]]
+url = "https://github.com/flatironinstitute/DeepFRI.git"
+commit = "3bd6c7eae67894ccedbe1117e33b3abe544bca71"

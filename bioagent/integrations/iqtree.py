@@ -9,6 +9,7 @@ import tempfile
 
 from bioagent.config import IqtreeSettings
 from bioagent.models import PhylogenyResult
+from bioagent.integrations.galaxy_tool_executor import GalaxyToolExecutor
 
 
 IQTREE_FALLBACK_BINS = ["iqtree2", "iqtree"]
@@ -25,6 +26,7 @@ class IqtreePrerequisiteError(RuntimeError):
 @dataclass
 class IqtreeController:
     settings: IqtreeSettings
+    executor: GalaxyToolExecutor | None = None
 
     def resolve_binary(self) -> str | None:
         for name in [self.settings.iqtree_bin, *IQTREE_FALLBACK_BINS]:
@@ -38,13 +40,32 @@ class IqtreeController:
     def run(self, alignment_fasta: str, model: str | None = None) -> PhylogenyResult:
         if not self.settings.enabled:
             raise IqtreeUnavailableError("IQ-TREE is disabled in settings.")
-        binary = self.resolve_binary()
-        if binary is None:
-            raise IqtreeUnavailableError("IQ-TREE binary not found in PATH.")
 
         n_taxa = _count_fasta_records(alignment_fasta)
         if n_taxa < self.settings.min_sequences:
             raise IqtreePrerequisiteError(f"IQ-TREE requires at least {self.settings.min_sequences} sequences; got {n_taxa}.")
+
+        if self.executor is not None:
+            outputs = self.executor.execute(
+                "iqtree",
+                {"alignment": alignment_fasta},
+                {"modelling_parameters|automatic_model|cond_model|m": model or self.settings.model},
+            )
+            newick = outputs["tree"].strip()
+            if not newick.endswith(";") or "(" not in newick or ")" not in newick:
+                raise IqtreePrerequisiteError("Galaxy IQ-TREE produced invalid Newick output.")
+            return PhylogenyResult(
+                program="Galaxy IQ-TREE",
+                newick=newick,
+                best_model=_parse_best_model_text(outputs.get("report", "")),
+                n_taxa=n_taxa,
+                ufboot_replicates=int(self.settings.ufboot_replicates),
+                support_values_present=int(self.settings.ufboot_replicates) > 0,
+            )
+
+        binary = self.resolve_binary()
+        if binary is None:
+            raise IqtreeUnavailableError("IQ-TREE binary not found in PATH.")
 
         with tempfile.TemporaryDirectory(prefix="bioagent-iqtree-") as tempdir:
             root = Path(tempdir)
@@ -90,4 +111,9 @@ def _parse_best_model(path: Path) -> str:
     if not path.is_file():
         return ""
     match = re.search(r"Best-fit model according to BIC:\s*(\S+)", path.read_text(encoding="utf-8", errors="replace"))
+    return match.group(1) if match else ""
+
+
+def _parse_best_model_text(text: str) -> str:
+    match = re.search(r"Best-fit model according to BIC:\s*(\S+)", str(text or ""))
     return match.group(1) if match else ""

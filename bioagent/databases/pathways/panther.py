@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import urllib.parse
+
 from bioagent.databases.common import SeededConnector
 
 
@@ -10,11 +12,15 @@ class PANTHERConnector(SeededConnector):
     trust_level = "inferred"
     provider = "PANTHER"
     database_name = "PANTHER"
-    base_url = "https://www.pantherdb.org/search?q="
+    base_url = "https://pantherdb.org/services/oai/pantherdb/geneinfo"
     source_note = "Gene family, GO, and pathway classification context."
     trust_score = 0.84
     claim_template = "{database_name} provides family and pathway classification context for {query}."
     confidence = "low"
+
+    def build_url(self, normalized_query: str) -> str:
+        query = urllib.parse.urlencode({"geneInputList": normalized_query, "organism": "9606"})
+        return f"{self.base_url}?{query}"
 
     def can_handle(self, task) -> float:
         if task.task_intent == "orthology_lookup":

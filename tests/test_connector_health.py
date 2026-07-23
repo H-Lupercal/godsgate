@@ -109,6 +109,7 @@ class ConnectorHealthTests(unittest.TestCase):
             "mirbase": "https://www.mirbase.org/results/?query=TP53",
             "noncode": "http://www.noncode.org/search.php?keyword=TP53",
             "oma": "https://omabrowser.org/oma/home/",
+            "panther": "https://pantherdb.org/services/oai/pantherdb/geneinfo?geneInputList=TP53&organism=9606",
             "prosite": "https://prosite.expasy.org/cgi-bin/prosite/prosite-search-ac?query=TP53",
             "scop": "https://scop.mrc-lmb.cam.ac.uk/",
             "uniprot": "https://rest.uniprot.org/uniprotkb/search?",
@@ -121,6 +122,7 @@ class ConnectorHealthTests(unittest.TestCase):
         connectors = {connector.name: connector for connector in build_literature_connectors()}
 
         self.assertEqual(connectors["bioRxiv"].build_url("TP53"), "https://api.biorxiv.org/details/biorxiv/1")
+        self.assertEqual(connectors["medRxiv"].build_url("TP53"), "https://api.biorxiv.org/details/medrxiv/1")
         self.assertIn("https://www.ebi.ac.uk/europepmc/webservices/rest/search?", connectors["Research Square"].build_url("TP53"))
         self.assertIn("SRC:PPR", connectors["Research Square"].build_url("TP53"))
 

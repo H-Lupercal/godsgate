@@ -8,11 +8,90 @@ import unittest
 from unittest.mock import patch
 
 from bioagent.config import DiamondSettings, RetrievalSettings, Settings
+from bioagent.config import settings_to_toml
 from bioagent.environment import EnvironmentFileError, load_environment_file
 from bioagent.integrations.http_client import is_placeholder_email
 
 
 class ConfigTests(unittest.TestCase):
+    def test_biolib_provider_is_disabled_by_default(self) -> None:
+        self.assertFalse(Settings().protein_features.enabled)
+
+    def test_secret_fields_are_redacted_from_dataclass_representations(self) -> None:
+        settings = Settings()
+        settings.protein_features.biolib_token = "biolib-sensitive-value"
+        settings.bionemo.api_key = "nvidia-sensitive-value"
+        settings.esm.token = "biohub-sensitive-value"
+        settings.structure_prediction.forge_token = "forge-sensitive-value"
+        settings.modal_gateway.proxy_token_id = "modal-id-sensitive-value"
+        settings.modal_gateway.proxy_token_secret = "modal-secret-sensitive-value"
+        settings.galaxy_servers["base"].api_key = "galaxy-sensitive-value"
+
+        rendered = repr(settings)
+
+        for value in (
+            "biolib-sensitive-value",
+            "nvidia-sensitive-value",
+            "biohub-sensitive-value",
+            "forge-sensitive-value",
+            "modal-id-sensitive-value",
+            "modal-secret-sensitive-value",
+            "galaxy-sensitive-value",
+        ):
+            self.assertNotIn(value, rendered)
+
+    def test_hosted_endpoint_defaults_and_modal_env_overrides(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "GODSGATE_MODAL_GATEWAY_URL": "https://gateway.example.test",
+                "GODSGATE_MODAL_PROXY_TOKEN_ID": "wk-test",
+                "GODSGATE_MODAL_PROXY_TOKEN_SECRET": "ws-secret",
+            },
+            clear=True,
+        ):
+            settings = Settings.load(None)
+
+        self.assertEqual(settings.hosted_endpoint.auth_scheme, "bearer")
+        self.assertEqual(settings.modal_gateway.base_url, "https://gateway.example.test")
+        self.assertEqual(settings.modal_gateway.proxy_token_id, "wk-test")
+        self.assertEqual(settings.modal_gateway.proxy_token_secret, "ws-secret")
+
+    def test_settings_toml_never_serializes_hosted_secrets(self) -> None:
+        settings = Settings()
+        settings.modal_gateway.proxy_token_id = "wk-sensitive"
+        settings.modal_gateway.proxy_token_secret = "ws-sensitive"
+        settings.bionemo.api_key = "nv-sensitive"
+
+        payload = settings_to_toml(settings)
+
+        self.assertNotIn("wk-sensitive", payload)
+        self.assertNotIn("ws-sensitive", payload)
+        self.assertNotIn("nv-sensitive", payload)
+        self.assertIn('proxy_token_secret = ""', payload)
+
+    def test_environment_file_accepts_modal_runtime_credentials(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            path = Path(tempdir) / "credentials.env"
+            path.write_text(
+                "GODSGATE_MODAL_GATEWAY_URL=https://gateway.example.test\n"
+                "GODSGATE_MODAL_PROXY_TOKEN_ID=wk-test\n"
+                "GODSGATE_MODAL_PROXY_TOKEN_SECRET=ws-test\n",
+                encoding="utf-8",
+            )
+            path.chmod(0o600)
+            with patch.dict(os.environ, {}, clear=True):
+                loaded = load_environment_file(path)
+
+        self.assertEqual(
+            loaded,
+            [
+                "GODSGATE_MODAL_GATEWAY_URL",
+                "GODSGATE_MODAL_PROXY_TOKEN_ID",
+                "GODSGATE_MODAL_PROXY_TOKEN_SECRET",
+            ],
+        )
+
     def test_ncbi_api_key_env_override_applies_to_default_settings(self) -> None:
         with patch.dict("os.environ", {"GODSGATE_NCBI_API_KEY": "env-key"}, clear=False):
             settings = Settings.load(None)

@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from bioagent.models import PaperValidationReport, SectionDraft
 from bioagent.research.post_run_verification import (
     CHECK_ALIGNMENT,
-    CHECK_CLAIMVAL,
     CHECK_COILEDCOIL,
     CHECK_DOMAIN,
     CHECK_GALAXY,

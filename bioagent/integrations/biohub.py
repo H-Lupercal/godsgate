@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import math
 from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import urljoin
+from urllib.request import Request, urlopen
 
 from bioagent.integrations.model_service import (
     ModelBlocker,
@@ -40,7 +44,7 @@ class BiohubFacade:
             )
         self._token = value
         self._base_url = str(base_url or "https://biohub.ai").rstrip("/")
-        self._factory = sdk_factory or _ProductionSdkFactory()
+        self._factory = sdk_factory or _ProductionApiFactory()
 
     def __repr__(self) -> str:
         return f"BiohubFacade(base_url={self._base_url!r}, token=[REDACTED])"
@@ -137,63 +141,128 @@ class BiohubFacade:
         ) from exc
 
 
-class _ProductionSdkFactory:
+class _ProductionApiFactory:
     def embedding_client(self, *, model: str, url: str, token: str) -> object:
-        try:
-            from esm.sdk import esmc_client  # type: ignore
-            from esm.sdk.api import ESMProtein, LogitsConfig  # type: ignore
-        except ImportError as exc:
-            raise ModelServiceRequestError(
-                "The optional Biohub ESM SDK is not installed.",
-                blocker=ModelBlocker.SDK_MISSING.value,
-            ) from exc
-        raw_client = esmc_client(model=model, url=url, token=token)
-        return _ProductionEmbeddingClient(raw_client, ESMProtein, LogitsConfig)
+        return _ProductionEmbeddingClient(_BiohubHttpClient(url=url, token=token), model)
 
     def structure_client(self, *, model: str, url: str, token: str) -> object:
+        return _ProductionStructureClient(_BiohubHttpClient(url=url, token=token), model)
+
+
+class _ProviderHttpError(RuntimeError):
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class _BiohubHttpClient:
+    """Small, model-free client for Biohub's versioned JSON endpoints."""
+
+    def __init__(self, *, url: str, token: str, timeout_seconds: float = 300.0) -> None:
+        self._url = url.rstrip("/") + "/"
+        self._token = token
+        self._timeout_seconds = timeout_seconds
+
+    def post(self, endpoint: str, payload: dict[str, object]) -> dict[str, Any]:
+        request = Request(
+            urljoin(self._url, f"api/v1/{endpoint}"),
+            data=json.dumps(payload, allow_nan=False).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {self._token}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+            method="POST",
+        )
         try:
-            from esm.sdk.api import FoldingConfig  # type: ignore
-            from esm.sdk.forge import SequenceStructureForgeInferenceClient  # type: ignore
-            from esm.utils.structure.input_builder import ProteinInput, StructurePredictionInput  # type: ignore
-        except ImportError as exc:
-            raise ModelServiceRequestError(
-                "The optional Biohub ESM SDK is not installed.",
-                blocker=ModelBlocker.SDK_MISSING.value,
-            ) from exc
-        raw_client = SequenceStructureForgeInferenceClient(model=model, url=url, token=token)
-        return _ProductionStructureClient(raw_client, ProteinInput, StructurePredictionInput, FoldingConfig)
+            with urlopen(request, timeout=self._timeout_seconds) as response:
+                decoded = json.loads(response.read().decode("utf-8"))
+        except HTTPError as exc:
+            detail = exc.read(4096).decode("utf-8", errors="replace")
+            raise _ProviderHttpError(detail or str(exc), exc.code) from exc
+        except (URLError, TimeoutError, json.JSONDecodeError) as exc:
+            raise _ProviderHttpError(str(exc)) from exc
+        if not isinstance(decoded, dict):
+            raise _ProviderHttpError("Biohub returned a non-object JSON response.")
+        if "outputs" not in decoded and isinstance(decoded.get("data"), dict):
+            decoded = decoded["data"]
+        return decoded
 
 
 class _ProductionEmbeddingClient:
-    def __init__(self, client: object, protein_type: object, logits_config_type: object) -> None:
+    def __init__(self, client: _BiohubHttpClient, model: str) -> None:
         self._client = client
-        self._protein_type = protein_type
-        self._logits_config_type = logits_config_type
+        self._model = model
 
     def encode(self, sequence: str) -> object:
-        return self._client.encode(self._protein_type(sequence=sequence))
+        data = self._client.post(
+            "encode",
+            {
+                "inputs": {
+                    "sequence": sequence,
+                    "secondary_structure": None,
+                    "sasa": None,
+                    "coordinates": None,
+                },
+                "model": self._model,
+            },
+        )
+        outputs = data.get("outputs")
+        if not isinstance(outputs, dict) or not isinstance(outputs.get("sequence"), list):
+            raise _ProviderHttpError("Biohub encode response schema changed.")
+        return outputs
 
     def logits(self, encoded: object, *, return_embeddings: bool) -> object:
-        config = self._logits_config_type(sequence=True, return_embeddings=return_embeddings)
-        return self._client.logits(encoded, config)
+        if not isinstance(encoded, dict):
+            raise _ProviderHttpError("Biohub encoded input was invalid.")
+        data = self._client.post(
+            "logits",
+            {
+                "model": self._model,
+                "inputs": {"sequence": encoded.get("sequence")},
+                "logits_config": {
+                    "sequence": True,
+                    "return_embeddings": return_embeddings,
+                    "return_mean_embedding": False,
+                    "return_mean_hidden_states": False,
+                    "return_hidden_states": False,
+                    "sae_config": None,
+                },
+            },
+        )
+        return _EmbeddingAdapter(data.get("embeddings"))
+
+
+@dataclass(frozen=True)
+class _EmbeddingAdapter:
+    embeddings: object
 
 
 class _ProductionStructureClient:
-    def __init__(self, client: object, protein_type: object, input_type: object, config_type: object) -> None:
+    def __init__(self, client: _BiohubHttpClient, model: str) -> None:
         self._client = client
-        self._protein_type = protein_type
-        self._input_type = input_type
-        self._config_type = config_type
+        self._model = model
 
     def fold(self, sequence: str) -> object:
-        request = self._input_type(sequences=[self._protein_type(id="A", sequence=sequence)])
-        result = self._client.fold_all_atom(
-            request,
-            config=self._config_type(num_loops=3, num_sampling_steps=32, seed=0),
+        result = self._client.post(
+            "fold",
+            {
+                "sequence": sequence,
+                "msa": None,
+                "include_distogram": False,
+                "include_pae": False,
+                "include_pair_chains_iptm": False,
+                "num_sampling_steps": 32,
+                "num_loops": 3,
+                "include_embeddings": False,
+                "model": self._model,
+            },
         )
-        structure_text = result.complex.to_mmcif()
-        mean_plddt = _tensor_mean(result.plddt)
-        return _StructureAdapter(structure_text, "mmcif", mean_plddt)
+        coordinates = result.get("coordinates")
+        plddt = result.get("plddt")
+        structure_text = _coordinates_to_pdb(sequence, coordinates, plddt)
+        mean_plddt = _mean_numeric(plddt)
+        return _StructureAdapter(structure_text, "pdb", mean_plddt)
 
 
 @dataclass(frozen=True)
@@ -252,10 +321,70 @@ def _to_builtin(value: object) -> Any:
     return current
 
 
-def _tensor_mean(value: object) -> float | None:
-    mean = getattr(value, "mean", None)
-    if callable(mean):
-        result = mean()
-        item = getattr(result, "item", None)
-        return float(item() if callable(item) else result)
-    return None
+_THREE_LETTER = {
+    "A": "ALA", "C": "CYS", "D": "ASP", "E": "GLU", "F": "PHE", "G": "GLY",
+    "H": "HIS", "I": "ILE", "K": "LYS", "L": "LEU", "M": "MET", "N": "ASN",
+    "P": "PRO", "Q": "GLN", "R": "ARG", "S": "SER", "T": "THR", "V": "VAL",
+    "W": "TRP", "Y": "TYR",
+}
+
+
+def _coordinates_to_pdb(sequence: str, coordinates: object, plddt: object) -> str:
+    coords = _strip_singleton_batches(coordinates)
+    scores = _flatten_numbers(plddt)
+    if not isinstance(coords, list) or len(coords) != len(sequence):
+        raise _ProviderHttpError("Biohub fold coordinates did not match the input sequence.")
+    lines = ["REMARK 250 GENERATED FROM BIOHUB HOSTED ESMFOLD2"]
+    for index, (residue, atoms) in enumerate(zip(sequence, coords, strict=True), start=1):
+        if not isinstance(atoms, list) or len(atoms) < 2:
+            raise _ProviderHttpError("Biohub fold response omitted alpha-carbon coordinates.")
+        xyz = atoms[1]
+        if not isinstance(xyz, list) or len(xyz) != 3:
+            raise _ProviderHttpError("Biohub fold alpha-carbon coordinate shape changed.")
+        try:
+            x, y, z = (float(item) for item in xyz)
+        except (TypeError, ValueError) as exc:
+            raise _ProviderHttpError("Biohub fold coordinates were non-numeric.") from exc
+        confidence = scores[index - 1] if index <= len(scores) else 0.0
+        lines.append(
+            f"ATOM  {index:5d}  CA  {_THREE_LETTER.get(residue, 'UNK'):>3s} A{index:4d}    "
+            f"{x:8.3f}{y:8.3f}{z:8.3f}  1.00{confidence:6.2f}           C"
+        )
+    lines.extend(["TER", "END", ""])
+    return "\n".join(lines)
+
+
+def _strip_singleton_batches(value: object) -> object:
+    current = value
+    while isinstance(current, list) and len(current) == 1 and isinstance(current[0], list):
+        candidate = current[0]
+        if candidate and isinstance(candidate[0], list):
+            current = candidate
+        else:
+            break
+    return current
+
+
+def _flatten_numbers(value: object) -> list[float]:
+    current = value
+    while isinstance(current, list) and len(current) == 1 and isinstance(current[0], list):
+        current = current[0]
+    if not isinstance(current, list):
+        return []
+    result: list[float] = []
+    for item in current:
+        if isinstance(item, list):
+            result.extend(_flatten_numbers(item))
+        else:
+            try:
+                number = float(item)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(number):
+                result.append(number)
+    return result
+
+
+def _mean_numeric(value: object) -> float | None:
+    values = _flatten_numbers(value)
+    return sum(values) / len(values) if values else None

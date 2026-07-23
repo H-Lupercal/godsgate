@@ -621,6 +621,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
                 domains=DomainSettings(enabled=False),
                 alignment=AlignmentSettings(enabled=False),
             )
+            settings.execution_policy.scientific_tool_execution = "allow_local"
             pipeline = AutonomousBioPipeline(settings)
             self._install_online_intent_contract(pipeline, should_execute_pipeline=True)
             pipeline.retrieval.resolve = lambda parsed, strategy=None, sources=None: SequenceRecord(
@@ -658,6 +659,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
                 domains=DomainSettings(enabled=False),
                 alignment=AlignmentSettings(enabled=False),
             )
+            settings.execution_policy.scientific_tool_execution = "allow_local"
             pipeline = AutonomousBioPipeline(settings)
             self._install_online_intent_contract(pipeline, should_execute_pipeline=True, novelty_required=True)
 
@@ -687,6 +689,7 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
                 domains=DomainSettings(enabled=False),
                 alignment=AlignmentSettings(enabled=False),
             )
+            settings.execution_policy.scientific_tool_execution = "allow_local"
             pipeline = AutonomousBioPipeline(settings)
             self._install_online_intent_contract(pipeline, should_execute_pipeline=True)
             parsed_queries: list[str] = []
@@ -1230,15 +1233,13 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             pipeline_state = json.loads((output_dir / "analysis" / "pipeline_state.json").read_text(encoding="utf-8"))
             execution_summary = json.loads((output_dir / "analysis" / "execution_summary.json").read_text(encoding="utf-8"))
 
-            self.assertEqual(pipeline_state.get("mode"), "local_fallback_executed")
+            self.assertEqual(pipeline_state.get("mode"), "blocked_missing_prerequisites")
             self.assertEqual(pipeline_state.get("branch"), "nonsequence_pipeline_bulk_rnaseq")
-            self.assertEqual(pipeline_state.get("scientific_quality"), "exploratory_local")
-            self.assertIn("Galaxy API unavailable", str(pipeline_state.get("fallback_reason", "")))
-            self.assertEqual(execution_summary.get("pipeline_run_status"), "PIPELINE_EXECUTED")
-            self.assertEqual(execution_summary.get("execution_mode"), "local_pipeline")
-            self.assertEqual(execution_summary.get("scientific_quality"), "exploratory_local")
-            self.assertTrue((output_dir / "analysis" / "differential_expression.json").is_file())
-            self.assertIn("Run status: PIPELINE_EXECUTED (LOCAL EXPLORATORY)", (output_dir / "final_research_paper.md").read_text(encoding="utf-8"))
+            self.assertIn("Galaxy API unavailable", pipeline_state.get("blocking_issues", []))
+            self.assertEqual(execution_summary.get("pipeline_run_status"), "PIPELINE_BLOCKED")
+            self.assertEqual(execution_summary.get("execution_mode"), "blocked")
+            self.assertFalse((output_dir / "analysis" / "differential_expression.json").is_file())
+            self.assertIn("Run status: PIPELINE_BLOCKED", (output_dir / "final_research_paper.md").read_text(encoding="utf-8"))
 
     def test_research_paper_workflow_writes_review_required_artifacts_for_untrusted_workflow(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
@@ -1278,12 +1279,11 @@ class ResearchWorkflowExecutorTests(unittest.TestCase):
             review_artifact = output_dir / "analysis" / "galaxy_workflows" / "workflow_review_required.json"
             execution_summary = json.loads((output_dir / "analysis" / "execution_summary.json").read_text(encoding="utf-8"))
 
-            self.assertEqual(pipeline_state.get("mode"), "local_fallback_executed")
-            self.assertEqual(pipeline_state.get("scientific_quality"), "exploratory_local")
-            self.assertEqual(pipeline_state.get("fallback_reason"), "workflow_review_required")
-            self.assertFalse(review_artifact.is_file())
-            self.assertEqual(execution_summary.get("pipeline_run_status"), "PIPELINE_EXECUTED")
-            self.assertEqual(execution_summary.get("scientific_quality"), "exploratory_local")
+            self.assertEqual(pipeline_state.get("mode"), "workflow_review_required")
+            self.assertEqual(pipeline_state.get("blocking_issues"), ["workflow_review_required"])
+            self.assertTrue(review_artifact.is_file())
+            self.assertEqual(execution_summary.get("pipeline_run_status"), "PIPELINE_BLOCKED")
+            self.assertEqual(execution_summary.get("execution_mode"), "blocked")
 
 
 if __name__ == "__main__":

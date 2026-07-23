@@ -71,7 +71,7 @@ def test_clean_is_blocked_instead_of_misreporting_distance_as_confidence(
     ready, blocker = client.readiness()
 
     assert ready is False
-    assert blocker == "unsupported_model_version"
+    assert blocker == "managed_endpoint_missing"
     with pytest.raises(Exception) as raised:
         client.predict_function("MKT", "seq1")
-    assert getattr(raised.value, "blocker", "") == "unsupported_model_version"
+    assert getattr(raised.value, "blocker", "") == "managed_endpoint_missing"

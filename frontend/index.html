@@ -11,10 +11,11 @@
       <div>
         <p class="eyebrow">Human review console</p>
         <h1>Godsgate Research Paper Agent</h1>
-        <p class="lede">Hermes-first bioinformatics paper generation with evidence tracking, optional local pipeline execution, and export-ready artifacts.</p>
+        <p class="lede">Hermes-first bioinformatics paper generation with evidence tracking, hosted scientific execution, and export-ready artifacts.</p>
         <div class="status-message">
-          Hermes is the primary default runtime. Some capabilities still depend on local tools and datasets, and this frontend reviews runs and artifacts served by the local Godsgate backend API.
+          Hermes is the primary default runtime. Model inference and scientific execution use hosted providers; this local console manages access and reviews Godsgate runs and artifacts.
         </div>
+        <button id="open-provider-setup" class="secondary-action topbar-action" type="button">Provider Setup</button>
       </div>
     </header>
 
@@ -90,6 +91,30 @@
     <footer class="footer-note">
       Frontend for Godsgate research-paper review. Hermes is the default primary runtime, and run artifacts, events, and packages are served from the local Godsgate backend.
     </footer>
+
+    <dialog id="provider-setup-dialog" aria-labelledby="provider-setup-title">
+      <div class="provider-dialog-shell">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Hosted connections</p>
+            <h2 id="provider-setup-title">Choose the tools Godsgate can use</h2>
+          </div>
+          <button id="close-provider-setup" type="button" class="text-action" aria-label="Close provider setup">Close</button>
+        </div>
+        <p class="provider-intro">
+          Select only the providers you want. Godsgate automates official sign-in where possible. When a provider requires a copied API key, its official page opens and the key is stored only in your protected local credential file.
+        </p>
+        <div id="provider-setup-status" class="status-message" role="status" aria-live="polite"></div>
+        <div id="provider-list" class="provider-list"></div>
+        <label class="consent-row" for="provider-setup-consent">
+          <input id="provider-setup-consent" type="checkbox">
+          I approve running the selected repository-owned setup actions and opening official provider pages.
+        </label>
+        <div class="provider-dialog-actions">
+          <button id="continue-provider-setup" class="primary-action" type="button">Continue</button>
+        </div>
+      </div>
+    </dialog>
 
     <script src="/frontend/app.js" defer></script>
   </body>

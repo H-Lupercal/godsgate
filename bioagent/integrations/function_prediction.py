@@ -7,13 +7,19 @@ import json
 from typing import Any
 
 from bioagent.config import FunctionPredictionSettings
-from bioagent.integrations.deepfri_local import DeepFriLocalRunner
-from bioagent.integrations.local_models import LocalModelUnavailableError
+from bioagent.execution_policy import (
+    require_hosted_gateway,
+    require_model_enabled,
+    require_model_license,
+)
 from bioagent.integrations.model_service import (
+    CapabilityReadiness,
     ModelBlocker,
     ModelServiceNotFoundError,
     ModelServiceRequestError,
+    readiness_ready,
 )
+from bioagent.integrations.modal_gateway import ModalGatewayClient
 from bioagent.models import EnzymeFunctionPrediction
 from bioagent.utils import normalize_sequence
 
@@ -21,54 +27,45 @@ from bioagent.utils import normalize_sequence
 @dataclass
 class FunctionPredictionClient:
     settings: FunctionPredictionSettings
-    deepfri_runner: DeepFriLocalRunner | None = None
+    deepfri_runner: object | None = None
+    gateway: ModalGatewayClient | None = None
 
     def available(self) -> bool:
-        ready, _ = self.readiness()
-        return ready
+        return readiness_ready(self.readiness())
 
-    def readiness(self) -> tuple[bool, str | None]:
+    def readiness(self) -> CapabilityReadiness | tuple[bool, str | None]:
         if not self.settings.enabled:
             return False, "disabled"
         if not self.settings.license_accepted:
-            return False, "function_model_license_not_accepted"
+            return False, ModelBlocker.LICENSE_NOT_ACCEPTED.value
         backend = self._backend()
-        if backend == "clean":
+        if backend not in {"clean", "deepfri"}:
             return False, ModelBlocker.UNSUPPORTED_MODEL_VERSION.value
-        elif backend == "deepfri":
-            return (self.deepfri_runner or DeepFriLocalRunner(self.settings)).readiness()
-        else:
-            return False, "function_backend_not_installed"
+        if self.gateway is None:
+            return False, ModelBlocker.MANAGED_ENDPOINT_MISSING.value
+        return self.gateway.operation_readiness(backend)
 
     def predict_function(self, sequence: str, sequence_id: str = "query") -> EnzymeFunctionPrediction:
+        backend = self._backend()
+        require_model_enabled(self.settings.enabled, operation=backend)
+        require_model_license(self.settings.license_accepted, operation=backend)
         normalized = _validate_protein_sequence(sequence)
-        self._ensure()
-        if self._backend() != "deepfri":
-            raise LocalModelUnavailableError(
-                "CLEAN distance output cannot be represented as a higher-is-better "
-                "Godsgate confidence without changing the evidence schema.",
+        if backend not in {"clean", "deepfri"}:
+            raise ModelServiceRequestError(
+                f"Unsupported hosted function backend '{backend}'.",
                 blocker=ModelBlocker.UNSUPPORTED_MODEL_VERSION.value,
             )
-        prediction = (self.deepfri_runner or DeepFriLocalRunner(self.settings)).predict(
-            normalized, sequence_id
+        gateway = require_hosted_gateway(backend, self.gateway)
+        payload = gateway.execute(
+            backend,
+            {"sequence": normalized, "sequence_id": sequence_id},
         )
-        if prediction.top_score is None:
-            raise ModelServiceNotFoundError("Function predictor returned no scored EC/GO prediction.")
-        return prediction
-
-    def _ensure(self) -> None:
-        ready, blocker = self.readiness()
-        if ready:
-            return
-        message = {
-            "disabled": "Function prediction is disabled.",
-            "function_model_license_not_accepted": "Function prediction requires accepting the verified backend license in function_prediction.license_accepted.",
-            "function_backend_not_installed": "Function prediction backend repository/module is not installed or configured.",
-            "function_model_weights_missing": "Function prediction weights/model files are missing.",
-            "gpu_unavailable": "Function prediction backend requires a GPU, but none was detected.",
-            "unsupported_model_version": "The selected function backend's score semantics are not supported by the current evidence schema.",
-        }.get(str(blocker), "Function prediction is unavailable.")
-        raise LocalModelUnavailableError(message, blocker=str(blocker or "function_backend_not_installed"))
+        return parse_function_prediction_output(
+            json.dumps(payload),
+            sequence_id=sequence_id,
+            model="CLEAN" if backend == "clean" else "DeepFRI",
+            max_predictions=self.settings.max_ec_predictions,
+        )
 
     def _backend(self) -> str:
         return str(self.settings.backend or "clean").strip().lower()

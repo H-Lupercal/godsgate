@@ -28,10 +28,17 @@ def validate_environment(settings: Settings, workflow_path: str | Path | None = 
 
     checks.append(_check_local_mirror(settings))
     checks.append(_check_ncbi_identity(settings))
-    checks.extend(_check_blast(settings, deep_blast=deep_blast))
-    checks.extend(_check_diamond(settings))
-    checks.extend(_check_domains(settings))
-    checks.extend(_check_alignment(settings))
+    remote_scientific = (
+        str(settings.execution_policy.scientific_tool_execution or "").lower()
+        == "remote_only"
+    )
+    if remote_scientific:
+        checks.extend(_check_remote_scientific_policy(settings))
+    else:
+        checks.extend(_check_blast(settings, deep_blast=deep_blast))
+        checks.extend(_check_diamond(settings))
+        checks.extend(_check_domains(settings))
+        checks.extend(_check_alignment(settings))
     checks.append(_check_hermes_inference(settings))
     checks.append(_check_pandoc())
     checks.extend(_check_galaxy(settings))
@@ -46,6 +53,58 @@ def validate_environment(settings: Settings, workflow_path: str | Path | None = 
         "skipped": sum(1 for check in checks if check.status == "skipped"),
     }
     return {"checks": to_jsonable(checks), "summary": summary}
+
+
+def _check_remote_scientific_policy(settings: Settings) -> list[EnvironmentCheck]:
+    server = settings.galaxy_servers.get(settings.default_galaxy_server)
+    galaxy_configured = bool(
+        server and server.enabled and str(server.api_key or "").strip()
+    )
+    return [
+        EnvironmentCheck(
+            name="scientific_tools.remote_only",
+            status="ok",
+            required=True,
+            detail=(
+                "Local scientific binaries and databases are excluded by policy; "
+                "exact hosted provider and Galaxy contracts are required."
+            ),
+            metadata={
+                "model_execution": settings.execution_policy.model_execution,
+                "scientific_tool_execution": settings.execution_policy.scientific_tool_execution,
+            },
+        ),
+        EnvironmentCheck(
+            name="blast.remote",
+            status="ok" if galaxy_configured else "warning",
+            required=True,
+            detail=(
+                "Galaxy BLAST contracts are configured; use doctor --hosted for authenticated live visibility."
+                if galaxy_configured
+                else "Galaxy BLAST requires an enabled server and API key."
+            ),
+            metadata={
+                "provider": "galaxy",
+                "configured": galaxy_configured,
+                "local_cli_allowed": False,
+                "live_probe": False,
+            },
+        ),
+        EnvironmentCheck(
+            name="domains.hosted",
+            status="ok" if galaxy_configured else "warning",
+            required=False,
+            detail="Pfam domain annotation is routed through the exact Galaxy InterProScan contract.",
+            metadata={"provider": "galaxy", "local_cli_allowed": False},
+        ),
+        EnvironmentCheck(
+            name="alignment.hosted",
+            status="ok" if galaxy_configured else "warning",
+            required=False,
+            detail="MAFFT is routed through Galaxy; Clustal Omega is blocked until an exact hosted contract is promoted.",
+            metadata={"provider": "galaxy", "local_cli_allowed": False},
+        ),
+    ]
 
 
 def validate_workflow(path: str | Path) -> dict[str, object]:

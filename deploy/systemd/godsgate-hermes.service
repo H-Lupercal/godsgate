@@ -1,0 +1,17 @@
+[Unit]
+Description=Godsgate Hermes hosted-inference bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/VSproj/godsgate
+EnvironmentFile=-%h/.config/godsgate/hosted-services.env
+ExecStart=%h/VSproj/godsgate/.venv-hosted/bin/python -m bioagent.cli serve-hermes --config configs/system.toml
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

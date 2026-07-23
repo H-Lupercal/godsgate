@@ -10,6 +10,7 @@ from unittest.mock import patch
 from bioagent.config import Settings
 from bioagent.controller import AutonomousBioPipeline
 from bioagent.integrations.model_service import ModelBlocker, ModelServiceRequestError
+from bioagent.integrations.alphamissense import AlphaMissenseClient
 from bioagent.models import to_jsonable
 from bioagent.tools.registry import build_tool_registry
 
@@ -263,6 +264,9 @@ class ModelEvidenceTests(unittest.TestCase):
             settings.alphamissense.dataset_version = "fixture-v1"
             settings.esm_atlas.enabled = True
             pipeline = AutonomousBioPipeline(settings)
+            # This deterministic fixture explicitly exercises the legacy parser;
+            # production pipeline construction routes AlphaMissense to Modal.
+            pipeline.alphamissense = AlphaMissenseClient(settings.alphamissense)
             registry = build_tool_registry(pipeline)
 
             with patch(

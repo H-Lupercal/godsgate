@@ -36,6 +36,7 @@ class FoldseekRemoteError(RuntimeError):
 @dataclass
 class FoldseekController:
     settings: FoldseekSettings
+    remote_only: bool = False
 
     def _local_db_present(self) -> bool:
         target = str(self.settings.target_database or "").strip()
@@ -49,7 +50,7 @@ class FoldseekController:
         return mode if mode in {"never", "fallback", "always"} else "fallback"
 
     def _remote_allowed(self) -> bool:
-        return self._remote_mode() != "never"
+        return self.remote_only or self._remote_mode() != "never"
 
     def available(self) -> bool:
         if not self.settings.enabled:
@@ -58,6 +59,8 @@ class FoldseekController:
         return bool(local_ok or self._remote_allowed())
 
     def _should_use_remote(self) -> bool:
+        if self.remote_only:
+            return True
         mode = self._remote_mode()
         if mode == "never":
             return False

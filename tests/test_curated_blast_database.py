@@ -7,7 +7,6 @@ import tempfile
 import unittest
 
 import bioagent.datasets.blast as blast_datasets
-import bioagent.integrations.blast as blast_module
 from bioagent.config import BlastSettings
 from bioagent.integrations.blast import BlastController, _local_blast_database_publication_ready, inspect_blast_database
 from bioagent.models import SequenceRecord, SequenceType
@@ -169,4 +168,3 @@ def _write_curated_marker(root: Path, name: str, dbtype: str) -> None:
         ),
         encoding="utf-8",
     )
-

@@ -9,6 +9,8 @@ import re
 from typing import Any
 
 from bioagent.config import AlphaMissenseSettings
+from bioagent.integrations.modal_gateway import ModalGatewayClient
+from bioagent.integrations.model_service import ModelBlocker, ModelServiceRequestError
 from bioagent.models import MissensePrediction
 
 
@@ -36,6 +38,7 @@ class _HeaderInfo:
 @dataclass
 class AlphaMissenseClient:
     settings: AlphaMissenseSettings
+    gateway: ModalGatewayClient | None = None
 
     def available(self) -> bool:
         path = str(self.settings.predictions_path or "").strip()
@@ -81,6 +84,45 @@ class AlphaMissenseClient:
         return payload
 
     def lookup(self, accession: str, protein_variant: str) -> MissensePrediction:
+        if self.gateway is not None:
+            normalized_accession = str(accession or "").strip().upper()
+            normalized_variant = _normalize_variant(protein_variant)
+            payload = self.gateway.execute(
+                "alphamissense",
+                {
+                    "accession": normalized_accession,
+                    "protein_variant": normalized_variant,
+                },
+            )
+            try:
+                returned_accession = str(payload["uniprot_accession"]).strip().upper()
+                returned_variant = _normalize_variant(str(payload["protein_variant"]))
+                pathogenicity = float(payload["am_pathogenicity"])
+                am_class = str(payload["am_class"]).strip().lower()
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ModelServiceRequestError(
+                    "Hosted AlphaMissense response schema changed.",
+                    blocker=ModelBlocker.RESPONSE_SCHEMA_CHANGED.value,
+                ) from exc
+            if (
+                returned_accession != normalized_accession
+                or returned_variant != normalized_variant
+                or not math.isfinite(pathogenicity)
+                or not 0.0 <= pathogenicity <= 1.0
+                or am_class not in VALID_CLASSES
+            ):
+                raise ModelServiceRequestError(
+                    "Hosted AlphaMissense response did not match the request or valid score bounds.",
+                    blocker=ModelBlocker.OUTPUT_INVALID.value,
+                )
+            return MissensePrediction(
+                uniprot_accession=returned_accession,
+                protein_variant=returned_variant,
+                am_pathogenicity=pathogenicity,
+                am_class=am_class,
+                dataset_version=str(payload.get("dataset_version") or ""),
+                source_url=str(payload.get("source_url") or self.settings.source_url),
+            )
         self._ensure_available()
         normalized_accession = str(accession or "").strip().upper()
         normalized_variant = _normalize_variant(protein_variant)

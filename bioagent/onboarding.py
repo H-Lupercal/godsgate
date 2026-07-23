@@ -9,11 +9,13 @@ import time
 from copy import deepcopy
 
 from bioagent.agent.hermes_inference import HermesInferenceClient
-from bioagent.config import Settings, settings_to_toml
+from bioagent.config import Settings, apply_environment_overrides, settings_to_toml
 from bioagent.databases.health import check_database_connectors
 from bioagent.galaxy_capabilities.matrix import build_capability_matrix
+from bioagent.integrations.model_service import ModelBlocker
 from bioagent.research.execution import build_capability_status
 from bioagent.validation import validate_environment, validate_workflow
+from bioagent.environment import EnvironmentFileError, load_environment_file
 
 
 def initialize_workspace(
@@ -86,6 +88,7 @@ def doctor_report(
     *,
     deep_blast: bool = False,
     live_models: bool = False,
+    hosted: bool = False,
 ) -> dict[str, object]:
     config_file = Path(config_path)
     settings = Settings.load(config_file) if config_file.exists() else Settings()
@@ -103,7 +106,91 @@ def doctor_report(
         "capability_matrix": capability_matrix,
         "ai_models": ai_models,
         "live_model_probes": _live_model_probe_report(ai_models) if live_models else {},
+        "hosted_probes": _hosted_probe_report(settings) if hosted else {},
+        "hosted_setup": hosted_provider_setup(settings),
         "workflow": workflow,
+    }
+
+
+def _hosted_probe_report(settings: Settings) -> dict[str, object]:
+    """Run provider-documented, non-workload probes only."""
+
+    from bioagent.integrations.bionemo_nim import BioNeMoClient
+    from bioagent.integrations.galaxy import GalaxyService
+    from bioagent.integrations.galaxy_tool_executor import CONTRACTS
+    from bioagent.integrations.modal_gateway import ModalGatewayClient
+
+    modal = ModalGatewayClient(settings.modal_gateway)
+    modal_operations = (
+        "alphamissense",
+        "alphafold3",
+        "boltz2",
+        "chai1",
+        "clean",
+        "colabfold",
+        "deeploc",
+        "deepfri",
+        "diffdock",
+        "esmfold",
+        "evo2_score",
+        "eggnog_lookup",
+        "openfold3",
+        "noncode_lookup",
+        "proteinmpnn",
+        "rfdiffusion",
+    )
+    nvidia = BioNeMoClient(settings.bionemo)
+    try:
+        _server_name, galaxy_client = GalaxyService(settings).client_for()
+        galaxy_auth = galaxy_client.authenticated_probe(timeout=10.0)
+    except Exception as exc:
+        galaxy_client = None
+        galaxy_auth = {
+            "service_reachable": False,
+            "authenticated": False,
+            "blocker": "probe_error",
+            "detail": str(exc),
+        }
+    galaxy_operations: dict[str, dict[str, object]] = {}
+    for operation, contract in sorted(CONTRACTS.items()):
+        visible = False
+        if galaxy_client is not None and contract.tool_id and galaxy_auth.get("authenticated"):
+            try:
+                visible = bool(galaxy_client.show_tool(contract.tool_id))
+            except Exception:
+                visible = False
+        blocker = None
+        if not contract.tool_id:
+            blocker = ModelBlocker.MANAGED_ENDPOINT_MISSING.value
+        elif not galaxy_auth.get("authenticated"):
+            blocker = str(galaxy_auth.get("blocker") or "galaxy_authentication_required")
+        elif not visible:
+            blocker = "live_visible_missing"
+        galaxy_operations[operation] = {
+            "configured": bool(contract.tool_id),
+            "reachable": bool(galaxy_auth.get("service_reachable")),
+            "authenticated": bool(galaxy_auth.get("authenticated")),
+            "contract_verified": visible,
+            "workload_verified": False,
+            "ready": blocker is None,
+            "blocker": blocker,
+            "provider": "galaxy",
+            "backend": contract.tool_id,
+            "model": contract.version,
+        }
+    return {
+        "modal_gateway": modal.probe().to_dict(),
+        "modal_operations": {
+            operation: modal.probe_operation(operation).to_dict()
+            for operation in modal_operations
+        },
+        "nvidia_operations": {
+            operation: nvidia.operation_readiness(operation, live=True).to_dict()
+            for operation in ("boltz2", "openfold3", "evo2", "rfdiffusion", "proteinmpnn", "diffdock")
+        },
+        "galaxy_auth": galaxy_auth,
+        "galaxy_operations": galaxy_operations,
+        "workload_submitted": False,
     }
 
 
@@ -169,7 +256,153 @@ def run_onboarding(
         "capability_matrix": capability_matrix,
         "starter_flows": starter_flows,
         "secrets": _secret_status(),
+        "hosted_setup": hosted_provider_setup(settings),
     }
+
+
+def hosted_provider_setup(settings: Settings) -> dict[str, object]:
+    """Return secret-free, conversational setup guidance for hosted providers."""
+
+    credential_file = str(Path.home() / ".config" / "godsgate" / "hosted-services.env")
+    biohub_configured = bool(
+        str(settings.esm.token or "").strip()
+        or str(settings.structure_prediction.forge_token or "").strip()
+    )
+    nvidia_configured = bool(str(settings.bionemo.api_key or "").strip())
+    galaxy_configured = bool(
+        any(str(server.api_key or "").strip() for server in settings.galaxy_servers.values())
+        or str(settings.galaxy.api_key or "").strip()
+    )
+    modal_url = bool(str(settings.modal_gateway.base_url or "").strip())
+    modal_auth = bool(
+        str(settings.modal_gateway.proxy_token_id or "").strip()
+        and str(settings.modal_gateway.proxy_token_secret or "").strip()
+    )
+    providers = [
+        _provider_setup_row(
+            "galaxy",
+            "Hosted scientific tools and workflows",
+            "configured" if galaxy_configured else "credential_missing",
+            ["GODSGATE_GALAXY_BASE_API_KEY"],
+            "https://usegalaxy.org/user/api_key",
+            "Sign in, open User → Preferences → Manage API key, and create or copy the key.",
+        ),
+        _provider_setup_row(
+            "hermes",
+            "Hosted reasoning and manuscript inference",
+            "probe_required" if settings.hermes.enabled else "disabled",
+            ["GODSGATE_HERMES_BRIDGE_TOKEN"],
+            "https://platform.openai.com/api-keys",
+            "Keep the hosted model credential in Hermes; Godsgate only needs the bridge token when bridge authentication is enabled.",
+        ),
+        _provider_setup_row(
+            "biohub",
+            "ESMC embeddings and ESMFold2",
+            "configured" if biohub_configured else "credential_missing",
+            ["GODSGATE_BIOHUB_API_TOKEN"],
+            "https://biohub.ai/console",
+            "Create a Biohub developer token.",
+        ),
+        _provider_setup_row(
+            "nvidia",
+            "Hosted or remotely deployed NVIDIA NIMs",
+            "configured" if nvidia_configured else "credential_missing",
+            ["GODSGATE_NGC_API_KEY"],
+            "https://org.ngc.nvidia.com/setup/api-keys",
+            "Create an NGC personal key with NVIDIA Public API Endpoints and Catalog permissions.",
+        ),
+        _provider_setup_row(
+            "modal",
+            "Managed remote endpoints for models without a stable vendor API",
+            "endpoint_missing" if not modal_url else "credential_missing" if not modal_auth else "configured",
+            [
+                "GODSGATE_MODAL_PROXY_TOKEN_ID",
+                "GODSGATE_MODAL_PROXY_TOKEN_SECRET",
+            ],
+            "https://modal.com/signup",
+            "Create a workspace, deploy the Godsgate gateway, then set its URL and the scoped proxy token ID/secret pair.",
+            endpoint_env="GODSGATE_MODAL_GATEWAY_URL",
+        ),
+        _provider_setup_row(
+            "ncbi",
+            "Higher-rate NCBI E-utilities",
+            "configured" if settings.retrieval.ncbi_api_key else "optional_credential_missing",
+            ["GODSGATE_NCBI_API_KEY"],
+            "https://www.ncbi.nlm.nih.gov/account/settings/",
+            "Create the API key from My NCBI Account Settings.",
+        ),
+        _provider_setup_row(
+            "openalex",
+            "Sustained OpenAlex literature retrieval",
+            "configured" if settings.retrieval.openalex_api_key else "optional_credential_missing",
+            ["GODSGATE_OPENALEX_API_KEY"],
+            "https://openalex.org/settings/api",
+            "Create an OpenAlex API key if higher-volume literature retrieval is needed.",
+        ),
+    ]
+    return {
+        "credential_file": credential_file,
+        "security_message": (
+            "Never paste API keys or tokens into Hermes or another conversation. "
+            f"Store them in {credential_file} with mode 600, then ask Godsgate to recheck setup."
+        ),
+        "providers": providers,
+        "commands": [
+            f'install -d -m 700 "{Path(credential_file).parent}"',
+            f'install -m 600 /dev/null "{credential_file}"',
+            (
+                "python3 -m bioagent.cli doctor --config configs/system.toml "
+                f'--env-file "{credential_file}" --hosted --json'
+            ),
+        ],
+    }
+
+
+def refresh_hosted_provider_setup(
+    settings: Settings,
+    credential_file: str | Path | None = None,
+) -> dict[str, object]:
+    """Reload the protected dotenv file and return secret-free provider state."""
+
+    path = Path(credential_file or Path.home() / ".config" / "godsgate" / "hosted-services.env").expanduser()
+    loaded: list[str] = []
+    reload_error: str | None = None
+    if path.exists():
+        try:
+            loaded = load_environment_file(path)
+            apply_environment_overrides(settings)
+        except EnvironmentFileError as exc:
+            reload_error = str(exc)
+    setup = hosted_provider_setup(settings)
+    setup["credential_file"] = str(path)
+    setup["loaded_environment_variables"] = loaded
+    setup["credential_reload"] = "error" if reload_error else "loaded" if loaded else "not_found_or_empty"
+    if reload_error:
+        setup["credential_reload_error"] = reload_error
+    return setup
+
+
+def _provider_setup_row(
+    provider: str,
+    capability: str,
+    state: str,
+    credential_env: list[str],
+    acquisition_url: str,
+    action: str,
+    *,
+    endpoint_env: str | None = None,
+) -> dict[str, object]:
+    row: dict[str, object] = {
+        "provider": provider,
+        "capability": capability,
+        "state": state,
+        "credential_env": credential_env,
+        "acquisition_url": acquisition_url,
+        "action": action,
+    }
+    if endpoint_env:
+        row["endpoint_env"] = endpoint_env
+    return row
 
 
 def _apply_onboarding_answers(settings: Settings, answers: dict[str, object]) -> None:
@@ -350,9 +583,11 @@ def _secret_status() -> dict[str, str]:
         for name in (
             "GODSGATE_API_TOKEN",
             "GODSGATE_BIOHUB_API_TOKEN",
-            "GODSGATE_BIOLIB_TOKEN",
             "GODSGATE_GALAXY_BASE_API_KEY",
             "GODSGATE_HERMES_BRIDGE_TOKEN",
+            "GODSGATE_MODAL_GATEWAY_URL",
+            "GODSGATE_MODAL_PROXY_TOKEN_ID",
+            "GODSGATE_MODAL_PROXY_TOKEN_SECRET",
             "GODSGATE_NCBI_API_KEY",
             "GODSGATE_NGC_API_KEY",
             "GODSGATE_OPENALEX_API_KEY",

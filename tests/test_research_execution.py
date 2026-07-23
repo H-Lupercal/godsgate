@@ -116,6 +116,7 @@ class ResearchExecutionTests(unittest.TestCase):
     def test_remote_blast_fallback_allows_sequence_pipeline_without_local_databases(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
             settings = Settings(blast=BlastSettings(database_root=str(Path(tempdir) / "missing-blast"), remote_mode="fallback"))
+            settings.execution_policy.scientific_tool_execution = "allow_local"
 
             decision = decide_execution_mode(
                 "Analyze this sequence with BLAST homology evidence: MKKLLPTAAAGLLLLAAQPAMA",
@@ -263,6 +264,7 @@ class ResearchExecutionTests(unittest.TestCase):
 
     def test_decide_execution_mode_uses_accession_from_context_for_sequence_prompt(self) -> None:
         settings = Settings()
+        settings.execution_policy.scientific_tool_execution = "allow_local"
         decision = decide_execution_mode(
             "Given the SARS-CoV-2 spike protein sequence, identify related coronavirus spike proteins using BLAST, align the top homologs, annotate domains, and summarize functional conservation.",
             build_research_plan("spike sequence analysis"),
@@ -282,6 +284,7 @@ class ResearchExecutionTests(unittest.TestCase):
 
     def test_context_accession_routes_even_when_prompt_says_sequence_evidence(self) -> None:
         settings = Settings()
+        settings.execution_policy.scientific_tool_execution = "allow_local"
 
         decision = decide_execution_mode(
             "For influenza hemagglutinin, retrieve sequence evidence, run similarity search and alignment, identify conserved regions, and summarize functional implications.",
@@ -301,6 +304,7 @@ class ResearchExecutionTests(unittest.TestCase):
 
     def test_multi_organism_gene_prompt_uses_human_reference_target(self) -> None:
         settings = Settings()
+        settings.execution_policy.scientific_tool_execution = "allow_local"
 
         decision = decide_execution_mode(
             "Compare BRCA1 ortholog evidence across human, mouse, and zebrafish using online gene/protein databases, literature retrieval, and sequence similarity evidence.",
@@ -314,6 +318,7 @@ class ResearchExecutionTests(unittest.TestCase):
 
     def test_forced_gene_context_routes_to_sequence_pipeline(self) -> None:
         settings = Settings()
+        settings.execution_policy.scientific_tool_execution = "allow_local"
         cases = [
             (
                 "For human TP53, retrieve canonical protein and gene evidence from online databases, summarize conserved domains, identify close homologs with BLAST, and produce a reproducible evidence-backed research report.",
@@ -377,7 +382,7 @@ class ResearchExecutionTests(unittest.TestCase):
 
         self.assertEqual(decision["execution_mode"], "blocked")
         self.assertEqual(decision["branch"], "blocked_missing_pipeline_target")
-        self.assertEqual(decision["route"], "local_pipeline")
+        self.assertEqual(decision["route"], "hosted_pipeline")
         self.assertFalse(decision["executable"])
         self.assertTrue(decision["needs_pipeline"])
         self.assertIn(
@@ -483,6 +488,7 @@ class ResearchExecutionTests(unittest.TestCase):
 
     def test_nonhuman_bracketed_organism_hint_is_preserved_for_gene_targets(self) -> None:
         settings = Settings()
+        settings.execution_policy.scientific_tool_execution = "allow_local"
         cases = [
             ("For NPR1 [Arabidopsis thaliana], retrieve gene and protein evidence.", "NPR1 [Arabidopsis thaliana]"),
             ("For SUB1A [Oryza sativa], retrieve sequence and domain evidence.", "SUB1A [Oryza sativa]"),
@@ -519,6 +525,7 @@ class ResearchExecutionTests(unittest.TestCase):
 
     def test_inline_amino_acid_sequence_routes_to_sequence_pipeline(self) -> None:
         settings = Settings()
+        settings.execution_policy.scientific_tool_execution = "allow_local"
         decision = decide_execution_mode(
             "Analyze this sequence as a novel antimicrobial peptide candidate with homology analysis: MKKLLPTAAAGLLLLAAQPAMA. Require BLAST evidence.",
             build_research_plan("antimicrobial peptide sequence homology analysis"),

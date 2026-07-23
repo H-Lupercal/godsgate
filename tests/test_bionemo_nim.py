@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from bioagent.config import BioNeMoSettings, Settings
+from bioagent.config import BioNeMoSettings, NimEndpointSettings, Settings
 from bioagent.integrations.bionemo_nim import (
     BioNeMoClient,
     parse_complex_response,
@@ -32,6 +32,105 @@ def _client() -> BioNeMoClient:
     return BioNeMoClient(
         BioNeMoSettings(enabled=True, api_key="secret-token", timeout_seconds=12)
     )
+
+
+def test_each_nim_has_an_independent_endpoint_contract() -> None:
+    settings = BioNeMoSettings(
+        enabled=True,
+        api_key="secret-token",
+        boltz2=NimEndpointSettings(
+            enabled=True,
+            base_url="https://boltz.example.test",
+            operation_path="/predict",
+            deployment_kind="hosted",
+            model_version="boltz-fixture",
+        ),
+        openfold3=NimEndpointSettings(
+            enabled=True,
+            base_url="https://of3.example.test",
+            operation_path="/fold",
+            deployment_kind="managed",
+            model_version="of3-fixture",
+        ),
+    )
+    client = BioNeMoClient(settings)
+
+    with patch(
+        "bioagent.integrations.bionemo_nim.http_post_json",
+        side_effect=[_fixture("nim_boltz2.json"), _fixture("nim_openfold3.json")],
+    ) as post:
+        complex_result = client.predict_complex(
+            [{"id": "A", "sequence": "MKT", "molecule_type": "protein"}]
+        )
+        structure_result = client.fold("MKT")
+
+    assert post.call_args_list[0].args[0] == "https://boltz.example.test/predict"
+    assert post.call_args_list[1].args[0] == "https://of3.example.test/fold"
+    assert complex_result.model_version == "boltz-fixture"
+    assert structure_result.model_version == "of3-fixture"
+
+
+def test_managed_nim_without_endpoint_has_precise_blocker() -> None:
+    settings = BioNeMoSettings(
+        enabled=True,
+        api_key="secret-token",
+        rfdiffusion=NimEndpointSettings(
+            enabled=True,
+            deployment_kind="managed",
+            base_url="",
+            operation_path="/v1/rfdiffusion",
+            model_version="1",
+        ),
+    )
+
+    readiness = BioNeMoClient(settings).operation_readiness("rfdiffusion")
+
+    assert readiness.to_dict()["ready"] is False
+    assert readiness.blocker == ModelBlocker.MANAGED_ENDPOINT_MISSING.value
+    assert readiness.backend == "rfdiffusion"
+
+
+def test_configured_nim_is_not_ready_until_exact_endpoint_probe_succeeds() -> None:
+    client = _client()
+    client.settings.boltz2.health_path = "/ready"
+
+    configured = client.operation_readiness("boltz2")
+    live = client.operation_readiness(
+        "boltz2",
+        live=True,
+        request_json=lambda **_kwargs: {"status": "ready"},
+    )
+
+    assert configured.configured is True
+    assert configured.to_dict()["ready"] is False
+    assert configured.blocker == ModelBlocker.LIVE_PROBE_UNSUPPORTED.value
+    assert live.to_dict()["ready"] is True
+    assert live.authenticated is True
+    assert live.contract_verified is True
+
+
+def test_hosted_nim_without_documented_health_route_is_not_falsely_unavailable() -> None:
+    settings = BioNeMoSettings(
+        enabled=True,
+        api_key="secret-token",
+        boltz2=NimEndpointSettings(
+            enabled=True,
+            base_url="https://health.api.nvidia.com",
+            operation_path="/v1/biology/mit/boltz2/predict",
+            deployment_kind="hosted",
+            health_path="",
+        ),
+    )
+    requester = patch("bioagent.integrations.bionemo_nim._health_request")
+
+    with requester as health_request:
+        readiness = BioNeMoClient(settings).operation_readiness("boltz2", live=True)
+
+    health_request.assert_not_called()
+    assert readiness.configured is True
+    assert readiness.to_dict()["ready"] is False
+    assert readiness.blocker == ModelBlocker.LIVE_PROBE_UNSUPPORTED.value
+    assert "workload" in readiness.detail.lower()
 
 
 def test_boltz2_uses_documented_payload_and_parses_ligand_affinity() -> None:
@@ -85,7 +184,19 @@ def test_openfold3_uses_documented_envelope_and_response_schema() -> None:
                 {
                     "input_id": "protein-1",
                     "molecules": [
-                        {"type": "protein", "id": "A", "sequence": "MKT"}
+                        {
+                            "type": "protein",
+                            "id": "A",
+                            "sequence": "MKT",
+                            "msa": {
+                                "main": {
+                                    "a3m": {
+                                        "alignment": ">query\nMKT",
+                                        "format": "a3m",
+                                    }
+                                }
+                            },
+                        }
                     ],
                     "output_format": "cif",
                 }
@@ -159,8 +270,10 @@ def test_evo2_capability_is_blocked_even_when_other_nims_are_configured() -> Non
 
     status = build_capability_status(settings)
 
-    assert status["complex_affinity_boltz2_nim"]["ready"] is True
-    assert status["structure_prediction_openfold3_nim"]["ready"] is True
+    assert status["complex_affinity_boltz2_nim"]["ready"] is False
+    assert status["complex_affinity_boltz2_nim"]["configured"] is True
+    assert status["structure_prediction_openfold3_nim"]["ready"] is False
+    assert status["structure_prediction_openfold3_nim"]["configured"] is True
     assert status["genomic_scoring_evo2_nim"]["ready"] is False
     assert (
         status["genomic_scoring_evo2_nim"]["blocker"]

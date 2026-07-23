@@ -42,7 +42,9 @@ class CapabilityMatrixTests(unittest.TestCase):
                 status = build_capability_status(settings)
 
         row = status["variant_effect_missense"]
-        self.assertTrue(row["ready"])
+        self.assertFalse(row["ready"])
+        self.assertTrue(row["configured"])
+        self.assertFalse(row["live_verified"])
         self.assertTrue(row["dataset_status"]["schema_valid"])
         self.assertTrue(row["dataset_status"]["index_valid"])
         self.assertEqual(row["dataset_status"]["dataset_version"], "fixture-v1")
@@ -53,8 +55,8 @@ class CapabilityMatrixTests(unittest.TestCase):
         settings.bionemo.api_key = "configured-token"
 
         with patch(
-            "bioagent.integrations.bionemo_nim.BioNeMoClient.readiness",
-            return_value=CapabilityReadiness.configured_ready(
+            "bioagent.integrations.bionemo_nim.BioNeMoClient.operation_readiness",
+            return_value=CapabilityReadiness.live_ready(
                 provider="nvidia",
                 backend="bionemo-nim",
             ),
@@ -68,11 +70,47 @@ class CapabilityMatrixTests(unittest.TestCase):
         self.assertTrue(row["configured"])
         self.assertTrue(row["ready"])
         self.assertTrue(row["ready_local"])
-        self.assertFalse(row["live_verified"])
+        self.assertTrue(row["live_verified"])
         self.assertEqual(row["state"], "ready")
         self.assertIsNone(row["blocker"])
         self.assertEqual(row["provider"], "nvidia")
         self.assertEqual(row["backend"], "bionemo-nim")
+
+    def test_modal_backed_capabilities_report_remote_gateway_readiness(self) -> None:
+        settings = Settings()
+        settings.modal_gateway.enabled = True
+        settings.modal_gateway.base_url = "https://example--godsgate.modal.run"
+        settings.modal_gateway.proxy_token_id = "id"
+        settings.modal_gateway.proxy_token_secret = "secret"
+        settings.alphamissense.enabled = True
+        settings.function_prediction.enabled = True
+        settings.function_prediction.license_accepted = True
+        settings.local_complex.enabled = True
+        settings.design_mode.enabled = True
+        settings.design_mode.biosecurity_ack = True
+        settings.alphafold3.enabled = True
+        settings.alphafold3.weights_terms_accepted = True
+        settings.alphafold3.non_commercial_ack = True
+
+        with patch(
+            "bioagent.agent.hermes_inference.HermesInferenceClient.readiness_probe",
+            return_value={"ok": False},
+        ):
+            status = build_capability_status(settings)
+
+        for capability in (
+            "variant_effect_missense",
+            "function_prediction_ec",
+            "complex_prediction_boltz2_local",
+            "protein_design_rfdiffusion",
+            "complex_prediction_alphafold3",
+        ):
+            with self.subTest(capability=capability):
+                row = status[capability]
+                self.assertEqual(row["provider"], "modal")
+                self.assertTrue(row["remote_data"])
+                self.assertFalse(row["ready"])
+                self.assertTrue(row["configured"])
 
     def test_implemented_esm_backend_can_report_ready_from_legacy_tuple(self) -> None:
         settings = Settings()
@@ -89,7 +127,7 @@ class CapabilityMatrixTests(unittest.TestCase):
             status = build_capability_status(settings)
 
         row = status["protein_embeddings_esm"]
-        self.assertTrue(row["ready"])
+        self.assertFalse(row["ready"])
         self.assertTrue(row["ready_local"])
         self.assertFalse(row["live_verified"])
         self.assertEqual(row["state"], "ready")
@@ -110,7 +148,7 @@ class CapabilityMatrixTests(unittest.TestCase):
             status = build_capability_status(settings)
 
         row = status["structure_prediction"]
-        self.assertTrue(row["ready"])
+        self.assertFalse(row["ready"])
         self.assertEqual(row["provider"], "biohub")
         self.assertEqual(row["backend"], "biohub_structure")
         self.assertIsNone(row["blocker"])
@@ -316,6 +354,7 @@ class CapabilityMatrixTests(unittest.TestCase):
     def test_variant_effect_missense_blocks_when_predictions_file_is_not_configured(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
             settings = _settings_with_catalogs(Path(tempdir), tool_status="trusted_validated")
+            settings.alphamissense.enabled = True
 
             with patch(
                 "bioagent.galaxy_capabilities.matrix.GalaxyClient",
@@ -327,9 +366,9 @@ class CapabilityMatrixTests(unittest.TestCase):
                 matrix = build_capability_matrix(settings)
 
         row = _row(matrix, "variant_effect_missense", "variant_effect_missense")
-        self.assertEqual(row["category"], "local")
+        self.assertEqual(row["category"], "hosted")
         self.assertEqual(row["runnable"], "no")
-        self.assertEqual(row["blocker"], "database_missing")
+        self.assertEqual(row["blocker"], "disabled")
 
     def test_variant_effect_missense_is_runnable_when_fixture_file_is_configured(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
@@ -337,6 +376,7 @@ class CapabilityMatrixTests(unittest.TestCase):
             settings = _settings_with_catalogs(root, tool_status="trusted_validated")
             fixture = _write_alphamissense_fixture(root)
             settings.alphamissense.predictions_path = str(fixture)
+            settings.alphamissense.enabled = True
 
             with patch(
                 "bioagent.galaxy_capabilities.matrix.GalaxyClient",
@@ -348,9 +388,9 @@ class CapabilityMatrixTests(unittest.TestCase):
                 matrix = build_capability_matrix(settings)
 
         row = _row(matrix, "variant_effect_missense", "variant_effect_missense")
-        self.assertEqual(row["category"], "local")
-        self.assertEqual(row["runnable"], "yes")
-        self.assertIsNone(row["blocker"])
+        self.assertEqual(row["category"], "hosted")
+        self.assertEqual(row["runnable"], "no")
+        self.assertEqual(row["blocker"], "disabled")
         self.assertEqual(row["dataset_status"]["configured_path"], str(fixture))
         self.assertTrue(row["dataset_status"]["schema_valid"])
         self.assertFalse(row["dataset_status"]["index_valid"])

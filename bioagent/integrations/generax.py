@@ -8,6 +8,8 @@ import tempfile
 
 from bioagent.config import GeneraxSettings
 from bioagent.models import ReconciliationResult
+from bioagent.integrations.galaxy_tool_executor import GalaxyToolExecutor
+import json
 
 
 class GeneraxUnavailableError(RuntimeError):
@@ -21,6 +23,7 @@ class GeneraxPrerequisiteError(RuntimeError):
 @dataclass
 class GeneraxController:
     settings: GeneraxSettings
+    executor: GalaxyToolExecutor | None = None
 
     def available(self) -> bool:
         return bool(self.settings.enabled and shutil.which(self.settings.generax_bin))
@@ -37,6 +40,43 @@ class GeneraxController:
             raise GeneraxPrerequisiteError("species_tree_required")
         if not gene_to_species:
             raise GeneraxPrerequisiteError("gene_to_species_mapping_required")
+        if self.executor is not None:
+            mapping = "".join(
+                f"{gene} {species}\n" for gene, species in gene_to_species.items()
+            )
+            inputs = {
+                "alignment": alignment_fasta,
+                "species_tree": species_tree_newick,
+                "mapping": mapping,
+            }
+            if starting_gene_tree_newick:
+                inputs["starting_gene_tree"] = starting_gene_tree_newick
+            outputs = self.executor.execute(
+                "generax",
+                inputs,
+                {
+                    "family_name": family_name,
+                    "rec_model": self.settings.rec_model,
+                    "strategy": self.settings.strategy,
+                },
+            )
+            tree = outputs["tree"].strip()
+            if not tree.endswith(";"):
+                raise GeneraxPrerequisiteError("Galaxy GeneRax produced invalid Newick output.")
+            try:
+                events = json.loads(outputs.get("events", "{}"))
+            except json.JSONDecodeError:
+                events = {}
+            return ReconciliationResult(
+                program="Galaxy GeneRax",
+                rec_model=self.settings.rec_model,
+                family_name=family_name,
+                reconciled_gene_tree_newick=tree,
+                species_tree_newick=species_tree_newick,
+                duplications=_optional_int(events.get("duplications")),
+                transfers=_optional_int(events.get("transfers")),
+                losses=_optional_int(events.get("losses")),
+            )
         if not self.settings.enabled or shutil.which(self.settings.generax_bin) is None:
             raise GeneraxUnavailableError("GeneRax binary not found in PATH.")
 
@@ -113,3 +153,10 @@ class GeneraxController:
                 transfers=transfers,
                 losses=losses,
             )
+
+
+def _optional_int(value: object) -> int | None:
+    try:
+        return None if value is None else int(value)
+    except (TypeError, ValueError):
+        return None

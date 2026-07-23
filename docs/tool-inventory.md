@@ -39,7 +39,7 @@ successor and keep failures fail-closed.
 | AlphaMissense | Indexed lookup of precomputed human missense predictions; no GPU or API key. | Implemented local dataset client/tool with versioned index validation; prediction-only and non-clinical. | <https://github.com/google-deepmind/alphamissense> |
 | ESM Atlas | Fetch precomputed ESMFold structures for MGnify protein identifiers; no API key. | Implemented best-effort, schema-strict public API lookup; disabled by default and never load-bearing. | <https://esmatlas.com/about> |
 | Foldseek | Structure similarity search, local or remote. | Implemented local/remote runner and structural-homology gate. | <https://github.com/steineggerlab/foldseek> |
-| Biohub ESM C / ESMFold2 | Hosted residue embeddings and single-sequence structure prediction. | Implemented optional hosted SDK adapters; API token required. | <https://github.com/Biohub/esm> |
+| Biohub ESM C / ESMFold2 | Hosted residue embeddings and single-sequence structure prediction. | Implemented direct HTTPS adapter; API token required; no local model runtime. | <https://biohub.ai> |
 | NVIDIA Boltz-2 / OpenFold3 NIM | Hosted complex/affinity and structure prediction. | Implemented operation-specific synchronous REST contracts; NVIDIA key required. | <https://docs.nvidia.com/nim/bionemo/> |
 | DeepTMHMM / SignalP 6 | Topology and signal-peptide prediction through BioLib. | Implemented fixed-operation isolated worker; token and accepted DTU/BioLib terms required. | <https://biolib.com/docs/using-applications/python/> |
 | ESMFold v1 / ColabFold | Optional local single-sequence structure prediction. | Implemented gated runners; local weights/SDK or binary and GPU posture required. | <https://github.com/facebookresearch/esm> |
@@ -155,7 +155,7 @@ artifacts, and fail-closed capability checks.
 |---|---|---|---|
 | DeepTMHMM | Transmembrane topology prediction. | Implemented through the gated BioLib worker. | <https://biolib.com/DTU/DeepTMHMM/> |
 | SignalP 6.0 | Signal peptide prediction. | Implemented through the gated BioLib worker. | <https://biolib.com/DTU/SignalP-6/> |
-| DeepLoc 2.1 | Protein subcellular localization prediction. | Blocked: the configured DTU BioLib app is not published; no substitute is selected. | <https://services.healthtech.dtu.dk/services/DeepLoc-2.1/> |
+| DeepLoc 2.1 | Protein subcellular localization prediction. | Routed through the managed model gateway; blocked until the remote worker is deployed. | <https://services.healthtech.dtu.dk/services/DeepLoc-2.1/> |
 | DeepCoil2 | Coiled-coil prediction. | Candidate with Python-version friction. | <https://github.com/labstructbioinf/DeepCoil2> |
 | CLEAN | EC-number function prediction from learned representations. | Blocked: native outputs are lower-is-better cluster distances, while the current evidence schema assumes higher-is-better confidence. | <https://github.com/tttianhao/CLEAN> |
 | DeepFRI | Protein function prediction for GO/EC terms using sequence/structure features. | Implemented gated local sequence runner. | <https://github.com/flatironinstitute/DeepFRI> |

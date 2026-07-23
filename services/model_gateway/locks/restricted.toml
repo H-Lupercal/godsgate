@@ -1,0 +1,14 @@
+family = "restricted"
+base_image = "python@sha256:d50fb7611f86d04a3b0471b46d7557818d88983fc3136726336b2a4c657aa30b"
+license_gate = "alphafold3-weights-terms"
+license_url = "https://raw.githubusercontent.com/google-deepmind/alphafold3/a3b8355da1694eb28a6e54047db8c29cb699b1fa/WEIGHTS_TERMS_OF_USE.md"
+license_digest = "41adf62ff5eabc58831c828793988537948663c139f8b87d8d413851b150b6e5"
+python_packages = ["jax==0.6.2"]
+
+[operation_versions]
+alphafold3 = "3"
+evo2_score = "1"
+
+[[sources]]
+url = "https://github.com/google-deepmind/alphafold3.git"
+commit = "a3b8355da1694eb28a6e54047db8c29cb699b1fa"

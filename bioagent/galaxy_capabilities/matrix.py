@@ -127,13 +127,21 @@ def _local_rows(status: dict[str, object]) -> list[dict[str, object]]:
             continue
         item = dict(payload or {}) if isinstance(payload, dict) else {}
         ready = bool(item.get("ready"))
+        remote = bool(item.get("remote_data")) or str(item.get("provider") or "").lower() in {
+            "biohub",
+            "biolib",
+            "foldseek",
+            "galaxy",
+            "modal",
+            "nvidia",
+        }
         rows.append(
             {
-                "category": "local",
-                "kind": "local",
+                "category": "hosted" if remote else "local",
+                "kind": "hosted" if remote else "local",
                 "task": key,
                 "capability_id": key,
-                "local": "yes" if ready else ("maybe" if item.get("configured") else "no"),
+                "local": "no" if remote else ("yes" if ready else ("maybe" if item.get("configured") else "no")),
                 "states": {state: False for state in STATE_ORDER},
                 "state": "local_ready" if ready else "local_unavailable",
                 "runnable": "yes" if ready else "no",

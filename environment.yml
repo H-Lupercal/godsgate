@@ -1,26 +1,16 @@
 name: godsgate
 channels:
   - conda-forge
-  - bioconda
 dependencies:
   - python>=3.11
   - pip
 
-  # Local sequence/search tooling used by Godsgate doctor and workflows.
-  # blast should provide blastn, blastp, blastx, tblastn, makeblastdb,
-  # blastdbcmd, and update_blastdb.pl.
-  # hmmer should provide hmmscan and hmmpress.
-  - blast
-  - hmmer
-  - mafft
-  - clustalo
-  - diamond
-
-  # Export and smoke-check helpers.
+  # Non-scientific export and connectivity helpers. Model and scientific-tool
+  # execution is remote-only and must never be added to this environment.
   - pandoc
   - curl
-  - pytest
-
-  # Install Godsgate itself plus Python dependencies declared in pyproject.toml.
+  # Install locked Python runtime/development dependencies, then Godsgate itself
+  # without asking pip to resolve them again.
   - pip:
-      - -e .
+      - -r requirements-dev.lock
+      - -e . --no-deps

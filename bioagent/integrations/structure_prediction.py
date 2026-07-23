@@ -5,17 +5,19 @@ import json
 import warnings
 
 from bioagent.config import StructurePredictionSettings
+from bioagent.execution_policy import require_hosted_gateway, require_model_enabled
 from bioagent.integrations.alphafold import validate_structure_text
 from bioagent.integrations.biohub import BiohubFacade
 from bioagent.integrations.bionemo_nim import BioNeMoClient
-from bioagent.integrations.colabfold_local import ColabFoldLocalRunner
-from bioagent.integrations.esmfold_local import EsmFoldLocalRunner
-from bioagent.integrations.local_models import LocalModelUnavailableError
+from bioagent.integrations.modal_gateway import ModalGatewayClient
 from bioagent.integrations.model_service import (
+    CapabilityReadiness,
+    ModelBlocker,
     ModelServiceDisabledError,
     ModelServiceNotFoundError,
     ModelServiceRequestError,
     remote_readiness,
+    readiness_ready,
     require_credential,
     resolve_credential,
 )
@@ -28,46 +30,65 @@ class StructurePredictionClient:
     settings: StructurePredictionSettings
     bionemo: BioNeMoClient | None = None
     biohub_facade: BiohubFacade | None = None
-    esmfold_runner: EsmFoldLocalRunner | None = None
-    colabfold_runner: ColabFoldLocalRunner | None = None
+    esmfold_runner: object | None = None
+    colabfold_runner: object | None = None
+    gateway: ModalGatewayClient | None = None
 
     def available(self) -> bool:
-        ready, _ = self.readiness()
-        return ready
+        return readiness_ready(self.readiness())
 
-    def readiness(self) -> tuple[bool, str | None]:
+    def readiness(self) -> CapabilityReadiness | tuple[bool, str | None]:
+        if not self.settings.enabled:
+            return False, ModelBlocker.DISABLED.value
         backend = self._backend()
         if backend == "biohub_structure":
             return remote_readiness(enabled=self.settings.enabled, has_credential=bool(self._biohub_token()))
         if backend == "openfold3_nim":
             if not self.bionemo:
-                return False, "service_unconfigured"
-            return self.bionemo.readiness()
+                return False, ModelBlocker.PROVIDER_UNAVAILABLE.value
+            return self.bionemo.operation_readiness("openfold3")
         if backend == "esmfold_local":
-            return (self.esmfold_runner or EsmFoldLocalRunner(self.settings)).readiness()
-        elif backend == "colabfold":
-            return (self.colabfold_runner or ColabFoldLocalRunner(self.settings)).readiness()
+            if self.gateway is None:
+                return False, ModelBlocker.MANAGED_ENDPOINT_MISSING.value
+            return self.gateway.operation_readiness("esmfold")
+        if backend == "colabfold":
+            if self.gateway is None:
+                return False, ModelBlocker.MANAGED_ENDPOINT_MISSING.value
+            return self.gateway.operation_readiness("colabfold")
         else:
-            return False, "unsupported_backend"
+            return False, ModelBlocker.UNSUPPORTED_MODEL_VERSION.value
 
     def predict_structure(self, sequence: str, query_id: str = "query") -> PredictedStructure:
+        require_model_enabled(self.settings.enabled, operation="structure_prediction")
         normalized = _validate_protein_sequence(sequence)
         backend = self._backend()
+        if backend in {"esmfold_local", "colabfold"}:
+            operation = "esmfold" if backend == "esmfold_local" else "colabfold"
+            gateway = require_hosted_gateway(operation, self.gateway)
+            payload = gateway.execute(
+                operation,
+                {"sequence": normalized, "query_id": query_id},
+            )
+            prediction = parse_predicted_structure(
+                json.dumps(payload),
+                query_id=query_id,
+                model=operation,
+            )
+            validate_structure_text(
+                prediction.structure_text,
+                prediction.structure_format,
+            )
+            return prediction
         if backend == "biohub_structure":
             return self._predict_biohub_structure(normalized, query_id)
         if backend == "openfold3_nim":
             if not self.bionemo:
                 raise ModelServiceRequestError("OpenFold3 NIM backend is not configured.")
             return self.bionemo.fold(normalized, query_id=query_id)
-        if backend == "colabfold":
-            return (self.colabfold_runner or ColabFoldLocalRunner(self.settings)).fold(
-                normalized, query_id
-            )
-        if backend == "esmfold_local":
-            return (self.esmfold_runner or EsmFoldLocalRunner(self.settings)).fold(
-                normalized, query_id
-            )
-        raise LocalModelUnavailableError(f"Unsupported structure backend '{backend}'.", blocker="unsupported_backend")
+        raise ModelServiceRequestError(
+            f"Unsupported hosted structure backend '{backend}'.",
+            blocker=ModelBlocker.UNSUPPORTED_MODEL_VERSION.value,
+        )
 
     def _backend(self) -> str:
         backend = str(self.settings.backend or "biohub_structure").strip().lower()

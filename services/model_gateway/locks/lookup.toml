@@ -1,0 +1,19 @@
+family = "lookup"
+base_image = "python@sha256:d50fb7611f86d04a3b0471b46d7557818d88983fc3136726336b2a4c657aa30b"
+license_gate = "alphamissense-dataset-license"
+license_url = "https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode.txt"
+license_digest = "e66c269d4819aaab34b49ef5220c4ddab6756f21bb5180761a4eb8561f2b7bbd"
+python_packages = ["zstandard==0.23.0"]
+
+[operation_versions]
+alphamissense = "2026-07"
+eggnog_lookup = "1"
+noncode_lookup = "1"
+
+[[sources]]
+url = "https://github.com/google-deepmind/alphamissense.git"
+commit = "fe2dc845f93310abd6c1b0e8955d7a96c2144d66"
+
+[[assets]]
+url = "https://storage.googleapis.com/dm_alphamissense/AlphaMissense_hg38.tsv.gz"
+sha256 = "0516cfd71c0767ac8f9c469252d429000e94e02c008b6e3a46d4b4646fcd3475"

@@ -8,6 +8,7 @@ import tempfile
 
 from bioagent.config import ProfileHmmSettings
 from bioagent.models import ProfileHmmHit, ProfileHmmResult
+from bioagent.integrations.galaxy_tool_executor import GalaxyToolExecutor
 
 
 class ProfileHmmUnavailableError(RuntimeError):
@@ -17,8 +18,11 @@ class ProfileHmmUnavailableError(RuntimeError):
 @dataclass
 class ProfileHmmController:
     settings: ProfileHmmSettings
+    executor: GalaxyToolExecutor | None = None
 
     def available(self) -> bool:
+        if self.executor is not None:
+            return bool(self.settings.enabled)
         return bool(
             self.settings.enabled
             and shutil.which(self.settings.hmmbuild_bin)
@@ -31,6 +35,34 @@ class ProfileHmmController:
         sequences_fasta: str | None = None,
         profile_name: str = "custom",
     ) -> ProfileHmmResult:
+        if self.executor is not None:
+            if not self.settings.enabled:
+                raise ProfileHmmUnavailableError("Profile HMM support is disabled.")
+            profile = self.executor.execute(
+                "hmmbuild",
+                {"alignment": alignment_fasta},
+                {"hmmname": profile_name},
+            )["profile"]
+            n_sequences = _count_fasta_records(alignment_fasta)
+            if sequences_fasta is None:
+                return ProfileHmmResult(
+                    profile_name=profile_name,
+                    n_sequences_in_alignment=n_sequences,
+                    hmm_path=None,
+                    searched=False,
+                    hits=[],
+                )
+            table = self.executor.execute(
+                "hmmsearch",
+                {"profile": profile, "targets": sequences_fasta},
+            )["table"]
+            return ProfileHmmResult(
+                profile_name=profile_name,
+                n_sequences_in_alignment=n_sequences,
+                hmm_path=None,
+                searched=True,
+                hits=parse_tblout_text(table),
+            )
         if not self.available():
             raise ProfileHmmUnavailableError("hmmbuild/hmmsearch not found in PATH.")
 
@@ -86,10 +118,14 @@ class ProfileHmmController:
 
 
 def parse_tblout(path: Path) -> list[ProfileHmmHit]:
-    hits: list[ProfileHmmHit] = []
     if not path.is_file():
-        return hits
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        return []
+    return parse_tblout_text(path.read_text(encoding="utf-8", errors="replace"))
+
+
+def parse_tblout_text(text: str) -> list[ProfileHmmHit]:
+    hits: list[ProfileHmmHit] = []
+    for line in str(text or "").splitlines():
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue

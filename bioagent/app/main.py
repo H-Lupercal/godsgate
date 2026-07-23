@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import hmac
+import ipaddress
 import json
 import mimetypes
+import os
+import secrets
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -16,6 +20,14 @@ from bioagent.provenance import build_api_launch_context
 from bioagent.research.run_preview import build_run_preview
 from bioagent.config import Settings
 from bioagent.tools.registry import build_tool_registry
+from bioagent.provider_setup import (
+    DEFAULT_CREDENTIAL_FILE,
+    DEFAULT_PROJECT_ROOT,
+    ProviderSetupError,
+    begin_provider_setup,
+    complete_provider_credential,
+    provider_setup_catalog,
+)
 
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
@@ -62,7 +74,34 @@ def _runtime_options_from_payload(payload: dict[str, Any]) -> dict[str, object]:
         value = payload.get(key)
         if value not in (None, ""):
             options[key] = value
+    options["_input_origin"] = "web_api"
     return options
+
+
+def _is_loopback_host(host: str) -> bool:
+    normalized = host.strip().lower()
+    if normalized in {"localhost", ""}:
+        return True
+    try:
+        return ipaddress.ip_address(normalized).is_loopback
+    except ValueError:
+        return False
+
+
+def _require_safe_bind(host: str, auth_token: str) -> None:
+    if not _is_loopback_host(host) and not auth_token.strip():
+        raise ValueError("Refusing to expose Godsgate API without GODSGATE_API_TOKEN.")
+
+
+def _request_authorized(header_value: str, auth_token: str) -> bool:
+    token = auth_token.strip()
+    if not token:
+        return True
+    prefix = "Bearer "
+    if not header_value.startswith(prefix):
+        return False
+    supplied = header_value[len(prefix) :].strip()
+    return hmac.compare_digest(supplied, token)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -72,19 +111,59 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument("--workflow", default=str(DEFAULT_WORKFLOW))
     args = parser.parse_args(argv)
-    server = ThreadingHTTPServer((args.host, args.port), _make_handler(args.config, args.workflow))
+    auth_token = os.environ.get("GODSGATE_API_TOKEN", "").strip()
+    _require_safe_bind(args.host, auth_token)
+    server = ThreadingHTTPServer(
+        (args.host, args.port),
+        _make_handler(
+            args.config,
+            args.workflow,
+            auth_token,
+            setup_allowed=_is_loopback_host(args.host),
+        ),
+    )
     print(f"Serving Godsgate on http://{args.host}:{args.port}")
     server.serve_forever()
     return 0
 
 
-def _make_handler(config_path: str, workflow_path: str) -> type[BaseHTTPRequestHandler]:
+def _make_handler(
+    config_path: str,
+    workflow_path: str,
+    auth_token: str = "",
+    *,
+    setup_allowed: bool = True,
+    credential_file: str | Path = DEFAULT_CREDENTIAL_FILE,
+    project_root: str | Path = DEFAULT_PROJECT_ROOT,
+    provider_setup_action: Any = begin_provider_setup,
+) -> type[BaseHTTPRequestHandler]:
+    setup_nonce = secrets.token_urlsafe(32)
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "Godsgate/0.1"
         run_store = ResearchRunStore(DEFAULT_OUTPUTS)
+        setup_token = setup_nonce
 
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
+            if parsed.path.startswith("/v1/") and not self._api_request_authorized(auth_token):
+                return
+            pieces = [piece for piece in parsed.path.split("/") if piece]
+            if (
+                len(pieces) == 5
+                and pieces[:3] == ["v1", "setup", "providers"]
+                and pieces[4] in {"credential", "begin"}
+            ):
+                if not self._setup_request_authorized(setup_allowed):
+                    return
+                self._provider_setup_action(
+                    pieces[3],
+                    pieces[4],
+                    credential_file=credential_file,
+                    project_root=project_root,
+                    setup_action=provider_setup_action,
+                )
+                return
             if parsed.path == "/v1/research/preview":
                 self._create_preview(config_path)
                 return
@@ -106,9 +185,29 @@ def _make_handler(config_path: str, workflow_path: str) -> type[BaseHTTPRequestH
 
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
+            if parsed.path.startswith("/v1/") and not self._api_request_authorized(auth_token):
+                return
             pieces = [piece for piece in parsed.path.split("/") if piece]
             if parsed.path in {"/", "/app"}:
                 self._serve_static_file(FRONTEND_DIR / "index.html")
+                return
+            if parsed.path == "/v1/setup/providers":
+                if not setup_allowed:
+                    self._write_json(
+                        {"error": "provider setup is available only on a loopback bind"},
+                        HTTPStatus.FORBIDDEN,
+                    )
+                    return
+                try:
+                    payload = provider_setup_catalog(credential_file=credential_file)
+                except Exception:
+                    self._write_json(
+                        {"error": "provider setup status could not be read safely"},
+                        HTTPStatus.BAD_REQUEST,
+                    )
+                    return
+                payload["setup_token"] = self.setup_token
+                self._write_json(payload, HTTPStatus.OK)
                 return
             if len(pieces) == 2 and pieces[0] == "frontend":
                 self._serve_static_file(FRONTEND_DIR / pieces[1])
@@ -164,6 +263,72 @@ def _make_handler(config_path: str, workflow_path: str) -> type[BaseHTTPRequestH
 
         def log_message(self, format: str, *args: Any) -> None:
             print(f"{self.address_string()} - {format % args}")
+
+        def _api_request_authorized(self, auth_token: str) -> bool:
+            if _request_authorized(self.headers.get("Authorization", ""), auth_token):
+                return True
+            self._write_json({"error": "missing or invalid authorization token"}, HTTPStatus.UNAUTHORIZED)
+            return False
+
+        def _setup_request_authorized(self, allowed: bool) -> bool:
+            if not allowed:
+                self._write_json(
+                    {"error": "provider setup is available only on a loopback bind"},
+                    HTTPStatus.FORBIDDEN,
+                )
+                return False
+            supplied = self.headers.get("X-Godsgate-Setup-Token", "")
+            if supplied and hmac.compare_digest(supplied, self.setup_token):
+                return True
+            self._write_json(
+                {"error": "missing or invalid provider setup token"},
+                HTTPStatus.FORBIDDEN,
+            )
+            return False
+
+        def _provider_setup_action(
+            self,
+            provider_id: str,
+            action: str,
+            *,
+            credential_file: str | Path,
+            project_root: str | Path,
+            setup_action: Any,
+        ) -> None:
+            content_type = self.headers.get("content-type", "").lower()
+            if not content_type.startswith("application/json"):
+                self._write_json(
+                    {"error": "provider setup requires application/json"},
+                    HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+                )
+                return
+            try:
+                payload = self._read_json()
+                if action == "credential":
+                    result = complete_provider_credential(
+                        provider_id,
+                        payload.get("credential"),
+                        approved=payload.get("approved") is True,
+                        credential_file=credential_file,
+                        project_root=project_root,
+                    )
+                else:
+                    result = setup_action(
+                        provider_id,
+                        approved=payload.get("approved") is True,
+                        credential_file=credential_file,
+                        project_root=project_root,
+                    )
+            except (ProviderSetupError, ValueError) as exc:
+                self._write_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            except Exception:
+                self._write_json(
+                    {"error": "provider setup failed; no credential value was returned"},
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                )
+                return
+            self._write_json(result, HTTPStatus.OK)
 
         def _create_research_run(self, config_path: str, workflow_path: str) -> None:
             try:

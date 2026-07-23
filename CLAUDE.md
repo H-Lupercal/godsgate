@@ -125,6 +125,11 @@ bioagent serve-hermes               # Hermes inference bridge (needs GODSGATE_HE
 
 # Tests
 make test                           # or: python3 -m pytest tests
+make test-fast                      # excludes integration and slow end-to-end workflow tests
+make lint                           # Ruff high-confidence error/unused-code rules
+make typecheck                      # scoped mypy report
+make coverage                       # fast-suite branch coverage report
+make lock                           # regenerate requirements.lock + requirements-dev.lock
 python3 -m pytest tests/test_controller_workflow.py     # single file
 
 # Inspect / package existing runs

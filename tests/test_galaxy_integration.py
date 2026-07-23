@@ -107,6 +107,40 @@ class GalaxyIntegrationTests(unittest.TestCase):
         self.assertEqual(submitted_inputs["contrast"], "stress_vs_control")
         self.assertEqual(handle.metadata["input_bindings"], {"count_matrix": "counts", "sample_sheet": "samples"})
 
+    def test_collect_tool_outputs_matches_galaxy_output_keys_before_display_names(self) -> None:
+        client = GalaxyClient(GalaxyServerSettings(enabled=True, api_key="token"))
+        handle = GalaxyJobHandle(
+            history_id="hist-1",
+            job_id="job-1",
+            tool_id="mafft",
+            state="ok",
+            host="https://usegalaxy.org",
+            metadata={
+                "job_status": {
+                    "outputs": {
+                        "outputAlignment": {"id": "dataset-2", "src": "hda"}
+                    }
+                }
+            },
+        )
+
+        with tempfile.TemporaryDirectory() as tempdir, patch.object(
+            client._backend,
+            "list_history_datasets",
+            return_value=[
+                {"id": "dataset-1", "name": "sequences.fasta"},
+                {"id": "dataset-2", "name": "MAFFT on dataset 1"},
+            ],
+        ), patch.object(client._backend, "download_dataset") as download:
+            outputs = client.collect_tool_outputs(
+                handle,
+                destination_dir=tempdir,
+                output_expectations={"alignment": "outputAlignment"},
+            )
+
+        self.assertIn("alignment", outputs)
+        self.assertEqual(download.call_args.args[1], "dataset-2")
+
     def test_dynamic_galaxy_analysis_uses_supported_deseq2_tool_when_no_workflow_is_safe(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
             root = Path(tempdir)

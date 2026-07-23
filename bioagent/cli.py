@@ -9,6 +9,7 @@ from pathlib import Path
 from bioagent.app.main import main as serve_main
 from bioagent.config import Settings
 from bioagent.environment import EnvironmentFileError, load_environment_file
+from bioagent.provider_setup import DEFAULT_CREDENTIAL_FILE
 from bioagent.controller import AutonomousBioPipeline
 from bioagent.debug_loop_report import load_loop_artifact, render_loop_report, summarize_loop_results
 from bioagent.export.repo_packager import package_repo_export
@@ -42,6 +43,7 @@ KNOWN_COMMANDS = {
     "audit",
     "serve",
     "serve-hermes",
+    "setup-modal",
     "onboard",
     "init",
     "doctor",
@@ -58,10 +60,10 @@ KNOWN_COMMANDS = {
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run and manage the local autonomous bioinformatics pipeline.")
+    parser = argparse.ArgumentParser(description="Run and manage the hosted-API bioinformatics orchestration pipeline.")
     subparsers = parser.add_subparsers(dest="command")
 
-    run_parser = subparsers.add_parser("run", help="Run a local analysis.")
+    run_parser = subparsers.add_parser("run", help="Run a hosted bioinformatics analysis.")
     run_parser.add_argument("query", help="Gene symbol, accession, FASTA, or raw sequence.")
     run_parser.add_argument("--organism", default=None, help="Organism hint to apply to a bare gene symbol, equivalent to '[organism]'.")
     _add_runtime_arguments(run_parser)
@@ -128,12 +130,29 @@ def build_parser() -> argparse.ArgumentParser:
     serve_hermes_parser.add_argument("--host", default=None, help="Override host from [hermes].base_url.")
     serve_hermes_parser.add_argument("--port", type=int, default=None, help="Override port from [hermes].base_url.")
     serve_hermes_parser.add_argument("--config", default="configs/system.toml")
+    _add_environment_arguments(serve_hermes_parser)
+
+    setup_modal_parser = subparsers.add_parser(
+        "setup-modal",
+        help="Install/configure the opt-in hosted Modal model gateway.",
+    )
+    setup_modal_parser.add_argument(
+        "--credential-file",
+        default=str(Path.home() / ".config" / "godsgate" / "hosted-services.env"),
+    )
+    setup_modal_parser.add_argument("--environment", default="prod")
+    setup_modal_parser.add_argument("--modal-bin", default="modal")
+    setup_modal_parser.add_argument(
+        "--rotate-proxy-token",
+        action="store_true",
+        help="Create and select a new Modal runtime proxy token.",
+    )
 
     init_parser = subparsers.add_parser("init", help="Create a starter config and local directories.")
     _add_runtime_arguments(init_parser, include_workflow=False)
     init_parser.add_argument("--force", action="store_true", help="Overwrite an existing config file.")
 
-    doctor_parser = subparsers.add_parser("doctor", help="Validate the config, workflow, and local toolchain.")
+    doctor_parser = subparsers.add_parser("doctor", help="Validate configuration, workflow, and hosted-provider readiness.")
     _add_runtime_arguments(doctor_parser)
     doctor_parser.add_argument("--onboarding", action="store_true", help="Print the scriptable first-run onboarding report.")
     doctor_parser.add_argument(
@@ -146,6 +165,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Report safe hosted-model probe support without submitting biological workloads.",
     )
+    doctor_parser.add_argument(
+        "--hosted",
+        action="store_true",
+        help="Run only safe hosted health/metadata probes and include credential onboarding guidance.",
+    )
+    doctor_parser.add_argument("--json", action="store_true", help="Print JSON (the doctor output format).")
 
     onboard_parser = subparsers.add_parser("onboard", help="Run the first-clone onboarding wizard.")
     _add_runtime_arguments(onboard_parser, include_agent=False)
@@ -155,7 +180,7 @@ def build_parser() -> argparse.ArgumentParser:
     quickstart_parser = subparsers.add_parser("quickstart", help="Show the shortest path to a first successful run.")
     _add_runtime_arguments(quickstart_parser)
 
-    matrix_parser = subparsers.add_parser("capability-matrix", help="Show local and Galaxy capability readiness.")
+    matrix_parser = subparsers.add_parser("capability-matrix", help="Show hosted-provider and Galaxy capability readiness.")
     _add_runtime_arguments(matrix_parser, include_agent=False, include_workflow=False)
     matrix_parser.add_argument("--json", action="store_true", help="Print the matrix as JSON.")
 
@@ -254,10 +279,17 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _resolve_environment_file(explicit_path: str | None) -> str | None:
+    if explicit_path:
+        return explicit_path
+    default_path = Path(DEFAULT_CREDENTIAL_FILE).expanduser()
+    return str(default_path) if default_path.is_file() else None
+
+
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args(_normalize_argv(sys.argv[1:]))
-    env_file = getattr(args, "env_file", None)
+    env_file = _resolve_environment_file(getattr(args, "env_file", None))
     if env_file:
         try:
             load_environment_file(env_file, allow_insecure=bool(getattr(args, "allow_insecure_env_file", False)))
@@ -291,6 +323,7 @@ def main() -> None:
                     workflow_path=args.workflow,
                     deep_blast=bool(args.deep_blast),
                     live_models=bool(args.live_models),
+                    hosted=bool(args.hosted),
                 ),
                 indent=2,
             )
@@ -325,6 +358,21 @@ def main() -> None:
         if args.port is not None:
             forwarded.extend(["--port", str(args.port)])
         raise SystemExit(serve_hermes_main(forwarded))
+
+    if args.command == "setup-modal":
+        from bioagent.modal_setup import ModalSetupError, setup_modal
+
+        try:
+            result = setup_modal(
+                credential_file=args.credential_file,
+                environment=args.environment,
+                modal_bin=args.modal_bin,
+                rotate_proxy_token=bool(args.rotate_proxy_token),
+            )
+        except ModalSetupError as exc:
+            parser.error(str(exc))
+        print(json.dumps(result, indent=2))
+        return
 
     if args.command == "quickstart":
         print(json.dumps(quickstart_guide(args.config, agent_name=args.agent), indent=2))

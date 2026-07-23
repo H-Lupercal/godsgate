@@ -188,7 +188,9 @@ class PhylogenyHmmCapabilityGateTests(unittest.TestCase):
             "bioagent.research.execution.shutil.which",
             side_effect=lambda name: f"/usr/bin/{name}" if name in {"iqtree3", "hmmbuild", "hmmsearch", "generax"} else None,
         ):
-            status = execution.build_capability_status(Settings())
+            settings = Settings()
+            settings.execution_policy.scientific_tool_execution = "allow_local"
+            status = execution.build_capability_status(settings)
 
         self.assertTrue(status["phylogeny"]["ready"])
         self.assertTrue(status["profile_hmm"]["ready"])

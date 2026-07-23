@@ -1,5 +1,7 @@
 # AI Model Phase 4: Design and Docking Implementation Plan
 
+> **Superseded 2026-07-21:** Do not execute this local-model plan. The project now requires remote-only model and scientific-tool execution. Use [`2026-07-21-hosted-tools-full-connectivity.md`](2026-07-21-hosted-tools-full-connectivity.md), which preserves the safety gates while moving execution to authenticated hosted APIs.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Replace RFdiffusion, ProteinMPNN, and DiffDock stubs with explicit, local, biosecurity-gated, hypothesis-only runners.

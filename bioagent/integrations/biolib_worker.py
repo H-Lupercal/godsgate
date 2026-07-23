@@ -42,11 +42,17 @@ def execute_operation(
     input_fasta: str | Path,
     output_json: str | Path,
     *,
+    app_id: str | None = None,
     loader: Callable[[str], object] | None = None,
 ) -> None:
     spec = OPERATIONS.get(str(operation or "").strip().lower())
     if spec is None:
         raise ValueError("Unsupported BioLib operation. Allowed: deeptmhmm, signalp.")
+    selected_app = str(app_id or spec.app_id).strip()
+    if selected_app != spec.app_id:
+        raise ValueError(
+            f"BioLib app ID '{selected_app}' is not allowed for operation '{operation}'."
+        )
     fasta = Path(input_fasta).resolve()
     destination = Path(output_json).resolve()
     if not fasta.is_file():
@@ -56,17 +62,18 @@ def execute_operation(
 
         loader = biolib.load
 
-    app = loader(spec.app_id)
+    app = loader(selected_app)
     job = app.cli(args=spec.args(fasta))
     wait = getattr(job, "wait", None)
     if callable(wait):
         wait()
     exit_code = _call(job, "get_exit_code")
     if exit_code not in (None, 0, "0"):
-        stderr = str(_call(job, "get_stderr") or "").strip()
+        stderr = _job_text(_call(job, "get_stderr"))
+        diagnostic = stderr or _job_text(_call(job, "get_stdout"))
         raise RuntimeError(
             f"BioLib job exited with code {exit_code}"
-            + (f": {stderr}" if stderr else ".")
+            + (f": {diagnostic}" if diagnostic else ".")
         )
 
     result_dir = destination.parent / f"{operation}-files"
@@ -86,7 +93,7 @@ def execute_operation(
 
     payload = {
         "operation": operation,
-        "app_id": spec.app_id,
+        "app_id": selected_app,
         "app_version": str(getattr(app, "version", "") or ""),
         "exit_code": int(exit_code or 0),
         "output_file": result_path.name,
@@ -98,6 +105,14 @@ def execute_operation(
 def _call(value: object, name: str) -> object | None:
     method = getattr(value, name, None)
     return method() if callable(method) else None
+
+
+def _job_text(value: object | None) -> str:
+    if isinstance(value, bytes):
+        text = value.decode("utf-8", errors="replace")
+    else:
+        text = str(value or "")
+    return text.strip()[:4000]
 
 
 def _find_controlled_output(root: Path, names: tuple[str, ...]) -> Path | None:
@@ -113,8 +128,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--operation", required=True, choices=sorted(OPERATIONS))
     parser.add_argument("--input-fasta", required=True)
     parser.add_argument("--output-json", required=True)
+    parser.add_argument("--app-id", default="")
     args = parser.parse_args(argv)
-    execute_operation(args.operation, args.input_fasta, args.output_json)
+    execute_operation(
+        args.operation,
+        args.input_fasta,
+        args.output_json,
+        app_id=args.app_id or None,
+    )
     return 0
 
 

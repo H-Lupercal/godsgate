@@ -488,6 +488,9 @@ class ControllerWorkflowTests(unittest.TestCase):
                 alignment=AlignmentSettings(enabled=False),
             )
             pipeline = AutonomousBioPipeline(settings)
+            # Explicitly exercise the legacy local prerequisite branch; the
+            # production pipeline now injects the hosted Galaxy executor.
+            pipeline.domains.executor = None
 
             with self.assertRaises(RuntimeError):
                 pipeline.run("MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ", agent_name="hermes", workflow_path=str(workflow))
@@ -509,6 +512,9 @@ class ControllerWorkflowTests(unittest.TestCase):
                 alignment=AlignmentSettings(enabled=False),
             )
             pipeline = AutonomousBioPipeline(settings)
+            # Explicitly exercise the legacy local prerequisite branch; the
+            # production pipeline now injects the hosted Galaxy executor.
+            pipeline.domains.executor = None
 
             with self.assertRaises(RuntimeError):
                 pipeline.run("MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ", agent_name="hermes", workflow_path=str(workflow))

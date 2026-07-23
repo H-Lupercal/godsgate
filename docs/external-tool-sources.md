@@ -156,6 +156,49 @@ inStrain (Banfield lab) · StrainPhlAn (bioBakery/MetaPhlAn).
 
 ## 4. Public model lookup contracts (re-verified 2026-07-13)
 
+## Hosted model execution contracts (re-verified 2026-07-21)
+
+### Biohub ESM
+
+- **Provider/client:** `https://biohub.ai` through its versioned HTTPS JSON API;
+  the Godsgate client installs no ESM or tensor runtime.
+- **ESMC operation:** model ID `esmc-600m-2024-12`; Godsgate requests residue
+  embeddings, removes BOS/EOS rows when present, verifies one row per input
+  residue, and records the exact model ID and artifact hash.
+- **ESMFold2 operation:** model ID `esmfold2-fast-2026-05`; Godsgate submits a
+  sequence to the hosted `fold` endpoint, requires PDB/mmCIF coordinates,
+  validates confidence bounds, and records the exact model ID.
+- **Auth/readiness:** `GODSGATE_BIOHUB_API_TOKEN`. Biohub does not expose a
+  documented zero-workload health contract through this SDK, so configuration
+  alone is never reported as ready; readiness requires the opt-in workload smoke.
+- **Execution:** the SDK is only a hosted API client. No ESM weights are loaded by
+  Godsgate and local ESMFold/ColabFold routing is rejected by the remote-only policy.
+
+### BioLib protein features
+
+- **Published BioLib apps:** `DTU/DeepTMHMM` and `DTU/SignalP-6` are visible in
+  BioLib's official catalog and execute as BioLib remote jobs via `pybiolib`.
+- **DeepLoc:** the current official DTU service is DeepLoc 2.1, but no matching
+  `DTU/DeepLoc-2.1` BioLib application was discoverable in the BioLib catalog on
+  2026-07-21. Godsgate therefore does not invent that app ID; localization remains
+  externally blocked until a live app is identified or the licensed model is
+  deployed behind the managed hosted gateway.
+- **Auth/license:** `GODSGATE_BIOLIB_TOKEN`, plus acceptance of the applicable
+  provider/application terms. The local Python worker is an isolated API client;
+  prediction runs in BioLib, not on the Godsgate host.
+
+### NVIDIA BioNeMo NIMs
+
+- NVIDIA documents independent prediction and readiness contracts for each NIM,
+  including `/biology/mit/boltz2/predict`,
+  `/biology/openfold/openfold3/predict`, and `/v1/health/ready` on a deployed NIM.
+- Godsgate models Boltz-2, OpenFold3, Evo 2, RFdiffusion, ProteinMPNN, and DiffDock
+  as separate endpoint objects. One operation's health can never make another
+  operation ready. A catalog/downloadable NIM without a deployed HTTPS URL reports
+  `managed_endpoint_missing`.
+- `GODSGATE_NGC_API_KEY` authenticates NVIDIA-hosted trial endpoints. NGC pull or
+  deployment credentials are not accepted by the Godsgate runtime.
+
 ### AlphaFold Protein Structure Database
 
 #### Source
@@ -324,11 +367,11 @@ service remains best-effort and cannot be load-bearing for required execution.
 ### Biohub ESM C and ESMFold2
 
 - **Official source:** https://github.com/Biohub/esm
-- **Pinned SDK:** `requirements-hosted-models.txt` installs `esm @ git+https://github.com/Biohub/esm.git@c94ed8d`. The official README currently pins that commit because a PyPI release is not yet available.
-- **Authentication/base URL:** Biohub developer token, sent explicitly to the SDK client at `https://biohub.ai`. The former `forge.evolutionaryscale.ai` host is a legacy endpoint.
-- **ESM C embedding contract:** `esmc_client(model="esmc-600m-2024-12", ...)`; encode an `ESMProtein`, then request logits with `LogitsConfig(sequence=True, return_embeddings=True)`. Godsgate validates a finite rank-2 residue tensor, mean-pools it, and stores little-endian float32 residue embeddings plus hashed JSON metadata.
-- **ESMFold2 contract:** `SequenceStructureForgeInferenceClient(model="esmfold2-fast-2026-05", ...)`, `StructurePredictionInput`, and `fold_all_atom`; coordinates come from `result.complex.to_mmcif()` and confidence from `result.plddt`.
-- **Drift risks:** SDK class names retain the old “Forge” name, the distribution is Git-only, model IDs are dated, and remote quota/error types may change. Keep all SDK access inside `biohub.py` and reject malformed tensors or coordinates.
+- **Client boundary:** `requirements-hosted-models.lock` excludes ESM, PyTorch, Triton, CUDA, JAX, weights, and model repositories. Godsgate uses a standard-library HTTPS adapter only.
+- **Authentication/base URL:** Biohub developer token, sent only as a bearer header to `https://biohub.ai`. The former `forge.evolutionaryscale.ai` host is a legacy endpoint.
+- **ESM C embedding contract:** call hosted `encode`, then `logits` with embeddings enabled. Godsgate validates a finite rank-2 residue tensor, mean-pools it, and stores little-endian float32 residue embeddings plus hashed JSON metadata.
+- **ESMFold2 contract:** call hosted `fold`; Godsgate validates returned atom coordinates and confidence and emits a bounded PDB artifact.
+- **Drift risks:** model IDs are dated and remote request/response schemas may change. Keep wire access inside `biohub.py` and reject malformed tensors or coordinates.
 
 ### NVIDIA NIM: Boltz-2
 

@@ -2,21 +2,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
-import importlib.metadata
-import importlib.util
 import json
 from pathlib import Path
 import struct
-import sys
 from typing import Any
 
 from bioagent.config import EsmSettings
 from bioagent.integrations.biohub import BiohubFacade, BiohubEmbeddingResult
-from bioagent.integrations.local_models import LocalModelUnavailableError
 from bioagent.integrations.model_service import (
+    CapabilityReadiness,
+    ModelBlocker,
+    ModelLifecycleState,
     ModelServiceDisabledError,
     ModelServiceRequestError,
-    remote_readiness,
     require_credential,
     resolve_credential,
 )
@@ -30,17 +28,36 @@ class EsmClient:
     facade: BiohubFacade | None = None
 
     def available(self) -> bool:
-        ready, _ = self.readiness()
-        return ready
+        return bool(self.readiness().to_dict()["ready"])
 
-    def readiness(self) -> tuple[bool, str | None]:
+    def readiness(self) -> CapabilityReadiness:
         token = self._token()
-        ready, blocker = remote_readiness(enabled=self.settings.enabled, has_credential=bool(token))
-        if not ready:
-            return ready, blocker
-        if self.facade is None and not _module_available("esm"):
-            return False, "esm_not_installed"
-        return True, None
+        if not self.settings.enabled:
+            return CapabilityReadiness.blocked(
+                ModelBlocker.DISABLED,
+                detail="Biohub ESMC embeddings are disabled.",
+                provider="biohub",
+                backend=self.settings.model,
+            )
+        if not token:
+            return CapabilityReadiness.blocked(
+                ModelBlocker.CREDENTIAL_MISSING,
+                detail="Set GODSGATE_BIOHUB_API_TOKEN.",
+                provider="biohub",
+                backend=self.settings.model,
+            )
+        return CapabilityReadiness(
+            state=ModelLifecycleState.CONFIGURED,
+            ready_local=False,
+            configured=True,
+            blocker=ModelBlocker.LIVE_PROBE_UNSUPPORTED.value,
+            detail="Biohub has no zero-workload contract probe; run the opt-in hosted smoke.",
+            provider="biohub",
+            backend=self.settings.model,
+            model=self.settings.model,
+            remote_data=True,
+            accelerator="provider-managed",
+        )
 
     def embed(self, sequence: str, sequence_id: str = "query") -> SequenceEmbedding:
         normalized = _validate_protein_sequence(sequence)
@@ -57,8 +74,6 @@ class EsmClient:
             env_var="GODSGATE_BIOHUB_API_TOKEN",
             console_url="https://biohub.ai",
         )
-        if self.facade is None and not _module_available("esm"):
-            raise LocalModelUnavailableError("ESM SDK is not installed. Install the optional esm package.", blocker="esm_not_installed")
 
     def _run_embedding(self, sequence: str) -> BiohubEmbeddingResult:
         facade = self.facade or BiohubFacade(
@@ -95,7 +110,7 @@ class EsmClient:
                 "dtype": "float32-little-endian",
                 "model": result.model,
                 "model_version": result.model_version,
-                "sdk_version": _sdk_version(),
+                "transport_version": "biohub-direct-http-v1",
                 "artifact_sha256": hasher.hexdigest(),
                 "artifact": path.name,
             }
@@ -145,19 +160,6 @@ def _mean_pool(vector: list[float], max_dims: int = 16) -> list[float]:
         chunk = vector[start:end] or [vector[min(start, len(vector) - 1)]]
         pooled.append(sum(float(item) for item in chunk) / len(chunk))
     return pooled
-
-
-def _module_available(name: str) -> bool:
-    if name in sys.modules:
-        return True
-    return importlib.util.find_spec(name) is not None
-
-
-def _sdk_version() -> str:
-    try:
-        return importlib.metadata.version("esm")
-    except importlib.metadata.PackageNotFoundError:
-        return "injected-or-unknown"
 
 
 def _validate_protein_sequence(sequence: str) -> str:

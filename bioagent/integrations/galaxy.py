@@ -590,7 +590,15 @@ class GalaxyClient:
         output_expectations: dict[str, Any] | None = None,
     ) -> dict[str, str]:
         datasets = self._backend.list_history_datasets(handle.history_id)
-        role_map = _match_output_roles(datasets, dict(output_expectations or {}))
+        expectations = dict(output_expectations or {})
+        role_map = _match_tool_output_keys(
+            datasets,
+            expectations,
+            dict((handle.metadata or {}).get("job_status", {}) or {}),
+        )
+        display_name_matches = _match_output_roles(datasets, expectations)
+        for role, dataset in display_name_matches.items():
+            role_map.setdefault(role, dataset)
         downloaded: dict[str, str] = {}
         target_dir = Path(destination_dir)
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -687,7 +695,7 @@ class _BioBlendBackend:
         return dict(self.instance.tools.run_tool(history_id, tool_id, inputs))
 
     def show_job(self, job_id: str) -> dict[str, Any]:
-        return dict(self.instance.jobs.show_job(job_id))
+        return dict(self.instance.jobs.show_job(job_id, full_details=True))
 
     def workflow_exists(self, workflow_id: str) -> bool:
         try:
@@ -761,7 +769,19 @@ class _BioBlendBackend:
         return list(self.instance.histories.show_history(history_id, contents=True, deleted=False, visible=True) or [])
 
     def download_dataset(self, history_id: str, dataset_id: str, destination: Path) -> None:
-        self.instance.datasets.download_dataset(dataset_id, file_path=str(destination), use_default_filename=False, wait_for_completion=False)
+        try:
+            self.instance.datasets.download_dataset(
+                dataset_id,
+                file_path=str(destination),
+                use_default_filename=False,
+                wait_for_completion=False,
+            )
+        except TypeError:
+            self.instance.datasets.download_dataset(
+                dataset_id,
+                file_path=str(destination),
+                use_default_filename=False,
+            )
 
 
 class _HttpGalaxyBackend:
@@ -783,7 +803,12 @@ class _HttpGalaxyBackend:
         return list(payload if isinstance(payload, list) else [])
 
     def show_tool(self, tool_id: str) -> dict[str, Any]:
-        return dict(self._request_json(f"/api/tools/{urllib.parse.quote(tool_id, safe='')}"))
+        encoded = urllib.parse.quote(tool_id, safe="")
+        return dict(
+            self._request_json(
+                f"/api/tools/{encoded}?io_details=true&link_details=false"
+            )
+        )
 
     def create_history(self, name: str) -> dict[str, Any]:
         return dict(self._request_json("/api/histories", method="POST", payload={"name": name}))
@@ -1167,3 +1192,24 @@ def _match_output_roles(datasets: list[dict[str, Any]], output_roles: dict[str, 
         if match is not None:
             role_map[str(role)] = match
     return role_map
+
+
+def _match_tool_output_keys(
+    datasets: list[dict[str, Any]],
+    output_roles: dict[str, Any],
+    job_status: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    outputs = dict(job_status.get("outputs", {}) or {})
+    datasets_by_id = {
+        str(dict(item or {}).get("id") or ""): dict(item or {})
+        for item in datasets
+    }
+    matched: dict[str, dict[str, Any]] = {}
+    for role, output_key in output_roles.items():
+        reference = outputs.get(str(output_key))
+        if not isinstance(reference, dict):
+            continue
+        dataset = datasets_by_id.get(str(reference.get("id") or ""))
+        if dataset is not None:
+            matched[str(role)] = dataset
+    return matched

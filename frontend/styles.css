@@ -29,6 +29,8 @@ button, input, select, textarea { font: inherit; }
   border-bottom: 1px solid var(--line);
 }
 
+.topbar-action { margin-top: 12px; }
+
 .eyebrow {
   margin: 0 0 4px;
   color: var(--teal);
@@ -185,6 +187,36 @@ textarea, input, select {
   padding: 0 24px 28px;
   color: var(--muted);
 }
+
+dialog {
+  width: min(920px, calc(100vw - 28px));
+  max-height: calc(100vh - 28px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink);
+  box-shadow: 0 24px 80px rgba(15, 35, 27, 0.24);
+}
+
+dialog::backdrop { background: rgba(19, 35, 29, 0.52); }
+
+.provider-dialog-shell { padding: 22px; }
+.provider-intro { color: var(--muted); max-width: 760px; }
+.provider-list { display: grid; gap: 12px; margin: 16px 0; }
+.provider-card { border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: #fcfefd; }
+.provider-configured { border-color: #b8d9c8; background: #f2faf6; }
+.provider-card p { margin: 8px 0; color: var(--muted); }
+.provider-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.provider-select { display: flex; align-items: center; gap: 9px; margin: 0; }
+.provider-select input, .consent-row input { width: auto; }
+.provider-state { font-size: 0.8rem; font-weight: 800; color: var(--teal); }
+.capability-list { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 10px 0; }
+.capability-list li { padding: 3px 8px; border-radius: 999px; background: var(--soft-teal); color: #11575c; font-size: 0.8rem; }
+.manual-provider-controls { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+.compact-action { width: auto; margin-top: 10px; padding: 9px 13px; }
+.consent-row { display: flex; grid-template-columns: auto 1fr; align-items: start; gap: 9px; padding: 12px; border-radius: 8px; background: #f4f7f5; }
+.provider-dialog-actions { display: flex; justify-content: flex-end; }
+.provider-dialog-actions .primary-action { width: auto; min-width: 130px; }
 
 @media (max-width: 900px) {
   .app-shell {

@@ -399,7 +399,7 @@ def build_literature_connectors(identity: NetworkIdentity | None = None) -> list
         CrossrefConnector("Crossref", "Crossref", "https://search.crossref.org/?q=", "website", "Tier 2", 0.84, "DOI and citation metadata resolver.", evidence_level="metadata", identity=identity),
         OpenAlexConnector("OpenAlex", "OpenAlex", "https://openalex.org/works?search=", "website", "Tier 2", 0.82, "Scholarly metadata and citation graph source.", evidence_level="metadata", identity=identity),
         FixedUrlLiteratureConnector("bioRxiv", "bioRxiv", "https://api.biorxiv.org/details/biorxiv/1", "preprint", "Tier 2", 0.78, "Biology preprint evidence through the official bioRxiv API.", evidence_level="preprint", identity=identity),
-        LiteratureConnector("medRxiv", "medRxiv", "https://www.medrxiv.org/search/", "preprint", "Tier 2", 0.74, "Clinical preprint evidence.", evidence_level="preprint", identity=identity),
+        FixedUrlLiteratureConnector("medRxiv", "medRxiv", "https://api.biorxiv.org/details/medrxiv/1", "preprint", "Tier 2", 0.74, "Clinical preprint evidence through the official medRxiv API.", evidence_level="preprint", identity=identity),
         FixedUrlLiteratureConnector("Research Square", "Europe PMC", "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query={query}%20SRC:PPR&format=json&pageSize=1", "preprint", "Tier 2", 0.72, "Fallback preprint metadata via Europe PMC when Research Square search pages are unavailable.", evidence_level="preprint", identity=identity),
     ]
 

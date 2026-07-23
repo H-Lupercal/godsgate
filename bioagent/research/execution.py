@@ -17,6 +17,7 @@ from bioagent.integrations.esm_embeddings import EsmClient
 from bioagent.integrations.function_prediction import FunctionPredictionClient
 from bioagent.integrations.galaxy import GalaxyClient, classify_galaxy_execution_status, galaxy_work_executed, resolve_galaxy_server
 from bioagent.integrations.local_complex import LocalComplexClient
+from bioagent.integrations.modal_gateway import ModalGatewayClient
 from bioagent.integrations.model_service import (
     CapabilityReadiness,
     ModelBlocker,
@@ -367,6 +368,27 @@ def decide_execution_mode(
     elif branch == "blocked":
         execution_mode = "blocked"
 
+    remote_tools_only = (
+        str(settings.execution_policy.scientific_tool_execution or "").strip().lower()
+        == "remote_only"
+    )
+    if remote_tools_only and branch == "sequence_pipeline_local":
+        if galaxy_ready:
+            branch = "sequence_pipeline_galaxy"
+            route = "galaxy_pipeline"
+            execution_mode = "galaxy_pipeline"
+        else:
+            branch = "blocked"
+            route = "hosted_pipeline"
+            execution_mode = "blocked"
+            executable = False
+            required_prerequisites = [
+                "Configure and authenticate a hosted Galaxy scientific-tool provider."
+            ]
+            blocking_issues = list(required_prerequisites)
+    elif remote_tools_only and route == "local_pipeline":
+        route = "hosted_pipeline"
+
     return _decision(
         execution_mode=execution_mode,
         needs_pipeline=needs_pipeline,
@@ -396,6 +418,11 @@ def decide_execution_mode(
 def build_capability_status(settings: Settings) -> dict[str, object]:
     from bioagent.agent.hermes_inference import HermesInferenceClient
 
+    scientific_remote_only = (
+        str(settings.execution_policy.scientific_tool_execution or "").lower()
+        == "remote_only"
+    )
+
     blast_root = Path(settings.blast.database_root)
     pfam_path = Path(settings.domains.pfam_database)
     hermes_probe = HermesInferenceClient(settings.hermes).readiness_probe()
@@ -414,33 +441,19 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
     galaxy_execution_ready = any(str(dict(payload).get("status") or "") in {"ready", "completed"} for payload in galaxy_server_statuses.values())
     galaxy_blocker = next((str(dict(payload).get("blocker")) for payload in galaxy_server_statuses.values() if dict(payload).get("blocker")), None)
     galaxy_detail = next((str(dict(payload).get("detail")) for payload in galaxy_server_statuses.values() if dict(payload).get("detail")), "")
-    alphamissense_client = AlphaMissenseClient(settings.alphamissense)
+    modal_gateway = ModalGatewayClient(settings.modal_gateway)
+    alphamissense_client = AlphaMissenseClient(settings.alphamissense, gateway=modal_gateway)
     alphamissense_status = alphamissense_client.status()
-    alphamissense_ready = bool(
-        settings.alphamissense.enabled
-        and alphamissense_status.get("schema_valid")
-    )
-    if alphamissense_ready:
-        alphamissense_readiness = CapabilityReadiness.configured_ready(
-            provider="local",
-            backend="alphamissense-dataset",
-        )
+    if settings.alphamissense.enabled:
+        alphamissense_readiness = modal_gateway.operation_readiness("alphamissense")
     else:
-        blocker = (
-            ModelBlocker.DATABASE_MISSING
-            if not alphamissense_status.get("exists")
-            else ModelBlocker.OUTPUT_INVALID
-        )
-        detail = str(alphamissense_status.get("detail") or "")
-        if not detail and alphamissense_status.get("schema_valid") and not alphamissense_status.get("index_valid"):
-            detail = "Build or rebuild the versioned AlphaMissense index before use."
         alphamissense_readiness = CapabilityReadiness.blocked(
-            blocker,
-            detail=detail or "Configure a valid uncompressed AlphaMissense dataset and index.",
-            provider="local",
-            backend="alphamissense-dataset",
+            ModelBlocker.DISABLED,
+            detail="Hosted AlphaMissense lookup is disabled.",
+            provider="modal",
+            backend="alphamissense",
         )
-    protein_features_client = ProteinFeatureClient(settings.protein_features)
+    protein_features_client = ProteinFeatureClient(settings.protein_features, gateway=modal_gateway)
     protein_features_readiness = _client_readiness(
         protein_features_client,
         provider="biolib",
@@ -451,31 +464,40 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
         provider="biolib",
         backend="deeploc-2.1",
     )
-    function_prediction_client = FunctionPredictionClient(settings.function_prediction)
+    function_prediction_client = FunctionPredictionClient(settings.function_prediction, gateway=modal_gateway)
     function_prediction_readiness = _client_readiness(
         function_prediction_client,
-        provider="local",
+        provider="modal",
         backend=str(settings.function_prediction.backend or "function-prediction"),
     )
     bionemo_client = BioNeMoClient(settings.bionemo)
-    bionemo_readiness = _client_readiness(
-        bionemo_client,
+    boltz2_nim_readiness = _coerce_readiness(
+        bionemo_client.operation_readiness("boltz2"),
         provider="nvidia",
-        backend="bionemo-nim",
+        backend="boltz2",
+    )
+    openfold3_nim_readiness = _coerce_readiness(
+        bionemo_client.operation_readiness("openfold3"),
+        provider="nvidia",
+        backend="openfold3",
     )
     evo2_scoring_readiness = _coerce_readiness(
         bionemo_client.genomic_scoring_readiness(),
         provider="nvidia",
         backend="evo2-nim",
     )
-    structure_prediction_client = StructurePredictionClient(settings.structure_prediction, bionemo=bionemo_client)
+    structure_prediction_client = StructurePredictionClient(
+        settings.structure_prediction,
+        bionemo=bionemo_client,
+        gateway=modal_gateway,
+    )
     structure_backend = structure_prediction_client._backend()
     structure_provider = (
         "biohub"
         if structure_backend == "biohub_structure"
         else "nvidia"
         if structure_backend == "openfold3_nim"
-        else "local"
+        else "modal"
     )
     structure_prediction_readiness = _client_readiness(
         structure_prediction_client,
@@ -497,81 +519,100 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
         provider="esm-atlas",
         backend="esm-atlas-api",
     )
-    local_complex_client = LocalComplexClient(settings.local_complex)
+    local_complex_client = LocalComplexClient(settings.local_complex, gateway=modal_gateway)
     boltz2_readiness = _client_readiness(
         local_complex_client,
-        provider="local",
+        provider="modal",
         backend="boltz2",
         readiness_args=("boltz2",),
     )
     chai1_readiness = _client_readiness(
         local_complex_client,
-        provider="local",
+        provider="modal",
         backend="chai1",
         readiness_args=("chai1",),
     )
-    design_client = DesignModeClient(settings.design_mode)
-    design_readiness = _force_stub_blocker(
-        _client_readiness(
-            design_client,
-            provider="local",
-            backend="design-mode",
-        ),
-        ModelBlocker.OUTPUT_INVALID,
-        "The configured design backends do not yet have validated runners.",
+    design_client = DesignModeClient(settings.design_mode, gateway=modal_gateway)
+    design_readiness = _client_readiness(
+        design_client,
+        provider="modal",
+        backend="design-mode",
     )
-    alphafold3_client = AlphaFold3Client(settings.alphafold3)
+    alphafold3_client = AlphaFold3Client(settings.alphafold3, gateway=modal_gateway)
     alphafold3_readiness = _client_readiness(
         alphafold3_client,
-        provider="local",
+        provider="modal",
         backend="alphafold3",
     )
     statuses = {
         "blast_nt": {
             "configured": settings.blast.enabled,
-            "ready": bool(nt_metadata.get("query_ready")) if nt_metadata else nt_ready,
+            "ready": False if scientific_remote_only else (bool(nt_metadata.get("query_ready")) if nt_metadata else nt_ready),
             "database": settings.blast.nt_database,
+            "provider": "galaxy" if scientific_remote_only else "local",
+            "blocker": ModelBlocker.LIVE_PROBE_UNSUPPORTED.value if scientific_remote_only else None,
             "metadata": _blast_metadata_payload(nt_metadata, nt_ready, settings.blast.nt_database, blast_root),
         },
         "blast_nr": {
             "configured": settings.blast.enabled,
-            "ready": bool(nr_metadata.get("query_ready")) if nr_metadata else nr_ready,
+            "ready": False if scientific_remote_only else (bool(nr_metadata.get("query_ready")) if nr_metadata else nr_ready),
             "database": settings.blast.nr_database,
+            "provider": "galaxy" if scientific_remote_only else "local",
+            "blocker": ModelBlocker.LIVE_PROBE_UNSUPPORTED.value if scientific_remote_only else None,
             "metadata": _blast_metadata_payload(nr_metadata, nr_ready, settings.blast.nr_database, blast_root),
         },
         "remote_blast": {
             "configured": bool(settings.blast.enabled and remote_mode != "never" and getattr(settings.blast, "remote_fallback", True)),
-            "ready": remote_ready,
+            "ready": False if scientific_remote_only else remote_ready,
             "mode": remote_mode,
-            "provider": "NCBI BLAST",
+            "provider": "galaxy" if scientific_remote_only else "NCBI BLAST",
+            "blocker": ModelBlocker.LIVE_PROBE_UNSUPPORTED.value if scientific_remote_only else None,
             "databases": {"nt": settings.blast.nt_database, "nr": settings.blast.nr_database},
         },
-        "pfam": {"configured": settings.domains.enabled, "ready": pfam_path.exists()},
-        "alignment": {"configured": settings.alignment.enabled, "ready": settings.alignment.enabled},
+        "pfam": {
+            "configured": settings.domains.enabled,
+            "ready": False if scientific_remote_only else pfam_path.exists(),
+            "provider": "galaxy" if scientific_remote_only else "local",
+            "blocker": ModelBlocker.LIVE_PROBE_UNSUPPORTED.value if scientific_remote_only else None,
+        },
+        "alignment": {
+            "configured": settings.alignment.enabled,
+            "ready": False if scientific_remote_only else settings.alignment.enabled,
+            "provider": "galaxy" if scientific_remote_only else "local",
+            "blocker": ModelBlocker.LIVE_PROBE_UNSUPPORTED.value if scientific_remote_only else None,
+        },
         "phylogeny": {
             "configured": settings.iqtree.enabled,
-            "ready": bool(settings.iqtree.enabled and _iqtree_binary_ready(settings)),
+            "ready": False if scientific_remote_only else bool(settings.iqtree.enabled and _iqtree_binary_ready(settings)),
             "tool": "IQ-TREE",
+            "provider": "galaxy" if scientific_remote_only else "local",
+            "blocker": ModelBlocker.LIVE_PROBE_UNSUPPORTED.value if scientific_remote_only else None,
         },
         "profile_hmm": {
             "configured": settings.profile_hmm.enabled,
-            "ready": bool(
+            "ready": False if scientific_remote_only else bool(
                 settings.profile_hmm.enabled
                 and shutil.which(settings.profile_hmm.hmmbuild_bin)
                 and shutil.which(settings.profile_hmm.hmmsearch_bin)
             ),
             "tool": "HMMER (hmmbuild/hmmsearch)",
+            "provider": "galaxy" if scientific_remote_only else "local",
+            "blocker": ModelBlocker.LIVE_PROBE_UNSUPPORTED.value if scientific_remote_only else None,
         },
         "reconciliation": {
             "configured": settings.generax.enabled,
-            "ready": bool(settings.generax.enabled and shutil.which(settings.generax.generax_bin)),
+            "ready": False if scientific_remote_only else bool(settings.generax.enabled and shutil.which(settings.generax.generax_bin)),
             "tool": "GeneRax",
+            "provider": "galaxy" if scientific_remote_only else "local",
+            "blocker": ModelBlocker.MANAGED_ENDPOINT_MISSING.value if scientific_remote_only else None,
         },
         "structure_search": {
             "configured": settings.foldseek.enabled,
-            "ready": _foldseek_ready(settings),
+            "ready": False if scientific_remote_only else _foldseek_ready(settings),
             "tool": "Foldseek",
-            "backend": _foldseek_backend(settings),
+            "backend": "foldseek_search_api" if scientific_remote_only else _foldseek_backend(settings),
+            "provider": "foldseek" if scientific_remote_only else "local",
+            "blocker": ModelBlocker.LIVE_PROBE_UNSUPPORTED.value if scientific_remote_only else None,
             "remote_mode": str(getattr(settings.foldseek, "remote_mode", "fallback") or "fallback"),
         },
         "alphafold_db": {
@@ -593,17 +634,17 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
         ),
         "subcellular_localization": _model_capability(
             settings.protein_features.enabled,
-            "DeepLoc 2.1 (BioLib)",
+            "DeepLoc 2.1 (managed endpoint)",
             localization_readiness,
         ),
         "function_prediction_ec": _model_capability(
             settings.function_prediction.enabled, "CLEAN/DeepFRI", function_prediction_readiness
         ),
         "complex_affinity_boltz2_nim": _model_capability(
-            settings.bionemo.enabled, "BioNeMo Boltz-2 NIM", bionemo_readiness
+            settings.bionemo.enabled, "BioNeMo Boltz-2 NIM", boltz2_nim_readiness
         ),
         "structure_prediction_openfold3_nim": _model_capability(
-            settings.bionemo.enabled, "BioNeMo OpenFold3 NIM", bionemo_readiness
+            settings.bionemo.enabled, "BioNeMo OpenFold3 NIM", openfold3_nim_readiness
         ),
         "genomic_scoring_evo2_nim": _model_capability(
             settings.bionemo.enabled, "BioNeMo Evo 2 NIM", evo2_scoring_readiness
@@ -618,10 +659,10 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
             settings.esm_atlas.enabled, "ESM Atlas", esm_atlas_readiness
         ),
         "complex_prediction_boltz2_local": _model_capability(
-            settings.local_complex.enabled, "Boltz-2 local", boltz2_readiness
+            settings.local_complex.enabled, "Boltz-2 hosted (compatibility tool name)", boltz2_readiness
         ),
         "complex_prediction_chai1": _model_capability(
-            settings.local_complex.enabled, "Chai-1 local", chai1_readiness
+            settings.local_complex.enabled, "Chai-1 hosted", chai1_readiness
         ),
         "protein_design_rfdiffusion": _model_capability(
             settings.design_mode.enabled, "RFdiffusion", design_readiness
@@ -633,7 +674,7 @@ def build_capability_status(settings: Settings) -> dict[str, object]:
             settings.design_mode.enabled, "DiffDock", design_readiness
         ),
         "complex_prediction_alphafold3": _model_capability(
-            settings.alphafold3.enabled, "AlphaFold 3 local", alphafold3_readiness
+            settings.alphafold3.enabled, "AlphaFold 3 hosted", alphafold3_readiness
         ),
         "pathology_imaging_gigatime": _model_capability(
             False,
@@ -801,7 +842,7 @@ def _model_capability(
     payload["tool"] = tool
     if not payload.get("model"):
         payload["model"] = readiness.backend or tool
-    if readiness.provider in {"biohub", "nvidia", "biolib", "esm-atlas"}:
+    if readiness.provider in {"biohub", "nvidia", "biolib", "esm-atlas", "modal"}:
         payload["remote_data"] = True
         if payload.get("accelerator") == "unspecified":
             payload["accelerator"] = "provider-managed"
