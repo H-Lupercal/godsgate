@@ -411,7 +411,8 @@
     "kind": "Companion",
     "url": "https://singlecell.broadinstitute.org/single_cell",
     "access": "Open site",
-    "verified": true
+    "verified": true,
+    "providers": ["Broad Institute"]
   },
   {
     "name": "Cell2location",
@@ -438,7 +439,8 @@
     "kind": "AI",
     "url": "https://github.com/broadinstitute/CellBender",
     "access": "Local candidate",
-    "verified": true
+    "verified": true,
+    "providers": ["Broad Institute"]
   },
   {
     "name": "CellTypist",
@@ -456,7 +458,8 @@
     "kind": "Companion",
     "url": "https://cellxgene.cziscience.com/",
     "access": "Open site",
-    "verified": true
+    "verified": true,
+    "providers": ["Biohub"]
   },
   {
     "name": "EBI Expression Atlas",
@@ -465,7 +468,8 @@
     "kind": "Companion",
     "url": "https://www.ebi.ac.uk/gxa/home",
     "access": "Open site",
-    "verified": false
+    "verified": false,
+    "providers": ["EMBL-EBI"]
   },
   {
     "name": "Geneformer",
@@ -474,7 +478,8 @@
     "kind": "AI",
     "url": "https://huggingface.co/ctheodoris/Geneformer",
     "access": "Local candidate",
-    "verified": true
+    "verified": true,
+    "providers": ["Hugging Face"]
   },
   {
     "name": "GTEx Portal",
@@ -510,7 +515,8 @@
     "kind": "Companion",
     "url": "https://www.ncbi.nlm.nih.gov/geo/",
     "access": "Open site",
-    "verified": false
+    "verified": false,
+    "providers": ["NCBI"]
   },
   {
     "name": "Scanpy",
@@ -627,7 +633,8 @@
     "kind": "AI",
     "url": "https://github.com/broadinstitute/Tangram",
     "access": "Local candidate",
-    "verified": true
+    "verified": true,
+    "providers": ["Broad Institute"]
   },
   {
     "name": "totalVI",
@@ -645,7 +652,8 @@
     "kind": "AI resource",
     "url": "https://alphafold.ebi.ac.uk/api-docs",
     "access": "API candidate",
-    "verified": true
+    "verified": true,
+    "providers": ["Google DeepMind", "EMBL-EBI"]
   },
   {
     "name": "CATH",
@@ -681,7 +689,8 @@
     "kind": "Companion",
     "url": "https://www.ncbi.nlm.nih.gov/Structure/icn3d/",
     "access": "Open site",
-    "verified": true
+    "verified": true,
+    "providers": ["NCBI"]
   },
   {
     "name": "InterPro",
@@ -690,7 +699,8 @@
     "kind": "Companion",
     "url": "https://www.ebi.ac.uk/interpro/",
     "access": "Open site",
-    "verified": true
+    "verified": true,
+    "providers": ["EMBL-EBI"]
   },
   {
     "name": "ModelArchive",
@@ -717,7 +727,8 @@
     "kind": "Companion",
     "url": "https://www.ebi.ac.uk/pdbe/",
     "access": "Open site",
-    "verified": true
+    "verified": true,
+    "providers": ["EMBL-EBI"]
   },
   {
     "name": "Proteopedia",
@@ -879,7 +890,8 @@
     "kind": "Companion",
     "url": "https://www.ncbi.nlm.nih.gov/gene/",
     "access": "API candidate",
-    "verified": false
+    "verified": false,
+    "providers": ["NCBI"]
   },
   {
     "name": "OneZoom",
@@ -1086,7 +1098,8 @@
     "kind": "AI",
     "url": "https://github.com/ncbi/MedCPT",
     "access": "Local candidate",
-    "verified": true
+    "verified": true,
+    "providers": ["NCBI"]
   },
   {
     "name": "Open Knowledge Maps",
@@ -1122,7 +1135,8 @@
     "kind": "Companion",
     "url": "https://www.ncbi.nlm.nih.gov/books/NBK25501/",
     "access": "API candidate",
-    "verified": false
+    "verified": false,
+    "providers": ["NCBI"]
   },
   {
     "name": "PubMedBERT / BiomedBERT",
@@ -1131,7 +1145,8 @@
     "kind": "AI",
     "url": "https://huggingface.co/microsoft/BiomedNLP-BiomedBERT-base-uncased-abstract-fulltext",
     "access": "Local candidate",
-    "verified": true
+    "verified": true,
+    "providers": ["Hugging Face"]
   },
   {
     "name": "PubTator 3",
@@ -1140,7 +1155,8 @@
     "kind": "AI",
     "url": "https://www.ncbi.nlm.nih.gov/research/pubtator3/",
     "access": "Open site",
-    "verified": true
+    "verified": true,
+    "providers": ["NCBI"]
   },
   {
     "name": "ResearchRabbit",
@@ -1248,7 +1264,8 @@
     "kind": "Companion",
     "url": "https://portal.brain-map.org/",
     "access": "Open site",
-    "verified": true
+    "verified": true,
+    "providers": ["Allen Institute"]
   },
   {
     "name": "CaImAn",
@@ -1437,7 +1454,8 @@
     "kind": "Companion",
     "url": "https://software.broadinstitute.org/morpheus/",
     "access": "Open site",
-    "verified": true
+    "verified": true,
+    "providers": ["Broad Institute"]
   },
   {
     "name": "MultiQC",
@@ -1716,7 +1734,8 @@
     "kind": "AI",
     "url": "https://huggingface.co/FremyCompany/BioLORD-2023",
     "access": "Local candidate",
-    "verified": true
+    "verified": true,
+    "providers": ["Hugging Face"]
   },
   {
     "name": "BiomedCLIP",
@@ -1725,7 +1744,8 @@
     "kind": "AI",
     "url": "https://huggingface.co/microsoft/BiomedCLIP-PubMedBERT_256-vit_base_patch16_224",
     "access": "Local candidate",
-    "verified": true
+    "verified": true,
+    "providers": ["Hugging Face"]
   },
   {
     "name": "BioViL-T",
@@ -1734,7 +1754,8 @@
     "kind": "AI",
     "url": "https://huggingface.co/microsoft/BiomedVLP-BioViL-T",
     "access": "Local candidate",
-    "verified": true
+    "verified": true,
+    "providers": ["Hugging Face"]
   },
   {
     "name": "ChatPDF",
@@ -1852,5 +1873,365 @@
     "url": "https://scisummary.com/",
     "access": "Open site",
     "verified": true
+  },
+  {
+    "name": "ESM3",
+    "area": "Protein & structure viewers",
+    "use": "Multimodal protein model overview",
+    "kind": "AI",
+    "url": "https://biohub.ai/models/esm3",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "ESM Cambrian (ESMC)",
+    "area": "Protein & structure viewers",
+    "use": "Protein language model overview",
+    "kind": "AI",
+    "url": "https://biohub.ai/models/esmc",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "ESMFold2",
+    "area": "Protein & structure viewers",
+    "use": "Protein structure prediction model overview",
+    "kind": "AI",
+    "url": "https://biohub.ai/models/esmfold2",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "Cytoland",
+    "area": "Microscopy & images",
+    "use": "Explore virtual staining of microscopy images",
+    "kind": "AI",
+    "url": "https://biohub.org/life-science/virtual-staining-for-real-cells/",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "VariantFormer",
+    "area": "Cell atlases & expression",
+    "use": "Explore tissue-specific gene expression predictions",
+    "kind": "AI",
+    "url": "https://virtualcellmodels.cziscience.com/model/variantformer",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "Virtual Cell Models",
+    "area": "Workspaces & tool discovery",
+    "use": "Browse the Virtual Cells Platform model directory",
+    "kind": "AI resource",
+    "url": "https://virtualcellmodels.cziscience.com/models",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "AI Workspace",
+    "area": "Workspaces & tool discovery",
+    "use": "Explore hosted single-cell analysis workspaces",
+    "kind": "AI",
+    "url": "https://virtualcellmodels.cziscience.com/ai-workspace",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "Biohub Benchmarks",
+    "area": "Workspaces & tool discovery",
+    "use": "Compare evaluation results across models",
+    "kind": "AI resource",
+    "url": "https://virtualcellmodels.cziscience.com/benchmarks",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "CELLxGENE Census",
+    "area": "Cell atlases & expression",
+    "use": "Read documentation for the single-cell census",
+    "kind": "Companion",
+    "url": "https://chanzuckerberg.github.io/cellxgene-census/",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "CryoET Data Portal",
+    "area": "Microscopy & images",
+    "use": "Explore cryo-electron tomography datasets",
+    "kind": "Companion",
+    "url": "https://cryoetdataportal.czscience.com/",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "Tabula Sapiens",
+    "area": "Cell atlases & expression",
+    "use": "Explore a human multi-organ cell atlas",
+    "kind": "Companion",
+    "url": "https://tabula-sapiens-portal.ds.czbiohub.org/",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "OpenCell",
+    "area": "Cell atlases & expression",
+    "use": "Explore human protein localization and interactions",
+    "kind": "Companion",
+    "url": "https://opencell.czbiohub.org/",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "ZebraHub",
+    "area": "Cell atlases & expression",
+    "use": "Browse a zebrafish developmental atlas",
+    "kind": "Companion",
+    "url": "https://zebrahub.ds.czbiohub.org/",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "SubCell",
+    "area": "Microscopy & images",
+    "use": "Explore models of cellular images and protein localization",
+    "kind": "AI",
+    "url": "https://virtualcellmodels.cziscience.com/model/0193323e-ebd5-727c-bb32-87ed8f737213",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "VisCy",
+    "area": "Microscopy & images",
+    "use": "Explore single-cell image phenotyping software",
+    "kind": "AI",
+    "url": "https://github.com/mehta-lab/viscy",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "WaveOrder",
+    "area": "Microscopy & images",
+    "use": "Explore computational microscopy reconstruction",
+    "kind": "Companion",
+    "url": "https://virtualcellmodels.cziscience.com/model/waveorder",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "Biohub Datasets",
+    "area": "Workspaces & tool discovery",
+    "use": "Find standardized datasets for virtual cells",
+    "kind": "AI resource",
+    "url": "https://virtualcellmodels.cziscience.com/datasets",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "Organelle Box",
+    "area": "Microscopy & images",
+    "use": "Explore cellular organelle images",
+    "kind": "Companion",
+    "url": "https://organelles.czbiohub.org/",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "Tabula Muris Senis",
+    "area": "Cell atlases & expression",
+    "use": "Browse mouse cells across ages",
+    "kind": "Companion",
+    "url": "https://tabula-muris-senis.ds.czbiohub.org/",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "Human Lung Cell Atlas",
+    "area": "Cell atlases & expression",
+    "use": "Browse lung cell reference data",
+    "kind": "Companion",
+    "url": "https://hlca.ds.czbiohub.org/",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "Aydin",
+    "area": "Microscopy & images",
+    "use": "Explore self-supervised image denoising",
+    "kind": "AI",
+    "url": "https://royerlab.github.io/aydin/",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "cytoself",
+    "area": "Microscopy & images",
+    "use": "Explore representations of protein localization images",
+    "kind": "AI",
+    "url": "https://github.com/royerlab/cytoself",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "shrimPy",
+    "area": "Microscopy & images",
+    "use": "Read about correlative microscopy software",
+    "kind": "Companion",
+    "url": "https://github.com/czbiohub-sf/shrimPy",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "dexp",
+    "area": "Microscopy & images",
+    "use": "Explore light-sheet microscopy visualization",
+    "kind": "Companion",
+    "url": "https://github.com/royerlab/dexp",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "Biohub Platforms",
+    "area": "Workspaces & tool discovery",
+    "use": "Browse the scientific resources directory",
+    "kind": "Companion",
+    "url": "https://biohub.org/platforms/",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "Biohub AI Models",
+    "area": "Workspaces & tool discovery",
+    "use": "Explore model documentation and research",
+    "kind": "AI resource",
+    "url": "https://biohub.org/ai-models/",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Biohub"]
+  },
+  {
+    "name": "AlphaFold research",
+    "area": "Protein & structure viewers",
+    "use": "Read the AlphaFold project overview",
+    "kind": "AI resource",
+    "url": "https://deepmind.google/science/alphafold/",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Google DeepMind"]
+  },
+  {
+    "name": "Arc Virtual Cell Atlas",
+    "area": "Cell atlases & expression",
+    "use": "Explore Arc single-cell datasets",
+    "kind": "AI resource",
+    "url": "https://arcinstitute.org/tools/virtualcellatlas",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Arc Institute"]
+  },
+  {
+    "name": "Virtual Cell Challenge",
+    "area": "Cell atlases & expression",
+    "use": "Browse cell model benchmarks and results",
+    "kind": "AI resource",
+    "url": "https://virtualcellchallenge.org/",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Arc Institute"]
+  },
+  {
+    "name": "BioNeMo documentation",
+    "area": "Workspaces & tool discovery",
+    "use": "Browse the BioNeMo framework documentation",
+    "kind": "AI resource",
+    "url": "https://docs.nvidia.com/bionemo-framework/latest/",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["NVIDIA BioNeMo"]
+  },
+  {
+    "name": "BioNeMo platform",
+    "area": "Workspaces & tool discovery",
+    "use": "Compare framework and hosted service options",
+    "kind": "AI resource",
+    "url": "https://www.nvidia.com/en-us/clara/bionemo/",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["NVIDIA BioNeMo"]
+  },
+  {
+    "name": "Allen Brain Cell Atlas",
+    "area": "Neuroscience & imaging",
+    "use": "Explore cell types and spatial brain maps",
+    "kind": "Companion",
+    "url": "https://portal.brain-map.org/atlases-and-data/bkp/abc-atlas",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Allen Institute"]
+  },
+  {
+    "name": "Hugging Face Hub",
+    "area": "Workspaces & tool discovery",
+    "use": "Read about model cards, datasets and access controls",
+    "kind": "AI resource",
+    "url": "https://huggingface.co/docs/hub/index",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Hugging Face"]
+  },
+  {
+    "name": "NCBI Datasets",
+    "area": "Genomes, plants & pathways",
+    "use": "Browse public datasets and documentation",
+    "kind": "Companion",
+    "url": "https://www.ncbi.nlm.nih.gov/datasets/",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["NCBI"]
+  },
+  {
+    "name": "EMBL-EBI Services",
+    "area": "Workspaces & tool discovery",
+    "use": "Browse data resources and training",
+    "kind": "Companion",
+    "url": "https://www.ebi.ac.uk/services/",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["EMBL-EBI"]
+  },
+  {
+    "name": "Broad Data Sciences",
+    "area": "Workspaces & tool discovery",
+    "use": "Explore data science projects and resources",
+    "kind": "Companion",
+    "url": "https://www.broadinstitute.org/data-sciences-platform",
+    "access": "Open site",
+    "verified": true,
+    "providers": ["Broad Institute"]
   }
 ]

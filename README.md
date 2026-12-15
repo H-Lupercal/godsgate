@@ -2,7 +2,7 @@
 
 [Download the desktop app](https://github.com/H-Lupercal/godsgate/releases/latest) · [Browse the source inventory](docs/biology-tools.md) · [CSV](docs/biology-tools.csv)
 
-Fieldkit is a local desktop library for biology and bioinformatics. Search 208 entries by task, field, or tool name. **Run here** lists the 11 integrated tools. The other 197 open a third-party site or installation guide. No Fieldkit account, central backend, or telemetry.
+Fieldkit is a local desktop library for biology and bioinformatics. Search 244 entries by provider, task, field, or tool name. **Run here** lists the 11 integrated tools. The other 233 open a third-party site or installation guide. No Fieldkit account, central backend, or telemetry.
 
 ![Fieldkit desktop showing the library and the local leaf classifier](docs/fieldkit.png)
 
@@ -18,6 +18,12 @@ Choose the asset for your computer under **Releases**, not GitHub's source code 
 | Linux x64 | `Fieldkit-Linux-x64.tar.gz` | Extract and launch `Fieldkit` inside `Fieldkit-linux-x64/`. Use a graphical session with Chromium sandbox support. |
 
 Early community builds are not publisher-signed or notarized. Windows and macOS can warn or block launch. Verify the SHA-256 checksum against `SHA256SUMS.txt` from the release. If security policy prevents launch, build from source rather than disabling OS protections.
+
+## Browse providers
+
+Open **Providers → Biohub** for 27 external resources, including Virtual Cell Models, microscopy software, atlases and model descriptions. The other collections cover Google DeepMind, Arc Institute, NVIDIA BioNeMo, Broad Institute, EMBL-EBI, NCBI, Allen Institute and Hugging Face. Collections can overlap and include hosts and partners. The directory is curated, not exhaustive. Each page shows access notes and a reference link. Use **AI only** or search within the collection. Try `Biohub Census` in the main library or in MCP `search_catalog`.
+
+Opening an external link launches a browser, not an inference job. No files, API keys or agent permissions are passed to these sites. Check the destination's sign-in, license and pricing requirements before submitting data.
 
 ## Try it
 

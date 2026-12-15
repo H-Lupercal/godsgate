@@ -14,6 +14,14 @@ module.exports = async (win) => {
  await wait(()=>document.querySelectorAll('.row').length===1);
  click('.star');await wait(()=>document.querySelector('.star[aria-pressed=true]'));
  click('.pick');await wait(()=>document.querySelector('#query'));
+ click('[data-section=providers]');await wait(()=>document.querySelectorAll('.providerCard').length===9);
+ click('[data-provider="Biohub"]');await wait(()=>document.querySelectorAll('.row').length===27);
+ click('[data-name="ESM3"]');if(document.querySelector('#run')||!document.querySelector('#site'))throw Error('External model marked runnable');
+ const filter=document.querySelector('#search');filter.value='Census';filter.dispatchEvent(new Event('input'));
+ await wait(()=>document.querySelectorAll('.row').length===1 && document.querySelector('[data-name="CELLxGENE Census"]'));
+ click('#allProviders');await wait(()=>document.querySelector('.providerCard'));
+ click('[data-provider="Google DeepMind"]');await wait(()=>document.querySelector('[data-name="AlphaFold DB"]'));
+ click('[data-name="AlphaFold DB"]');await wait(()=>document.querySelector('#query'));
  click('[data-section=agent]');await wait(()=>document.querySelector('#enable'));click('#enable');await wait(()=>document.querySelector('#copy'));
  })()`);
   const { app } = require("electron");

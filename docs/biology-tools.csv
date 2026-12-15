@@ -205,3 +205,39 @@ Research assistants & reference AI,Paper Digest,Browse research summaries,AI,Ope
 Research assistants & reference AI,PubMedCLIP,Compare medical images and captions,AI,Local candidate,https://github.com/sarahESL/PubMedCLIP,Page returned,Not tested,,2026-12-14
 Research assistants & reference AI,Rayyan,Screen papers for literature reviews,AI,Open site,https://www.rayyan.ai/,Page returned,Not tested,,2026-12-14
 Research assistants & reference AI,SciSummary,Summarize scientific articles,AI,Open site,https://scisummary.com/,Page returned,Not tested,,2026-12-14
+Protein & structure viewers,ESM3,Multimodal protein model overview,AI,Open site,https://biohub.ai/models/esm3,Page returned,Not tested,,2026-12-14
+Protein & structure viewers,ESM Cambrian (ESMC),Protein language model overview,AI,Open site,https://biohub.ai/models/esmc,Page returned,Not tested,,2026-12-14
+Protein & structure viewers,ESMFold2,Protein structure prediction model overview,AI,Open site,https://biohub.ai/models/esmfold2,Page returned,Not tested,,2026-12-14
+Microscopy & images,Cytoland,Explore virtual staining of microscopy images,AI,Open site,https://biohub.org/life-science/virtual-staining-for-real-cells/,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,VariantFormer,Explore tissue-specific gene expression predictions,AI,Open site,https://virtualcellmodels.cziscience.com/model/variantformer,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,Virtual Cell Models,Browse the Virtual Cells Platform model directory,AI resource,Open site,https://virtualcellmodels.cziscience.com/models,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,AI Workspace,Explore hosted single-cell analysis workspaces,AI,Open site,https://virtualcellmodels.cziscience.com/ai-workspace,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,Biohub Benchmarks,Compare evaluation results across models,AI resource,Open site,https://virtualcellmodels.cziscience.com/benchmarks,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,CELLxGENE Census,Read documentation for the single-cell census,Companion,Open site,https://chanzuckerberg.github.io/cellxgene-census/,Page returned,Not tested,,2026-12-14
+Microscopy & images,CryoET Data Portal,Explore cryo-electron tomography datasets,Companion,Open site,https://cryoetdataportal.czscience.com/,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,Tabula Sapiens,Explore a human multi-organ cell atlas,Companion,Open site,https://tabula-sapiens-portal.ds.czbiohub.org/,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,OpenCell,Explore human protein localization and interactions,Companion,Open site,https://opencell.czbiohub.org/,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,ZebraHub,Browse a zebrafish developmental atlas,Companion,Open site,https://zebrahub.ds.czbiohub.org/,Page returned,Not tested,,2026-12-14
+Microscopy & images,SubCell,Explore models of cellular images and protein localization,AI,Open site,https://virtualcellmodels.cziscience.com/model/0193323e-ebd5-727c-bb32-87ed8f737213,Page returned,Not tested,,2026-12-14
+Microscopy & images,VisCy,Explore single-cell image phenotyping software,AI,Open site,https://github.com/mehta-lab/viscy,Page returned,Not tested,,2026-12-14
+Microscopy & images,WaveOrder,Explore computational microscopy reconstruction,Companion,Open site,https://virtualcellmodels.cziscience.com/model/waveorder,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,Biohub Datasets,Find standardized datasets for virtual cells,AI resource,Open site,https://virtualcellmodels.cziscience.com/datasets,Page returned,Not tested,,2026-12-14
+Microscopy & images,Organelle Box,Explore cellular organelle images,Companion,Open site,https://organelles.czbiohub.org/,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,Tabula Muris Senis,Browse mouse cells across ages,Companion,Open site,https://tabula-muris-senis.ds.czbiohub.org/,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,Human Lung Cell Atlas,Browse lung cell reference data,Companion,Open site,https://hlca.ds.czbiohub.org/,Page returned,Not tested,,2026-12-14
+Microscopy & images,Aydin,Explore self-supervised image denoising,AI,Open site,https://royerlab.github.io/aydin/,Page returned,Not tested,,2026-12-14
+Microscopy & images,cytoself,Explore representations of protein localization images,AI,Open site,https://github.com/royerlab/cytoself,Page returned,Not tested,,2026-12-14
+Microscopy & images,shrimPy,Read about correlative microscopy software,Companion,Open site,https://github.com/czbiohub-sf/shrimPy,Page returned,Not tested,,2026-12-14
+Microscopy & images,dexp,Explore light-sheet microscopy visualization,Companion,Open site,https://github.com/royerlab/dexp,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,Biohub Platforms,Browse the scientific resources directory,Companion,Open site,https://biohub.org/platforms/,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,Biohub AI Models,Explore model documentation and research,AI resource,Open site,https://biohub.org/ai-models/,Page returned,Not tested,,2026-12-14
+Protein & structure viewers,AlphaFold research,Read the AlphaFold project overview,AI resource,Open site,https://deepmind.google/science/alphafold/,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,Arc Virtual Cell Atlas,Explore Arc single-cell datasets,AI resource,Open site,https://arcinstitute.org/tools/virtualcellatlas,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,Virtual Cell Challenge,Browse cell model benchmarks and results,AI resource,Open site,https://virtualcellchallenge.org/,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,BioNeMo documentation,Browse the BioNeMo framework documentation,AI resource,Open site,https://docs.nvidia.com/bionemo-framework/latest/,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,BioNeMo platform,Compare framework and hosted service options,AI resource,Open site,https://www.nvidia.com/en-us/clara/bionemo/,Page returned,Not tested,,2026-12-14
+Neuroscience & imaging,Allen Brain Cell Atlas,Explore cell types and spatial brain maps,Companion,Open site,https://portal.brain-map.org/atlases-and-data/bkp/abc-atlas,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,Hugging Face Hub,"Read about model cards, datasets and access controls",AI resource,Open site,https://huggingface.co/docs/hub/index,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",NCBI Datasets,Browse public datasets and documentation,Companion,Open site,https://www.ncbi.nlm.nih.gov/datasets/,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,EMBL-EBI Services,Browse data resources and training,Companion,Open site,https://www.ebi.ac.uk/services/,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,Broad Data Sciences,Explore data science projects and resources,Companion,Open site,https://www.broadinstitute.org/data-sciences-platform,Page returned,Not tested,,2026-12-14

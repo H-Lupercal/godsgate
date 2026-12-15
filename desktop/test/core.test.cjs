@@ -7,8 +7,8 @@ const file = path.resolve(__dirname, "../app/core.cjs");
 test("offline catalog, working modes and unique IDs", () => {
   assert.ok(fs.existsSync(file), "catalog module missing");
   const { catalog, actions } = require(file);
-  assert.equal(catalog.length, 208);
-  assert.equal(new Set(catalog.map((x) => x.name)).size, 208);
+  assert.equal(catalog.length, 244);
+  assert.equal(new Set(catalog.map((x) => x.name)).size, catalog.length);
   for (const t of catalog) assert.match(t.url, /^https:\/\//);
   for (const n of Object.keys(actions))
     assert.ok(

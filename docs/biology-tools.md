@@ -1,6 +1,6 @@
 # Biology toolbox | discovery inventory
 
-206 entries, including models, datasets, desktop software, online services and APIs. A single provider can have separate entries for its app and its API. This is a shortlist for development, not an exhaustive registry or an installation manifest.
+242 entries, including models, datasets, desktop software, online services and APIs. A single provider can have separate entries for its app and its API. This is a shortlist for development, not an exhaustive registry or an installation manifest.
 
 ## Reading the directory
 
@@ -271,6 +271,49 @@
 | [PubMedCLIP](https://github.com/sarahESL/PubMedCLIP) [214] | Compare medical images and captions | AI | Local candidate | Page returned |
 | [Rayyan](https://www.rayyan.ai/) [199] | Screen papers for literature reviews | AI | Open site | Page returned |
 | [SciSummary](https://scisummary.com/) [196] | Summarize scientific articles | AI | Open site | Page returned |
+
+## Provider additions
+
+External links only. Provider labels include hosts and partners, not necessarily authors. Account requirements and usage fees can change.
+
+| Provider | Resource | Purpose | Kind |
+| --- | --- | --- | --- |
+| Biohub | [ESM3](https://biohub.ai/models/esm3) | Multimodal protein model overview | AI |
+| Biohub | [ESM Cambrian (ESMC)](https://biohub.ai/models/esmc) | Protein language model overview | AI |
+| Biohub | [ESMFold2](https://biohub.ai/models/esmfold2) | Protein structure prediction model overview | AI |
+| Biohub | [Cytoland](https://biohub.org/life-science/virtual-staining-for-real-cells/) | Explore virtual staining of microscopy images | AI |
+| Biohub | [VariantFormer](https://virtualcellmodels.cziscience.com/model/variantformer) | Explore tissue-specific gene expression predictions | AI |
+| Biohub | [Virtual Cell Models](https://virtualcellmodels.cziscience.com/models) | Browse the Virtual Cells Platform model directory | AI resource |
+| Biohub | [AI Workspace](https://virtualcellmodels.cziscience.com/ai-workspace) | Explore hosted single-cell analysis workspaces | AI |
+| Biohub | [Biohub Benchmarks](https://virtualcellmodels.cziscience.com/benchmarks) | Compare evaluation results across models | AI resource |
+| Biohub | [CELLxGENE Census](https://chanzuckerberg.github.io/cellxgene-census/) | Read documentation for the single-cell census | Companion |
+| Biohub | [CryoET Data Portal](https://cryoetdataportal.czscience.com/) | Explore cryo-electron tomography datasets | Companion |
+| Biohub | [Tabula Sapiens](https://tabula-sapiens-portal.ds.czbiohub.org/) | Explore a human multi-organ cell atlas | Companion |
+| Biohub | [OpenCell](https://opencell.czbiohub.org/) | Explore human protein localization and interactions | Companion |
+| Biohub | [ZebraHub](https://zebrahub.ds.czbiohub.org/) | Browse a zebrafish developmental atlas | Companion |
+| Biohub | [SubCell](https://virtualcellmodels.cziscience.com/model/0193323e-ebd5-727c-bb32-87ed8f737213) | Explore models of cellular images and protein localization | AI |
+| Biohub | [VisCy](https://github.com/mehta-lab/viscy) | Explore single-cell image phenotyping software | AI |
+| Biohub | [WaveOrder](https://virtualcellmodels.cziscience.com/model/waveorder) | Explore computational microscopy reconstruction | Companion |
+| Biohub | [Biohub Datasets](https://virtualcellmodels.cziscience.com/datasets) | Find standardized datasets for virtual cells | AI resource |
+| Biohub | [Organelle Box](https://organelles.czbiohub.org/) | Explore cellular organelle images | Companion |
+| Biohub | [Tabula Muris Senis](https://tabula-muris-senis.ds.czbiohub.org/) | Browse mouse cells across ages | Companion |
+| Biohub | [Human Lung Cell Atlas](https://hlca.ds.czbiohub.org/) | Browse lung cell reference data | Companion |
+| Biohub | [Aydin](https://royerlab.github.io/aydin/) | Explore self-supervised image denoising | AI |
+| Biohub | [cytoself](https://github.com/royerlab/cytoself) | Explore representations of protein localization images | AI |
+| Biohub | [shrimPy](https://github.com/czbiohub-sf/shrimPy) | Read about correlative microscopy software | Companion |
+| Biohub | [dexp](https://github.com/royerlab/dexp) | Explore light-sheet microscopy visualization | Companion |
+| Biohub | [Biohub Platforms](https://biohub.org/platforms/) | Browse the scientific resources directory | Companion |
+| Biohub | [Biohub AI Models](https://biohub.org/ai-models/) | Explore model documentation and research | AI resource |
+| Google DeepMind | [AlphaFold research](https://deepmind.google/science/alphafold/) | Read the AlphaFold project overview | AI resource |
+| Arc Institute | [Arc Virtual Cell Atlas](https://arcinstitute.org/tools/virtualcellatlas) | Explore Arc single-cell datasets | AI resource |
+| Arc Institute | [Virtual Cell Challenge](https://virtualcellchallenge.org/) | Browse cell model benchmarks and results | AI resource |
+| NVIDIA BioNeMo | [BioNeMo documentation](https://docs.nvidia.com/bionemo-framework/latest/) | Browse the BioNeMo framework documentation | AI resource |
+| NVIDIA BioNeMo | [BioNeMo platform](https://www.nvidia.com/en-us/clara/bionemo/) | Compare framework and hosted service options | AI resource |
+| Allen Institute | [Allen Brain Cell Atlas](https://portal.brain-map.org/atlases-and-data/bkp/abc-atlas) | Explore cell types and spatial brain maps | Companion |
+| Hugging Face | [Hugging Face Hub](https://huggingface.co/docs/hub/index) | Read about model cards, datasets and access controls | AI resource |
+| NCBI | [NCBI Datasets](https://www.ncbi.nlm.nih.gov/datasets/) | Browse public datasets and documentation | Companion |
+| EMBL-EBI | [EMBL-EBI Services](https://www.ebi.ac.uk/services/) | Browse data resources and training | Companion |
+| Broad Institute | [Broad Data Sciences](https://www.broadinstitute.org/data-sciences-platform) | Explore data science projects and resources | Companion |
 
 ## Sources
 

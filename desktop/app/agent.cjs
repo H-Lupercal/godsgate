@@ -84,7 +84,7 @@ function rpc(msg, dir) {
         ? params.protocolVersion
         : "2025-06-18",
       capabilities: { tools: {} },
-      serverInfo: { name: "fieldkit", version: "0.1.0" },
+      serverInfo: { name: "fieldkit", version: "0.2.0" },
     });
   if (method === "ping") return ok({});
   if (!fs.existsSync(path.join(dir, "enabled")))
@@ -101,15 +101,22 @@ function rpc(msg, dir) {
         return text(
           catalog
             .filter((t) =>
-              [t.name, t.use, t.area]
-                .join(" ")
+              args.query
                 .toLowerCase()
-                .includes(args.query.toLowerCase()),
+                .trim()
+                .split(/\s+/)
+                .every((q) =>
+                  [t.name, t.use, t.area, ...(t.providers || [])]
+                    .join(" ")
+                    .toLowerCase()
+                    .includes(q),
+                ),
             )
             .slice(0, 30)
             .map((t) => ({
               name: t.name,
               use: t.use,
+              providers: t.providers || [],
               integrated: Object.hasOwn(actions, t.name),
             })),
         );

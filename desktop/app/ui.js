@@ -50,13 +50,16 @@ const pages = {
   ready: "Run here",
   saved: "Favorites",
   history: "History",
+  providers: "Providers",
   connections: "Connections",
   agent: "Agent setup",
 };
 async function refresh() {
   state = await api("state");
 }
-async function show(id, select) {
+let provider;
+async function show(id, select, organization) {
+  provider = organization;
   await refresh();
   section = id;
   areas = [
@@ -68,18 +71,46 @@ async function show(id, select) {
   ];
   const links = Object.keys(pages).map(
     (key, i) =>
-      `<button data-section="${key}" class="${key === section ? "active" : ""}">${icon(i)}${pages[key]}</button>`,
+      `<button data-section="${key}" class="${key === section ? "active" : ""}">${icon([0, 1, 2, 3, 13, 4, 5][i])}${pages[key]}</button>`,
   );
-  $("#pages").innerHTML = links.slice(0, 4).join("");
-  $("#settings").innerHTML = links.slice(4).join("");
+  $("#pages").innerHTML = links.slice(0, 5).join("");
+  $("#settings").innerHTML = links.slice(5).join("");
   $("#version").textContent = `Fieldkit ${state.version}  ·  Local library`;
   document
     .querySelectorAll("[data-section]")
     .forEach((b) => (b.onclick = () => show(b.dataset.section)));
   const main = $("main");
   main.scrollTop = 0;
-  if (["library", "ready", "saved"].includes(id)) {
-    main.innerHTML = `<div class="library"><header><h1>${pages[id]}</h1><input type="search" id="search" aria-label="Search by name or task" placeholder="Search by name or task…  (Ctrl / ⌘ K)"></header><div class="bar"><select id="area" aria-label="Research area"><option value="">All fields</option>${areas.map((a) => `<option>${esc(a)}</option>`).join("")}</select><select id="mode" aria-label="Access"><option value="">All access</option><option>Offline</option><option>Ollama</option><option>Online API</option>${id === "ready" ? "" : "<option>External</option>"}</select><button id="ai" aria-pressed="false">AI only</button><small id="count"></small></div><div class="split"><div id="list"></div><aside aria-label="Tool details"></aside></div></div>`;
+  if (id === "providers" && !provider) {
+    main.innerHTML = `<div class="page"><h1>Providers</h1><p>Browse tools by organization or hosting platform. External resources open in your browser.</p><div class="providerGrid">${Object.entries(
+      state.providers,
+    )
+      .map(([name, info]) => {
+        const members = tools().filter((t) => t.providers?.includes(name));
+        const integrated = members.filter((t) => act(t.name)).length;
+        return `<button class="providerCard" data-provider="${esc(name)}"><small>${members.length} resources · ${integrated ? integrated + " in app" : "External"}</small><strong>${esc(name)} →</strong><span>${esc(info.summary)}</span></button>`;
+      })
+      .join("")}</div></div>`;
+    main
+      .querySelectorAll(".providerCard")
+      .forEach(
+        (button) =>
+          (button.onclick = () =>
+            show("providers", null, button.dataset.provider)),
+      );
+    return;
+  }
+  if (["library", "ready", "saved"].includes(id) || provider) {
+    main.innerHTML = `<div class="library"><header><h1>${esc(provider || pages[id])}</h1><input type="search" id="search" aria-label="Search by name or task" placeholder="Search by name or task…  (Ctrl / ⌘ K)"></header><div class="bar"><select id="area" aria-label="Research area"><option value="">All fields</option>${areas.map((a) => `<option>${esc(a)}</option>`).join("")}</select><select id="mode" aria-label="Access"><option value="">All access</option><option>Offline</option><option>Ollama</option><option>Online API</option>${id === "ready" ? "" : "<option>External</option>"}</select><button id="ai" aria-pressed="false">AI only</button><small id="count"></small></div><div class="split"><div id="list"></div><aside aria-label="Tool details"></aside></div></div>`;
+    if (provider) {
+      const info = state.providers[provider];
+      $("header").insertAdjacentHTML(
+        "afterend",
+        `<div class="providerInfo"><button id="allProviders">← Providers</button><p>${esc(info.account)}</p><button id="reference">${esc(info.reference)} ↗</button></div>`,
+      );
+      $("#allProviders").onclick = () => show("providers");
+      $("#reference").onclick = () => api("external", info.reference);
+    }
     if (select) active = select;
     $("#area").onchange =
       $("#mode").onchange =
@@ -116,6 +147,7 @@ function list(reset = false) {
   const items = tools()
     .filter(
       (t) =>
+        (!provider || t.providers?.includes(provider)) &&
         (section !== "ready" || act(t.name)) &&
         (section !== "saved" || has(t.name)) &&
         (!$("#area").value || $("#area").value === t.area) &&
@@ -125,7 +157,10 @@ function list(reset = false) {
         search
           .split(/\s+/)
           .every((q) =>
-            [t.name, t.use, t.area].join(" ").toLowerCase().includes(q),
+            [t.name, t.use, t.area, ...(t.providers || [])]
+              .join(" ")
+              .toLowerCase()
+              .includes(q),
           ),
     )
     .sort(
@@ -145,7 +180,9 @@ function list(reset = false) {
       })
       .join("") ||
     '<div class="empty"><h3>No matching tools</h3><p>Clear filters or choose a star in the library to save a favorite.</p><button id="reset">All tools</button></div>';
-  if ($("#reset")) $("#reset").onclick = () => show("library");
+  if ($("#reset"))
+    $("#reset").onclick = () =>
+      show(provider ? "providers" : "library", null, provider);
   el.querySelectorAll(".row").forEach((row) => {
     const b = row.querySelector(".pick"),
       n = b.dataset.name;
@@ -186,7 +223,7 @@ function detail() {
   const missing =
     (state.keys.includes(n) && !state.saved.includes(n)) ||
     (loop && !state.prefs.model);
-  panel.innerHTML = `${off ? '<img class="art" src="herbarium.png" alt="">' : ""}<small class="eyebrow">${esc(t.area)}</small><h2>${esc(n)}</h2><small>${esc(t.kind)} · ${mode(n)}</small><p>${esc(loop ? "Ask a downloaded Ollama model to suggest tools in this library." : t.use)}</p>
+  panel.innerHTML = `${off ? '<img class="art" src="herbarium.png" alt="">' : ""}<small class="eyebrow">${esc(t.area)}</small><h2>${esc(n)}</h2><small>${esc(t.kind)} · ${mode(n)}</small>${(t.providers || []).map((p) => `<button class="providerLink" data-org="${esc(p)}">${esc(p)} →</button>`).join("")}<p>${esc(loop ? "Ask a downloaded Ollama model to suggest tools in this library." : t.use)}</p>
  ${
    !a
      ? `<div class="box"><h3>${t.access === "Local candidate" ? "Separate installation" : "Use the provider site"}</h3><p>Not bundled. Check the provider’s setup, license and account requirements. No research files are sent when opening this link.</p>${t.verified ? "" : '<p class="error">This destination was not verified during the catalog review.</p>'}</div>`
@@ -195,6 +232,9 @@ function detail() {
  <div id="result" aria-live="polite"></div></div>`
  }
  <div class="box"><button id="site" class="quiet">${off ? "Project source" : a ? "Provider details" : t.access === "Local candidate" ? "Open project" : "Open website"} ↗</button><p class="hint">${esc(new URL(t.url).hostname)}</p></div>`;
+  panel
+    .querySelectorAll("[data-org]")
+    .forEach((b) => (b.onclick = () => show("providers", n, b.dataset.org)));
   $("#site").onclick = () => api("external", n);
   if ($("#connect")) $("#connect").onclick = () => show("connections");
   if ($("#file")) $("#file").onchange = () => imageTool(n);

@@ -512,3 +512,53 @@ svg {
     height: 33px;
   }
 }
+.providerGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(248px, 1fr));
+  gap: 14px;
+}
+.providerCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  text-align: left;
+  padding: 18px;
+  border-color: var(--line);
+}
+.providerCard strong {
+  font: 24px var(--serif);
+  color: var(--green);
+}
+.providerCard span,
+.providerInfo p {
+  font-size: 14px;
+  color: var(--mute);
+}
+.providerInfo {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  margin: 0 3% 14px;
+  padding: 10px 14px;
+  background: var(--pale);
+  border-radius: 10px;
+}
+.providerInfo p {
+  margin: 0;
+  flex: 1;
+}
+.providerInfo button,
+.providerLink {
+  font-size: 13px;
+  color: var(--green);
+  padding: 6px 10px;
+  max-width: 27%;
+}
+.providerLink {
+  display: block;
+  max-width: 100%;
+  margin-top: 8px;
+  background: var(--pale);
+  border: 0;
+}

@@ -74,6 +74,7 @@ function snapshot() {
     on = fs.existsSync(enabled);
   return {
     catalog,
+    providers: require("./providers.json"),
     actions,
     ports,
     keys,

@@ -1,0 +1,47 @@
+{
+  "Biohub": {
+    "reference": "Biohub Platforms",
+    "summary": "Cell atlases, microscopy, virtual cells and protein models.",
+    "account": "Browse public references. Hosted workspaces may require sign-in. Check access and usage terms before uploading."
+  },
+  "Google DeepMind": {
+    "reference": "AlphaFold research",
+    "summary": "Protein structure research and prediction archives.",
+    "account": "Fieldkit reads existing AlphaFold DB records without a key. It does not run prediction jobs."
+  },
+  "Arc Institute": {
+    "reference": "Arc Virtual Cell Atlas",
+    "summary": "Single-cell reference data and model evaluations.",
+    "account": "Check data licenses and registration rules for each challenge."
+  },
+  "NVIDIA BioNeMo": {
+    "reference": "BioNeMo documentation",
+    "summary": "Computational biology frameworks and platform guides.",
+    "account": "Documentation is public. Hosted compute may require NVIDIA credentials and incur fees."
+  },
+  "Allen Institute": {
+    "reference": "Allen Brain Cell Atlas",
+    "summary": "Brain anatomy and cell-type atlases.",
+    "account": "Start with the public viewers. Check dataset terms before reuse."
+  },
+  "Hugging Face": {
+    "reference": "Hugging Face Hub",
+    "summary": "Model cards and community-hosted research resources.",
+    "account": "Some repositories require a Hugging Face account or access approval. Check each model license."
+  },
+  "NCBI": {
+    "reference": "NCBI Datasets",
+    "summary": "Gene records, expression data and literature.",
+    "account": "Public browsing is available. Optional API keys and rate limits depend on the service."
+  },
+  "EMBL-EBI": {
+    "reference": "EMBL-EBI Services",
+    "summary": "Expression atlases, protein annotation and structure databases.",
+    "account": "Public data browsing needs no Fieldkit account. Restricted data and other services may require separate access."
+  },
+  "Broad Institute": {
+    "reference": "Broad Data Sciences",
+    "summary": "Single-cell analysis, data portals and visualization.",
+    "account": "Public resources and protected studies have different access rules. Check the portal before signing in."
+  }
+}

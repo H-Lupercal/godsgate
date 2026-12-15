@@ -1,7 +1,7 @@
 {
   "name": "fieldkit-biology",
   "productName": "Fieldkit",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local biology toolbox and field guide",
   "main": "app/main.cjs",
   "private": true,
