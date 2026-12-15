@@ -51,7 +51,11 @@ module.exports = async (win) => {
  click('[data-section=library]');await wait(()=>document.querySelector('.pick'));
  await window.fieldkit('enable',false);
  click('#chatToggle');await wait(()=>!document.querySelector('#chatPanel').hidden);
- const send=async text=>{document.querySelector('#message').value=text;click('#sendChat');await wait(()=>document.querySelector('#approveTask'))};
+ const send=async text=>{
+   await wait(()=>!document.querySelector('#sendChat').disabled);
+   document.querySelector('#message').value=text;click('#sendChat');
+   try{await wait(()=>document.querySelector('#approveTask'))}catch{throw Error('No approval for '+text)}
+ };
  await send('/favorite ESM3');
  if((await window.fieldkit('state')).prefs.favorites.includes('ESM3'))throw Error('Premature approval');
  click('#approveTask');await wait(()=>!document.querySelector('#sendChat').disabled);
