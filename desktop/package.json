@@ -1,0 +1,18 @@
+{
+  "name": "fieldkit-biology",
+  "productName": "Fieldkit",
+  "version": "0.1.0",
+  "description": "Local biology toolbox and field guide",
+  "main": "app/main.cjs",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.cjs",
+    "pack": "node pack.mjs"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.7.0",
+    "prettier": "3.10.3"
+  }
+}

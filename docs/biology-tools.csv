@@ -1,0 +1,207 @@
+Area,Name,Use,Kind,Proposed access,Source,Source check,API check,Public example URL,Checked on
+Microscopy & images,BiaPy,Run deep learning workflows on biological images,AI,Local candidate,https://github.com/BiaPyX/BiaPy,Page returned,Not tested,,2026-12-14
+Microscopy & images,BioImage Model Zoo,Find pretrained microscopy models,AI resource,Open site,https://bioimage.io/,Page returned,Not tested,,2026-12-14
+Microscopy & images,CARE,Restore noisy microscopy images,AI,Local candidate,https://github.com/CSBDeep/CSBDeep,Page returned,Not tested,,2026-12-14
+Microscopy & images,Cellpose,Outline individual cells in a microscopy image,AI,Local candidate,https://github.com/MouseLand/cellpose,Page returned,Not tested,,2026-12-14
+Microscopy & images,CellProfiler,Measure cells across many images,Companion,Local candidate,https://cellprofiler.org/,Page returned,Not tested,,2026-12-14
+Microscopy & images,CellProfiler Analyst,Classify cell phenotypes interactively,AI,Local candidate,https://cellprofileranalyst.org/,Page returned,Not tested,,2026-12-14
+Microscopy & images,DeepCell,Segment cells in tissue images,AI,Local candidate,https://github.com/vanvalenlab/deepcell-tf,Page returned,Not tested,,2026-12-14
+Microscopy & images,Fiji,Inspect and process scientific images,Companion,Local candidate,https://imagej.net/software/fiji/,Page returned,Not tested,,2026-12-14
+Microscopy & images,Fiji Trainable Weka,Label pixels with a trainable classifier,AI,Local candidate,https://imagej.net/plugins/tws/,Page returned,Not tested,,2026-12-14
+Microscopy & images,ilastik,Teach a pixel classifier by painting examples,AI,Local candidate,https://www.ilastik.org/,Page returned,Not tested,,2026-12-14
+Microscopy & images,Image Data Resource,Find example microscopy datasets,Companion,Open site,https://idr.openmicroscopy.org/,Page returned,Not tested,,2026-12-14
+Microscopy & images,Labkit,Annotate and segment large image stacks,AI,Local candidate,https://imagej.net/plugins/labkit/,Page returned,Not tested,,2026-12-14
+Microscopy & images,micro-sam,Correct microscope segmentation with clicks,AI,Local candidate,https://github.com/computational-cell-analytics/micro-sam,Page returned,Not tested,,2026-12-14
+Microscopy & images,napari,Inspect multidimensional images and overlays,Companion,Local candidate,https://napari.org/,Page returned,Not tested,,2026-12-14
+Microscopy & images,Noise2Void,Denoise images without clean reference pairs,AI,Local candidate,https://github.com/juglab/n2v,Page returned,Not tested,,2026-12-14
+Microscopy & images,QuPath,Annotate and classify whole-slide tissue images,AI,Local candidate,https://qupath.github.io/,Page returned,Not tested,,2026-12-14
+Microscopy & images,StarDist,"Separate crowded, roughly round nuclei",AI,Local candidate,https://github.com/stardist/stardist,Page returned,Not tested,,2026-12-14
+Microscopy & images,Trackastra,Track cells in time-lapse images,AI,Local candidate,https://github.com/weigertlab/trackastra,Page returned,Not tested,,2026-12-14
+Microscopy & images,U-Segment3D,Combine 2D segmentations into 3D cell masks,Companion,Local candidate,https://github.com/DanuserLab/u-segment3D,Page returned,Not tested,,2026-12-14
+Microscopy & images,ZeroCostDL4Mic,Explore notebook-based microscopy models,AI,Open site,https://github.com/HenriquesLab/ZeroCostDL4Mic,Page returned,Not tested,,2026-12-14
+Field biology & behavior,BeeMachine,Get bee identification suggestions,AI,Open site,https://beemachine.ai/,Page returned,Not tested,,2026-12-14
+Field biology & behavior,BirdNET Analyzer,Find bird calls in recordings,AI,Local candidate,https://github.com/birdnet-team/BirdNET-Analyzer,Page returned,Not tested,,2026-12-14
+Field biology & behavior,Calflora,Explore California plant records,Companion,Open site,https://www.calflora.org/,Page returned,Not tested,,2026-12-14
+Field biology & behavior,DeepLabCut,Track animal body landmarks in video,AI,Local candidate,https://www.deeplabcut.org/,Page returned,Not tested,,2026-12-14
+Field biology & behavior,eBird,Explore bird observations and distribution maps,Companion,Open site,https://ebird.org/,Blocked or challenged,Not tested,,2026-12-14
+Field biology & behavior,GBIF,Match taxon names and find occurrence records,Companion,API candidate,https://techdocs.gbif.org/en/openapi/,Page returned,HTTP 200 JSON,https://api.gbif.org/v1/species/match?name=Dudleya,2026-12-14
+Field biology & behavior,iNaturalist,Get species suggestions and community review,AI,Open site,https://www.inaturalist.org/,Page returned,Not tested,,2026-12-14
+Field biology & behavior,iNaturalist API,Search taxa and public observations,Companion,API candidate,https://api.inaturalist.org/v1/docs/,Page returned,HTTP 200 JSON,https://api.inaturalist.org/v1/taxa?q=Dudleya&per_page=1,2026-12-14
+Field biology & behavior,Jepson eFlora,Identify California plants using botanical keys,Companion,Open site,https://ucjeps.berkeley.edu/eflora/,Page returned,Not tested,,2026-12-14
+Field biology & behavior,Keypoint-MoSeq,Discover recurring movements from keypoints,AI,Local candidate,https://github.com/dattalab/keypoint-moseq,Page returned,Not tested,,2026-12-14
+Field biology & behavior,Koogu,Classify animal sounds,AI,Local candidate,https://github.com/shyamblast/Koogu,Page returned,Not tested,,2026-12-14
+Field biology & behavior,MegaDetector,Find animals in camera-trap images,AI,Local candidate,https://github.com/agentmorris/MegaDetector,Page returned,Not tested,,2026-12-14
+Field biology & behavior,Merlin Bird ID,Recognize birds by sight or sound,AI,Open site,https://merlin.allaboutbirds.org/,Blocked or challenged,Not tested,,2026-12-14
+Field biology & behavior,OpenSoundscape,Detect calls in long audio recordings,AI,Local candidate,https://opensoundscape.org/,Page returned,Not tested,,2026-12-14
+Field biology & behavior,Perch,Compare wildlife sounds using audio embeddings,AI,Local candidate,https://github.com/google-research/perch,Page returned,Not tested,,2026-12-14
+Field biology & behavior,Pl@ntNet API,Request plant ID suggestions from photos; requires a provider key,AI,API candidate,https://my.plantnet.org/,Page returned,Not tested,,2026-12-14
+Field biology & behavior,Pl@ntNet Identify,Identify a plant from photos,AI,Open site,https://identify.plantnet.org/,Blocked or challenged,Not tested,,2026-12-14
+Field biology & behavior,PlantCV,Measure plant traits from photographs,Companion,Local candidate,https://plantcv.org/,Page returned,Not tested,,2026-12-14
+Field biology & behavior,Plants of the World Online,Check accepted plant names and distributions,Companion,Open site,https://powo.science.kew.org/,Blocked or challenged,Not tested,,2026-12-14
+Field biology & behavior,Seek,Identify organisms with a phone camera,AI,Open site,https://www.inaturalist.org/pages/seek_app,Blocked or challenged,Not tested,,2026-12-14
+Field biology & behavior,SimBA,Classify behavior from pose tracks,AI,Local candidate,https://github.com/sgoldenlab/simba,Page returned,Not tested,,2026-12-14
+Field biology & behavior,SLEAP,Track multiple animal poses,AI,Local candidate,https://sleap.ai/,Page returned,Not tested,,2026-12-14
+Field biology & behavior,SpeciesNet,Identify wildlife in camera-trap photographs,AI,Local candidate,https://github.com/google/cameratrapai,Page returned,Not tested,,2026-12-14
+Field biology & behavior,Wildlife Insights,Review camera-trap photos with automated labels,AI,Open site,https://www.wildlifeinsights.org/,Page returned,Not tested,,2026-12-14
+Field biology & behavior,World Flora Online,Explore plant taxonomy,Companion,Open site,https://www.worldfloraonline.org/,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,Broad Single Cell Portal,Explore published single-cell studies,Companion,Open site,https://singlecell.broadinstitute.org/single_cell,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,Cell2location,Map cell types onto tissue sections,AI,Local candidate,https://github.com/BayraktarLab/cell2location,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,CellAssign,Assign cells with marker gene information,Companion,Local candidate,https://github.com/Irrationone/cellassign,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,CellBender,Estimate background noise in count matrices,AI,Local candidate,https://github.com/broadinstitute/CellBender,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,CellTypist,Suggest cell types from gene expression,AI,Local candidate,https://www.celltypist.org/,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,CELLxGENE Discover,Browse public single-cell atlases,Companion,Open site,https://cellxgene.cziscience.com/,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,EBI Expression Atlas,Look up expression across studies,Companion,Open site,https://www.ebi.ac.uk/gxa/home,Blocked or challenged,Not tested,,2026-12-14
+Cell atlases & expression,Geneformer,Explore a pretrained gene expression model,AI,Local candidate,https://huggingface.co/ctheodoris/Geneformer,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,GTEx Portal,Compare expression across human tissues,Companion,Open site,https://gtexportal.org/home/,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,Human Cell Atlas,Find reference cell datasets,Companion,Open site,https://www.humancellatlas.org/,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,Human Protein Atlas,Inspect tissue and cell expression images,Companion,Open site,https://www.proteinatlas.org/,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,NCBI GEO,Find published expression datasets,Companion,Open site,https://www.ncbi.nlm.nih.gov/geo/,Blocked or challenged,Not tested,,2026-12-14
+Cell atlases & expression,Scanpy,Explore and visualize single-cell expression,Companion,Local candidate,https://scanpy.readthedocs.io/,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,scANVI,Transfer cell labels from a reference,AI,Local candidate,https://docs.scvi-tools.org/en/stable/user_guide/models/scanvi.html,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,scArches,Map cells into an existing atlas,AI,Local candidate,https://github.com/theislab/scarches,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,scFoundation,Explore cell embeddings from expression data,AI,Local candidate,https://github.com/biomap-research/scFoundation,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,scGPT,Explore pretrained single-cell representations,AI,Local candidate,https://github.com/bowang-lab/scGPT,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,scPRINT,Explore pretrained cell and gene embeddings,AI,Local candidate,https://github.com/cantinilab/scPRINT,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,scvi-tools,Explore latent representations of single-cell data,AI,Local candidate,https://scvi-tools.org/,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,Seurat,Analyze single-cell datasets in R,Companion,Local candidate,https://satijalab.org/seurat/,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,SOLO,Flag likely doublets in single-cell data,AI,Local candidate,https://docs.scvi-tools.org/en/stable/user_guide/models/solo.html,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,SpaGCN,Find tissue regions from expression and images,AI,Local candidate,https://github.com/jianhuupenn/SpaGCN,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,Squidpy,Explore spatial cell neighborhoods,Companion,Local candidate,https://squidpy.readthedocs.io/,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,STAGATE,Identify spatial domains in tissue data,AI,Local candidate,https://github.com/QIFEIDKN/STAGATE,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,Tangram,Align single-cell measurements to spatial data,AI,Local candidate,https://github.com/broadinstitute/Tangram,Page returned,Not tested,,2026-12-14
+Cell atlases & expression,totalVI,Explore paired RNA and protein measurements,AI,Local candidate,https://docs.scvi-tools.org/en/stable/user_guide/models/totalvi.html,Page returned,Not tested,,2026-12-14
+Protein & structure viewers,AlphaFold DB,Retrieve existing AI structure predictions by accession,AI resource,API candidate,https://alphafold.ebi.ac.uk/api-docs,Page returned,HTTP 200 JSON,https://alphafold.ebi.ac.uk/api/prediction/P69905,2026-12-14
+Protein & structure viewers,CATH,Explore structural domain classifications,Companion,Open site,https://www.cathdb.info/,Page returned,Not tested,,2026-12-14
+Protein & structure viewers,ChimeraX,Inspect molecular structures on desktop,Companion,Local candidate,https://www.cgl.ucsf.edu/chimerax/,Page returned,Not tested,,2026-12-14
+Protein & structure viewers,ESM Metagenomic Atlas,Browse previously predicted structures,AI resource,Open site,https://esmatlas.com/atlas,Page returned,Not tested,,2026-12-14
+Protein & structure viewers,iCn3D,Inspect and share 3D views,Companion,Open site,https://www.ncbi.nlm.nih.gov/Structure/icn3d/,Page returned,Not tested,,2026-12-14
+Protein & structure viewers,InterPro,Read protein family descriptions,Companion,Open site,https://www.ebi.ac.uk/interpro/,Page returned,Not tested,,2026-12-14
+Protein & structure viewers,ModelArchive,Find deposited computational models,Companion,Open site,https://www.modelarchive.org/,Page returned,Not tested,,2026-12-14
+Protein & structure viewers,Mol*,View a 3D structure interactively,Companion,Open site,https://molstar.org/,Page returned,Not tested,,2026-12-14
+Protein & structure viewers,PDBe,Explore deposited structures and annotations,Companion,Open site,https://www.ebi.ac.uk/pdbe/,Page returned,Not tested,,2026-12-14
+Protein & structure viewers,Proteopedia,Learn from interactive structure explanations,Companion,Open site,https://proteopedia.org/,Blocked or challenged,Not tested,,2026-12-14
+Protein & structure viewers,PyMOL,Render molecular figures,Companion,Local candidate,https://pymol.org/,Page returned,Not tested,,2026-12-14
+Protein & structure viewers,RCSB Data API,Read metadata for a known PDB ID,Companion,API candidate,https://data.rcsb.org/,Page returned,HTTP 200 JSON,https://data.rcsb.org/rest/v1/core/entry/4HHB,2026-12-14
+Protein & structure viewers,RCSB PDB,Explore experimental molecular structures,Companion,Open site,https://www.rcsb.org/,Page returned,Not tested,,2026-12-14
+Protein & structure viewers,UniProt,Read a protein annotation by accession,Companion,API candidate,https://www.uniprot.org/help/api,Page returned,HTTP 200 JSON,https://rest.uniprot.org/uniprotkb/P69905.json,2026-12-14
+"Genomes, plants & pathways",Cytoscape,Visualize biological networks,Companion,Local candidate,https://cytoscape.org/,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",Dendroscope 3,View phylogenetic trees and networks,Companion,Local candidate,https://github.com/husonlab/dendroscope3,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",Enrichr,Explore gene set enrichment,Companion,Open site,https://maayanlab.cloud/Enrichr/,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",Ensembl (Plants redirect),Browse genome records; former Plants link redirects to main site,Companion,Open site,https://plants.ensembl.org/,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",Ensembl REST,Look up public gene metadata,Companion,API candidate,https://rest.ensembl.org/,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",FigTree,Render a phylogenetic tree,Companion,Local candidate,https://github.com/rambaut/figtree,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",g:Profiler,Interpret a gene list using annotations,Companion,Open site,https://biit.cs.ut.ee/gprofiler/,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",Gene Ontology,Find standard terms for gene functions,Companion,Open site,https://geneontology.org/,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",Gramene,Explore comparative plant data,Companion,Open site,https://www.gramene.org/,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",IGV,View genomic tracks on desktop,Companion,Local candidate,https://igv.org/,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",iTOL,Annotate an existing evolutionary tree,Companion,Open site,https://itol.embl.de/,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",JBrowse 2,Visualize genome annotations,Companion,Local candidate,https://jbrowse.org/jb2/,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",NCBI Gene,Find a gene by name and organism,Companion,API candidate,https://www.ncbi.nlm.nih.gov/gene/,Blocked or challenged,Not tested,,2026-12-14
+"Genomes, plants & pathways",OneZoom,Explore the tree of life visually,Companion,Open site,https://www.onezoom.org/,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",Open Tree of Life,Explore relationships among species,Companion,Open site,https://tree.opentreeoflife.org/,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",Phytozome,Explore plant genome collections,Companion,Open site,https://phytozome-next.jgi.doe.gov/,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",Plant Reactome,Explore plant pathways,Companion,Open site,https://plantreactome.gramene.org/,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",PLAZA,Browse plant gene families,Companion,Open site,https://bioinformatics.psb.ugent.be/plaza/,Blocked or challenged,Not tested,,2026-12-14
+"Genomes, plants & pathways",Reactome,Browse curated pathway diagrams,Companion,Open site,https://reactome.org/,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",STRING,Explore functional associations between proteins,Companion,Open site,https://string-db.org/,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",TAIR,Read Arabidopsis gene records,Companion,Open site,https://www.arabidopsis.org/,Blocked or challenged,Not tested,,2026-12-14
+"Genomes, plants & pathways",TimeTree,Explore published species divergence estimates,Companion,Open site,https://timetree.org/,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",UCSC Genome Browser,Inspect genome annotation tracks,Companion,Open site,https://genome.ucsc.edu/,Page returned,Not tested,,2026-12-14
+"Genomes, plants & pathways",WikiPathways,Explore community pathway maps,Companion,Open site,https://www.wikipathways.org/,Page returned,Not tested,,2026-12-14
+Literature & scientific text,BioBERT,Process biomedical abstracts with a language model,AI,Local candidate,https://github.com/dmis-lab/biobert,Page returned,Not tested,,2026-12-14
+Literature & scientific text,bioRxiv,Find biology preprints and publication links,Companion,API candidate,https://api.biorxiv.org/,Page returned,Not tested,,2026-12-14
+Literature & scientific text,Connected Papers,View a graph of related studies,Companion,Open site,https://www.connectedpapers.com/,Page returned,Not tested,,2026-12-14
+Literature & scientific text,Consensus,Search research questions and inspect source papers,AI,Open site,https://consensus.app/,Page returned,Not tested,,2026-12-14
+Literature & scientific text,Crossref,Resolve DOI metadata,Companion,API candidate,https://www.crossref.org/documentation/retrieve-metadata/rest-api/,Page returned,HTTP 200 JSON,https://api.crossref.org/works/10.1038/s41586-021-03819-2,2026-12-14
+Literature & scientific text,Docling,Parse tables and text from scientific PDFs,AI,Local candidate,https://github.com/docling-project/docling,Page returned,Not tested,,2026-12-14
+Literature & scientific text,Elicit,Extract study details from publications,AI,Open site,https://elicit.com/,Page returned,Not tested,,2026-12-14
+Literature & scientific text,Europe PMC,Search life science literature and abstracts,Companion,API candidate,https://europepmc.org/RestfulWebService,Blocked or challenged,Timeout,,2026-12-14
+Literature & scientific text,Explainpaper,Explain selected passages in a paper,AI,Open site,https://www.explainpaper.com/,Page returned,Not tested,,2026-12-14
+Literature & scientific text,Google Notebook (NotebookLM),Ask questions across selected sources,AI,Open site,https://notebooklm.google.com/,Page returned,Not tested,,2026-12-14
+Literature & scientific text,GROBID,Extract structured text and references from PDFs,AI,Local candidate,https://github.com/kermitt2/grobid,Page returned,Not tested,,2026-12-14
+Literature & scientific text,MedCPT,Search biomedical papers by semantic similarity,AI,Local candidate,https://github.com/ncbi/MedCPT,Page returned,Not tested,,2026-12-14
+Literature & scientific text,Open Knowledge Maps,Cluster papers on a topic visually,AI,Open site,https://openknowledgemaps.org/,Page returned,Not tested,,2026-12-14
+Literature & scientific text,OpenAlex,Find scholarly metadata; developer link redirects to Help,Companion,API candidate,https://developers.openalex.org/,Page returned,Not tested,,2026-12-14
+Literature & scientific text,PaperQA2,Ask cited questions about papers; model provider may be remote,AI,Open site,https://github.com/Future-House/paper-qa,Page returned,Not tested,,2026-12-14
+Literature & scientific text,PubMed / E-utilities,Search PubMed records and retrieve citations,Companion,API candidate,https://www.ncbi.nlm.nih.gov/books/NBK25501/,Blocked or challenged,Not tested,,2026-12-14
+Literature & scientific text,PubMedBERT / BiomedBERT,Use pretrained biomedical text representations,AI,Local candidate,https://huggingface.co/microsoft/BiomedNLP-BiomedBERT-base-uncased-abstract-fulltext,Page returned,Not tested,,2026-12-14
+Literature & scientific text,PubTator 3,Explore named biomedical concepts in papers,AI,Open site,https://www.ncbi.nlm.nih.gov/research/pubtator3/,Page returned,Not tested,,2026-12-14
+Literature & scientific text,ResearchRabbit,Explore connected authors and papers,Companion,Open site,https://www.researchrabbit.ai/,Page returned,Not tested,,2026-12-14
+Literature & scientific text,Scholarcy,Break papers into structured reading notes,AI,Open site,https://www.scholarcy.com/,Blocked or challenged,Not tested,,2026-12-14
+Literature & scientific text,SciSpace,Ask questions about a paper,AI,Open site,https://scispace.com/,Blocked or challenged,Not tested,,2026-12-14
+Literature & scientific text,scispaCy,Recognize biomedical terms locally,AI,Local candidate,https://allenai.github.io/scispacy/,Page returned,Not tested,,2026-12-14
+Literature & scientific text,scite,Read citations in context,AI,Open site,https://scite.ai/,Blocked or challenged,Not tested,,2026-12-14
+Literature & scientific text,Semantic Scholar,Find related papers and summaries,AI,Open site,https://www.semanticscholar.org/,Page returned,Not tested,,2026-12-14
+Literature & scientific text,SPECTER2,Compare papers using document embeddings,AI,Local candidate,https://github.com/allenai/SPECTER2,Page returned,Not tested,,2026-12-14
+Literature & scientific text,Undermind,Explore literature on a focused question,AI,Open site,https://www.undermind.ai/,Page returned,Not tested,,2026-12-14
+Literature & scientific text,Unpaywall,Find open versions of papers by DOI,Companion,API candidate,https://unpaywall.org/products/api,Page returned,Not tested,,2026-12-14
+Literature & scientific text,Zotero,Organize references and PDFs locally,Companion,Local candidate,https://www.zotero.org/,Page returned,Not tested,,2026-12-14
+Neuroscience & imaging,3D Slicer,View and annotate medical image volumes,Companion,Local candidate,https://www.slicer.org/,Page returned,Not tested,,2026-12-14
+Neuroscience & imaging,Allen Brain Atlas,Browse brain reference atlases,Companion,Open site,https://portal.brain-map.org/,Page returned,Not tested,,2026-12-14
+Neuroscience & imaging,CaImAn,Analyze calcium and voltage recordings,Companion,Local candidate,https://github.com/flatironinstitute/CaImAn,Page returned,Not tested,,2026-12-14
+Neuroscience & imaging,FastSurfer,Segment brain MRI scans,AI,Local candidate,https://github.com/Deep-MI/FastSurfer,Page returned,Not tested,,2026-12-14
+Neuroscience & imaging,Kilosort,Sort spikes in extracellular recordings,Companion,Local candidate,https://github.com/MouseLand/Kilosort,Page returned,Not tested,,2026-12-14
+Neuroscience & imaging,MedSAM,Outline regions in research medical images,AI,Local candidate,https://github.com/bowang-lab/MedSAM,Page returned,Not tested,,2026-12-14
+Neuroscience & imaging,MONAI,Work with medical image AI models,AI,Local candidate,https://github.com/Project-MONAI/MONAI,Page returned,Not tested,,2026-12-14
+Neuroscience & imaging,nnU-Net,Segment biomedical image volumes,AI,Local candidate,https://github.com/MIC-DKFZ/nnUNet,Page returned,Not tested,,2026-12-14
+Neuroscience & imaging,OpenNeuro,Find public neuroscience datasets,Companion,Open site,https://openneuro.org/,Page returned,Not tested,,2026-12-14
+Neuroscience & imaging,Suite2p,Find active regions in calcium imaging,Companion,Local candidate,https://github.com/MouseLand/suite2p,Page returned,Not tested,,2026-12-14
+Neuroscience & imaging,SynthSeg,Label brain regions across MRI contrasts,AI,Local candidate,https://github.com/BBillot/SynthSeg,Page returned,Not tested,,2026-12-14
+Neuroscience & imaging,TIAToolbox,Explore computational pathology slides,AI,Local candidate,https://github.com/TissueImageAnalytics/tiatoolbox,Page returned,Not tested,,2026-12-14
+Neuroscience & imaging,TotalSegmentator,Label anatomy in research CT and MRI images,AI,Local candidate,https://github.com/wasserth/TotalSegmentator,Page returned,Not tested,,2026-12-14
+Neuroscience & imaging,UNI,Extract representations of pathology images,AI,Local candidate,https://github.com/mahmoodlab/UNI,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,bio.tools,Find tools by scientific task or data type,Companion,Open site,https://bio.tools/,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,Bioconda,Find installable bioinformatics packages,Companion,Open site,https://bioconda.github.io/,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,Bioconductor,Browse analysis packages for R,Companion,Open site,https://bioconductor.org/,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,BioContainers,Look for packaged bioinformatics tools,Companion,Open site,https://biocontainers.pro/,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,Galaxy,Use a hosted bioinformatics workspace,Companion,Open site,https://usegalaxy.org/,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,Galaxy Training Network,Find guided bioinformatics lessons,Companion,Open site,https://training.galaxyproject.org/,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,JupyterLab,Open local research notebooks,Companion,Local candidate,https://jupyter.org/,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,KNIME,Explore tabular datasets with a visual workflow,Companion,Local candidate,https://www.knime.com/,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,Morpheus,Explore a matrix as a heatmap,Companion,Open site,https://software.broadinstitute.org/morpheus/,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,MultiQC,Combine quality reports in one view,Companion,Local candidate,https://multiqc.info/,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,Orange Data Mining,Build visual data analysis workflows,Companion,Local candidate,https://orangedatamining.com/,Page returned,Not tested,,2026-12-14
+Workspaces & tool discovery,WorkflowHub,Explore shared scientific workflows,Companion,Open site,https://workflowhub.eu/,Timeout,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,BatDetect2,Identify bat calls in ultrasonic recordings,AI,Local candidate,https://github.com/macaodha/batdetect2,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,BioCLIP,Compare biological images and species names,AI,Local candidate,https://github.com/Imageomics/bioclip,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,BioCLIP 2,Explore biological image features across scales,AI,Local candidate,https://github.com/Imageomics/bioclip-2,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,Biodiversity Heritage Library,Read historical field guides and taxonomic works,Companion,Open site,https://www.biodiversitylibrary.org/,Blocked or challenged,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,BirdSet,Compare bird audio classification models,AI resource,Local candidate,https://github.com/DBD-research-group/BirdSet,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,Catalogue of Life,Check species classification and synonyms,Companion,Open site,https://www.catalogueoflife.org/,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,CCH2,Find California herbarium specimens,Companion,Open site,https://cch2.org/portal/,Blocked or challenged,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,DeepEthogram,Label behaviors directly from video,AI,Local candidate,https://github.com/jbohnslav/deepethogram,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,DeepFaune,Classify European wildlife photos,AI,Local candidate,https://www.deepfaune.cnrs.fr/,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,DeepForest,Detect tree crowns in aerial photographs,AI,Local candidate,https://github.com/weecology/DeepForest,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,DeepLabCut-Live,Track posture in incoming video frames,AI,Local candidate,https://github.com/DeepLabCut/DeepLabCut-live,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,Global Biotic Interactions,Find observations of ecological interactions,Companion,Open site,https://www.globalbioticinteractions.org/,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,idtracker.ai,Track individual animals in a group,AI,Local candidate,https://idtracker.ai/,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,ImageJ,Measure area and color in specimen photos,Companion,Local candidate,https://imagej.net/ij/,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,LeafMachine3,Measure leaf traits on herbarium sheets,AI,Local candidate,https://github.com/Gene-Weaver/LeafMachine3,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,Lightning Pose,Estimate animal poses with uncertainty,AI,Local candidate,https://github.com/danbider/lightning-pose,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,OBIS,Explore marine biodiversity observations,Companion,Open site,https://obis.org/,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,Open Tree Taxonomy,Explore standardized taxon names,Companion,Open site,https://tree.opentreeoflife.org/taxonomy/browse,Empty page,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,PanSeg / PlantSeg,Segment cells in volumetric microscopy,AI,Local candidate,https://github.com/hci-unihd/plant-seg,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,PlantDoc,Explore labeled photographs of plant leaves,AI resource,Open site,https://github.com/pratikkayal/PlantDoc-Dataset,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,QGIS,Plot field observations on maps,Companion,Local candidate,https://qgis.org/,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,RootPainter,Segment roots with interactive annotations,AI,Local candidate,https://github.com/Abe404/root_painter,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,TreeLearn,Separate individual trees in forest point clouds,AI,Local candidate,https://github.com/ecker-lab/TreeLearn,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,TRex,Follow groups of moving animals in video,AI,Local candidate,https://github.com/mooch443/trex,Page returned,Not tested,,2026-12-14
+Plant phenotyping & biodiversity models,WhisperSeg,Segment animal vocalizations in audio,AI,Local candidate,https://github.com/nianlonggu/WhisperSeg,Page returned,Not tested,,2026-12-14
+Research assistants & reference AI,AnythingLLM,Explore documents with a configurable model,AI,Local candidate,https://anythingllm.com/,Page returned,Not tested,,2026-12-14
+Research assistants & reference AI,ASReview,Prioritize abstracts during systematic screening,AI,Local candidate,https://github.com/asreview/asreview,Page returned,Not tested,,2026-12-14
+Research assistants & reference AI,BioLORD,Compare biomedical concept names and definitions,AI,Local candidate,https://huggingface.co/FremyCompany/BioLORD-2023,Page returned,Not tested,,2026-12-14
+Research assistants & reference AI,BiomedCLIP,Search biomedical figures by description,AI,Local candidate,https://huggingface.co/microsoft/BiomedCLIP-PubMedBERT_256-vit_base_patch16_224,Page returned,Not tested,,2026-12-14
+Research assistants & reference AI,BioViL-T,Study image and text representations in radiology,AI,Local candidate,https://huggingface.co/microsoft/BiomedVLP-BioViL-T,Page returned,Not tested,,2026-12-14
+Research assistants & reference AI,ChatPDF,Ask questions about a PDF,AI,Open site,https://www.chatpdf.com/,Page returned,Not tested,,2026-12-14
+Research assistants & reference AI,Claude for Life Sciences,Read about Claude integrations for life sciences,AI,Open site,https://www.anthropic.com/news/claude-for-life-sciences,Page returned,Not tested,,2026-12-14
+Research assistants & reference AI,Litmaps,Discover papers through citation relationships,Companion,Open site,https://www.litmaps.com/,Page returned,Not tested,,2026-12-14
+Research assistants & reference AI,LM Studio,Manage local language models and chat offline,AI,Local candidate,https://lmstudio.ai/,Page returned,Not tested,,2026-12-14
+Research assistants & reference AI,Marker,Convert research PDFs into structured text,AI,Local candidate,https://github.com/datalab-to/marker,Page returned,Not tested,,2026-12-14
+Research assistants & reference AI,MinerU,Extract tables and formulas from PDFs,AI,Local candidate,https://github.com/opendatalab/MinerU,Page returned,Not tested,,2026-12-14
+Research assistants & reference AI,Ollama,Host compatible language models locally,AI,Local candidate,https://ollama.com/,Page returned,Not tested,,2026-12-14
+Research assistants & reference AI,Open WebUI,Use a local chat interface with selected providers,AI,Local candidate,https://github.com/open-webui/open-webui,Page returned,Not tested,,2026-12-14
+Research assistants & reference AI,OpenCLIP,Explore image-text embeddings locally,AI,Local candidate,https://github.com/mlfoundations/open_clip,Page returned,Not tested,,2026-12-14
+Research assistants & reference AI,Paper Digest,Browse research summaries,AI,Open site,https://www.paperdigest.org/,Page returned,Not tested,,2026-12-14
+Research assistants & reference AI,PubMedCLIP,Compare medical images and captions,AI,Local candidate,https://github.com/sarahESL/PubMedCLIP,Page returned,Not tested,,2026-12-14
+Research assistants & reference AI,Rayyan,Screen papers for literature reviews,AI,Open site,https://www.rayyan.ai/,Page returned,Not tested,,2026-12-14
+Research assistants & reference AI,SciSummary,Summarize scientific articles,AI,Open site,https://scisummary.com/,Page returned,Not tested,,2026-12-14

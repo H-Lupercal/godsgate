@@ -1,0 +1,298 @@
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  shell,
+  safeStorage,
+  session,
+  dialog,
+  clipboard,
+} = require("electron");
+const fs = require("node:fs"),
+  path = require("node:path"),
+  os = require("node:os");
+const { catalog, actions, ports, models, keys, run } = require("./core.cjs");
+const { validate, read, write, serve } = require("./agent.cjs");
+const smoke = process.argv.includes("--fieldkit-smoke");
+if (smoke) app.commandLine.appendSwitch("password-store", "basic");
+if (smoke)
+  app.setPath(
+    "userData",
+    fs.mkdtempSync(path.join(os.tmpdir(), "fieldkit-test-")),
+  );
+const dir = app.getPath("userData");
+fs.mkdirSync(dir, { recursive: true });
+const pending = path.join(dir, "pending.json"),
+  enabled = path.join(dir, "enabled");
+const lookup = (name) => catalog.find((t) => t.name === name);
+const settings = () =>
+  read(dir, "prefs.json", {
+    favorites: [],
+    port: 11434,
+    model: "",
+    history: [],
+    record: true,
+  });
+const sessionKeys = new Map();
+const locked = () =>
+  !smoke &&
+  safeStorage.isEncryptionAvailable() &&
+  (process.platform !== "linux" ||
+    ["gnome_libsecret", "kwallet", "kwallet5", "kwallet6"].includes(
+      safeStorage.getSelectedStorageBackend(),
+    ));
+function getKey(name) {
+  if (!keys.includes(name)) return;
+  const data = read(dir, "vault.json", {});
+  return (
+    sessionKeys.get(name) ||
+    (data[name] && locked()
+      ? safeStorage.decryptString(Buffer.from(data[name], "base64"))
+      : undefined)
+  );
+}
+function config() {
+  return JSON.stringify(
+    {
+      mcpServers: {
+        fieldkit: {
+          command: process.execPath,
+          args: [
+            ...(app.isPackaged ? [] : [app.getAppPath()]),
+            "--fieldkit-mcp",
+          ],
+        },
+      },
+    },
+    null,
+    2,
+  );
+}
+function snapshot() {
+  const vault = read(dir, "vault.json", {}),
+    secure = locked(),
+    on = fs.existsSync(enabled);
+  return {
+    catalog,
+    actions,
+    ports,
+    keys,
+    secure,
+    version: app.getVersion(),
+    prefs: settings(),
+    saved: keys.filter((k) => sessionKeys.has(k) || (secure && vault[k])),
+    stored: keys.filter((k) => vault[k]),
+    agent: on,
+    config: config(),
+    plan:
+      on && fs.existsSync(pending)
+        ? validate(read(dir, "pending.json", null))
+        : null,
+  };
+}
+function history(name) {
+  const prefs = settings();
+  if (prefs.record) {
+    prefs.history = [
+      { name, time: new Date().toISOString() },
+      ...prefs.history,
+    ].slice(0, 75);
+    write(dir, "prefs.json", prefs);
+  }
+}
+async function handle(win, op, a, b) {
+  const prefs = settings();
+  switch (op) {
+    case "state":
+      return snapshot();
+    case "favorite":
+      if (!lookup(a)) throw Error();
+      prefs.favorites = prefs.favorites.includes(a)
+        ? prefs.favorites.filter((n) => n !== a)
+        : [...prefs.favorites, a];
+      break;
+    case "clear":
+      prefs.history = [];
+      break;
+    case "record":
+      prefs.record = !!a;
+      break;
+    case "external": {
+      const url = lookup(a)?.url;
+      if (!url || new URL(url).protocol !== "https:") throw Error();
+      await shell.openExternal(url);
+      history(a);
+      return;
+    }
+    case "account":
+      if (a === "OpenAlex")
+        return shell.openExternal("https://openalex.org/settings/api");
+      if (a === "Pl@ntNet API")
+        return shell.openExternal("https://my.plantnet.org/");
+      throw Error();
+    case "key": {
+      if (
+        !keys.includes(a) ||
+        typeof b !== "string" ||
+        b.length > 1024 ||
+        /\s/.test(b)
+      )
+        throw Error();
+      const data = read(dir, "vault.json", {});
+      sessionKeys.delete(a);
+      if (!b) delete data[a];
+      else if (!locked()) {
+        sessionKeys.set(a, b);
+        return;
+      } else data[a] = safeStorage.encryptString(b).toString("base64");
+      write(dir, "vault.json", data);
+      return;
+    }
+    case "models":
+      return models(a);
+    case "configure":
+      if (!ports.includes(a) || typeof b !== "string" || b.length > 180)
+        throw Error();
+      prefs.port = a;
+      prefs.model = b;
+      break;
+    case "enable":
+      if (a === true) write(dir, "enabled", 1);
+      else {
+        if (fs.existsSync(enabled)) fs.unlinkSync(enabled);
+        if (fs.existsSync(pending)) fs.unlinkSync(pending);
+      }
+      return;
+    case "copy":
+      clipboard.writeText(config());
+      return;
+    case "review": {
+      if (!fs.existsSync(enabled) || !fs.existsSync(pending)) throw Error();
+      const plan = validate(read(dir, "pending.json", null));
+      if (JSON.stringify(a) !== JSON.stringify(plan))
+        throw Error("Plan changed. Refresh first.");
+      if (b === true) {
+        prefs.favorites = [...new Set([...prefs.favorites, ...plan.favorites])];
+        if (plan.port) {
+          prefs.port = plan.port;
+          prefs.model = plan.model || "";
+        }
+        write(dir, "prefs.json", prefs);
+      }
+      fs.unlinkSync(pending);
+      return;
+    }
+    case "run": {
+      const result = await run(a, b, {
+        key: getKey(a),
+        port: prefs.port,
+        model: prefs.model,
+      });
+      history(a);
+      return result;
+    }
+    case "offline":
+      if (!Object.hasOwn(actions, a) || actions[a][0] !== "Offline")
+        throw Error();
+      history(a);
+      return;
+    case "export": {
+      if (typeof a !== "string" || a.length > 3000000) throw Error();
+      const data = JSON.stringify(JSON.parse(a), null, 2);
+      const save = await dialog.showSaveDialog(win, {
+        defaultPath: "fieldkit-result.json",
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (!save.canceled && save.filePath) {
+        await fs.promises.writeFile(save.filePath, data, { mode: 0o600 });
+        return true;
+      }
+      return false;
+    }
+    default:
+      throw Error();
+  }
+  write(dir, "prefs.json", prefs);
+}
+async function launch() {
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb) =>
+    cb(false),
+  );
+  session.defaultSession.setPermissionCheckHandler(() => false);
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 840,
+    minWidth: 860,
+    minHeight: 620,
+    backgroundColor: "#f7f5ee",
+    autoHideMenuBar: true,
+    icon: path.join(__dirname, "icon.png"),
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      devTools: !app.isPackaged,
+    },
+  });
+  win.webContents.on("will-navigate", (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  ipcMain.handle("fieldkit", async (e, op, ...args) => {
+    if (
+      e.senderFrame !== win.webContents.mainFrame ||
+      e.sender !== win.webContents
+    )
+      return { error: "Invalid frame" };
+    try {
+      return { value: await handle(win, op, ...args) };
+    } catch (err) {
+      const msg =
+        /^(Provider returned HTTP|Enter 1 to 300|Check accession|Check PDB ID|Check DOI|Add a key|Plan changed|Choose a downloaded|Result too large)/.test(
+          err.message,
+        )
+          ? err.message
+          : op === "models"
+            ? "No Ollama service found. Check the port and start Ollama."
+            : op === "run"
+              ? "Request failed. Check the input, connection and provider, then retry."
+              : "Could not complete the action. Refresh and check permissions.";
+      return { error: msg };
+    }
+  });
+  await win.loadFile(path.join(__dirname, "index.html"));
+  if (smoke) {
+    try {
+      if (!app.isPackaged && process.env.FIELDKIT_CAPTURE) {
+        await new Promise((r) => setTimeout(r, 500));
+        fs.writeFileSync(
+          path.join(os.tmpdir(), "fieldkit-smoke.png"),
+          (await win.webContents.capturePage()).toPNG(),
+        );
+      }
+      await require("./smoke.cjs")(win);
+      console.log("Fieldkit smoke passed");
+      app.exit(0);
+    } catch (e) {
+      console.error(e.message);
+      app.exit(1);
+    }
+  }
+}
+if (process.argv.includes("--fieldkit-mcp")) {
+  app.whenReady().then(() => serve(dir, () => app.exit(0)));
+} else if (!smoke && !app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    const win = BrowserWindow.getAllWindows()[0];
+    if (win) {
+      win.restore();
+      win.show();
+    }
+  });
+  app.on("window-all-closed", () => app.quit());
+  app
+    .whenReady()
+    .then(launch)
+    .catch(() => app.exit(1));
+}

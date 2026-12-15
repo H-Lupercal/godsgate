@@ -1,0 +1,43 @@
+name: Fieldkit desktop
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['desktop/**', '.github/workflows/fieldkit.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: desktop
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+      - name: Package and launch on Linux
+        if: runner.os == 'Linux'
+        run: xvfb-run -a dbus-run-session -- npm run pack
+      - name: Package and launch on Windows and macOS
+        if: runner.os != 'Linux'
+        run: npm run pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fieldkit-${{ matrix.os }}
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            desktop/out/*.zip
+            desktop/out/*.tar.gz

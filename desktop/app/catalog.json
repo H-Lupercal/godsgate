@@ -1,0 +1,1856 @@
+[
+  {
+    "name": "BiaPy",
+    "area": "Microscopy & images",
+    "use": "Run deep learning workflows on biological images",
+    "kind": "AI",
+    "url": "https://github.com/BiaPyX/BiaPy",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "BioImage Model Zoo",
+    "area": "Microscopy & images",
+    "use": "Find pretrained microscopy models",
+    "kind": "AI resource",
+    "url": "https://bioimage.io/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "CARE",
+    "area": "Microscopy & images",
+    "use": "Restore noisy microscopy images",
+    "kind": "AI",
+    "url": "https://github.com/CSBDeep/CSBDeep",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Cellpose",
+    "area": "Microscopy & images",
+    "use": "Outline individual cells in a microscopy image",
+    "kind": "AI",
+    "url": "https://github.com/MouseLand/cellpose",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "CellProfiler",
+    "area": "Microscopy & images",
+    "use": "Measure cells across many images",
+    "kind": "Companion",
+    "url": "https://cellprofiler.org/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "CellProfiler Analyst",
+    "area": "Microscopy & images",
+    "use": "Classify cell phenotypes interactively",
+    "kind": "AI",
+    "url": "https://cellprofileranalyst.org/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "DeepCell",
+    "area": "Microscopy & images",
+    "use": "Segment cells in tissue images",
+    "kind": "AI",
+    "url": "https://github.com/vanvalenlab/deepcell-tf",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Fiji",
+    "area": "Microscopy & images",
+    "use": "Inspect and process scientific images",
+    "kind": "Companion",
+    "url": "https://imagej.net/software/fiji/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Fiji Trainable Weka",
+    "area": "Microscopy & images",
+    "use": "Label pixels with a trainable classifier",
+    "kind": "AI",
+    "url": "https://imagej.net/plugins/tws/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "ilastik",
+    "area": "Microscopy & images",
+    "use": "Teach a pixel classifier by painting examples",
+    "kind": "AI",
+    "url": "https://www.ilastik.org/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Image Data Resource",
+    "area": "Microscopy & images",
+    "use": "Find example microscopy datasets",
+    "kind": "Companion",
+    "url": "https://idr.openmicroscopy.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Labkit",
+    "area": "Microscopy & images",
+    "use": "Annotate and segment large image stacks",
+    "kind": "AI",
+    "url": "https://imagej.net/plugins/labkit/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "micro-sam",
+    "area": "Microscopy & images",
+    "use": "Correct microscope segmentation with clicks",
+    "kind": "AI",
+    "url": "https://github.com/computational-cell-analytics/micro-sam",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "napari",
+    "area": "Microscopy & images",
+    "use": "Inspect multidimensional images and overlays",
+    "kind": "Companion",
+    "url": "https://napari.org/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Noise2Void",
+    "area": "Microscopy & images",
+    "use": "Denoise images without clean reference pairs",
+    "kind": "AI",
+    "url": "https://github.com/juglab/n2v",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "QuPath",
+    "area": "Microscopy & images",
+    "use": "Annotate and classify whole-slide tissue images",
+    "kind": "AI",
+    "url": "https://qupath.github.io/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "StarDist",
+    "area": "Microscopy & images",
+    "use": "Separate crowded, roughly round nuclei",
+    "kind": "AI",
+    "url": "https://github.com/stardist/stardist",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Trackastra",
+    "area": "Microscopy & images",
+    "use": "Track cells in time-lapse images",
+    "kind": "AI",
+    "url": "https://github.com/weigertlab/trackastra",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "U-Segment3D",
+    "area": "Microscopy & images",
+    "use": "Combine 2D segmentations into 3D cell masks",
+    "kind": "Companion",
+    "url": "https://github.com/DanuserLab/u-segment3D",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "ZeroCostDL4Mic",
+    "area": "Microscopy & images",
+    "use": "Explore notebook-based microscopy models",
+    "kind": "AI",
+    "url": "https://github.com/HenriquesLab/ZeroCostDL4Mic",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "BeeMachine",
+    "area": "Field biology & behavior",
+    "use": "Get bee identification suggestions",
+    "kind": "AI",
+    "url": "https://beemachine.ai/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "BirdNET Analyzer",
+    "area": "Field biology & behavior",
+    "use": "Find bird calls in recordings",
+    "kind": "AI",
+    "url": "https://github.com/birdnet-team/BirdNET-Analyzer",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Calflora",
+    "area": "Field biology & behavior",
+    "use": "Explore California plant records",
+    "kind": "Companion",
+    "url": "https://www.calflora.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "DeepLabCut",
+    "area": "Field biology & behavior",
+    "use": "Track animal body landmarks in video",
+    "kind": "AI",
+    "url": "https://www.deeplabcut.org/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "eBird",
+    "area": "Field biology & behavior",
+    "use": "Explore bird observations and distribution maps",
+    "kind": "Companion",
+    "url": "https://ebird.org/",
+    "access": "Open site",
+    "verified": false
+  },
+  {
+    "name": "GBIF",
+    "area": "Field biology & behavior",
+    "use": "Match taxon names and find occurrence records",
+    "kind": "Companion",
+    "url": "https://techdocs.gbif.org/en/openapi/",
+    "access": "API candidate",
+    "verified": true
+  },
+  {
+    "name": "iNaturalist",
+    "area": "Field biology & behavior",
+    "use": "Get species suggestions and community review",
+    "kind": "AI",
+    "url": "https://www.inaturalist.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "iNaturalist API",
+    "area": "Field biology & behavior",
+    "use": "Search taxa and public observations",
+    "kind": "Companion",
+    "url": "https://api.inaturalist.org/v1/docs/",
+    "access": "API candidate",
+    "verified": true
+  },
+  {
+    "name": "Jepson eFlora",
+    "area": "Field biology & behavior",
+    "use": "Identify California plants using botanical keys",
+    "kind": "Companion",
+    "url": "https://ucjeps.berkeley.edu/eflora/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Keypoint-MoSeq",
+    "area": "Field biology & behavior",
+    "use": "Discover recurring movements from keypoints",
+    "kind": "AI",
+    "url": "https://github.com/dattalab/keypoint-moseq",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Koogu",
+    "area": "Field biology & behavior",
+    "use": "Classify animal sounds",
+    "kind": "AI",
+    "url": "https://github.com/shyamblast/Koogu",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "MegaDetector",
+    "area": "Field biology & behavior",
+    "use": "Find animals in camera-trap images",
+    "kind": "AI",
+    "url": "https://github.com/agentmorris/MegaDetector",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Merlin Bird ID",
+    "area": "Field biology & behavior",
+    "use": "Recognize birds by sight or sound",
+    "kind": "AI",
+    "url": "https://merlin.allaboutbirds.org/",
+    "access": "Open site",
+    "verified": false
+  },
+  {
+    "name": "OpenSoundscape",
+    "area": "Field biology & behavior",
+    "use": "Detect calls in long audio recordings",
+    "kind": "AI",
+    "url": "https://opensoundscape.org/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Perch",
+    "area": "Field biology & behavior",
+    "use": "Compare wildlife sounds using audio embeddings",
+    "kind": "AI",
+    "url": "https://github.com/google-research/perch",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Pl@ntNet API",
+    "area": "Field biology & behavior",
+    "use": "Request plant ID suggestions from photos; requires a provider key",
+    "kind": "AI",
+    "url": "https://my.plantnet.org/",
+    "access": "API candidate",
+    "verified": true
+  },
+  {
+    "name": "Pl@ntNet Identify",
+    "area": "Field biology & behavior",
+    "use": "Identify a plant from photos",
+    "kind": "AI",
+    "url": "https://identify.plantnet.org/",
+    "access": "Open site",
+    "verified": false
+  },
+  {
+    "name": "PlantCV",
+    "area": "Field biology & behavior",
+    "use": "Measure plant traits from photographs",
+    "kind": "Companion",
+    "url": "https://plantcv.org/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Plants of the World Online",
+    "area": "Field biology & behavior",
+    "use": "Check accepted plant names and distributions",
+    "kind": "Companion",
+    "url": "https://powo.science.kew.org/",
+    "access": "Open site",
+    "verified": false
+  },
+  {
+    "name": "Seek",
+    "area": "Field biology & behavior",
+    "use": "Identify organisms with a phone camera",
+    "kind": "AI",
+    "url": "https://www.inaturalist.org/pages/seek_app",
+    "access": "Open site",
+    "verified": false
+  },
+  {
+    "name": "SimBA",
+    "area": "Field biology & behavior",
+    "use": "Classify behavior from pose tracks",
+    "kind": "AI",
+    "url": "https://github.com/sgoldenlab/simba",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "SLEAP",
+    "area": "Field biology & behavior",
+    "use": "Track multiple animal poses",
+    "kind": "AI",
+    "url": "https://sleap.ai/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "SpeciesNet",
+    "area": "Field biology & behavior",
+    "use": "Identify wildlife in camera-trap photographs",
+    "kind": "AI",
+    "url": "https://github.com/google/cameratrapai",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Wildlife Insights",
+    "area": "Field biology & behavior",
+    "use": "Review camera-trap photos with automated labels",
+    "kind": "AI",
+    "url": "https://www.wildlifeinsights.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "World Flora Online",
+    "area": "Field biology & behavior",
+    "use": "Explore plant taxonomy",
+    "kind": "Companion",
+    "url": "https://www.worldfloraonline.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Broad Single Cell Portal",
+    "area": "Cell atlases & expression",
+    "use": "Explore published single-cell studies",
+    "kind": "Companion",
+    "url": "https://singlecell.broadinstitute.org/single_cell",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Cell2location",
+    "area": "Cell atlases & expression",
+    "use": "Map cell types onto tissue sections",
+    "kind": "AI",
+    "url": "https://github.com/BayraktarLab/cell2location",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "CellAssign",
+    "area": "Cell atlases & expression",
+    "use": "Assign cells with marker gene information",
+    "kind": "Companion",
+    "url": "https://github.com/Irrationone/cellassign",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "CellBender",
+    "area": "Cell atlases & expression",
+    "use": "Estimate background noise in count matrices",
+    "kind": "AI",
+    "url": "https://github.com/broadinstitute/CellBender",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "CellTypist",
+    "area": "Cell atlases & expression",
+    "use": "Suggest cell types from gene expression",
+    "kind": "AI",
+    "url": "https://www.celltypist.org/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "CELLxGENE Discover",
+    "area": "Cell atlases & expression",
+    "use": "Browse public single-cell atlases",
+    "kind": "Companion",
+    "url": "https://cellxgene.cziscience.com/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "EBI Expression Atlas",
+    "area": "Cell atlases & expression",
+    "use": "Look up expression across studies",
+    "kind": "Companion",
+    "url": "https://www.ebi.ac.uk/gxa/home",
+    "access": "Open site",
+    "verified": false
+  },
+  {
+    "name": "Geneformer",
+    "area": "Cell atlases & expression",
+    "use": "Explore a pretrained gene expression model",
+    "kind": "AI",
+    "url": "https://huggingface.co/ctheodoris/Geneformer",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "GTEx Portal",
+    "area": "Cell atlases & expression",
+    "use": "Compare expression across human tissues",
+    "kind": "Companion",
+    "url": "https://gtexportal.org/home/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Human Cell Atlas",
+    "area": "Cell atlases & expression",
+    "use": "Find reference cell datasets",
+    "kind": "Companion",
+    "url": "https://www.humancellatlas.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Human Protein Atlas",
+    "area": "Cell atlases & expression",
+    "use": "Inspect tissue and cell expression images",
+    "kind": "Companion",
+    "url": "https://www.proteinatlas.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "NCBI GEO",
+    "area": "Cell atlases & expression",
+    "use": "Find published expression datasets",
+    "kind": "Companion",
+    "url": "https://www.ncbi.nlm.nih.gov/geo/",
+    "access": "Open site",
+    "verified": false
+  },
+  {
+    "name": "Scanpy",
+    "area": "Cell atlases & expression",
+    "use": "Explore and visualize single-cell expression",
+    "kind": "Companion",
+    "url": "https://scanpy.readthedocs.io/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "scANVI",
+    "area": "Cell atlases & expression",
+    "use": "Transfer cell labels from a reference",
+    "kind": "AI",
+    "url": "https://docs.scvi-tools.org/en/stable/user_guide/models/scanvi.html",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "scArches",
+    "area": "Cell atlases & expression",
+    "use": "Map cells into an existing atlas",
+    "kind": "AI",
+    "url": "https://github.com/theislab/scarches",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "scFoundation",
+    "area": "Cell atlases & expression",
+    "use": "Explore cell embeddings from expression data",
+    "kind": "AI",
+    "url": "https://github.com/biomap-research/scFoundation",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "scGPT",
+    "area": "Cell atlases & expression",
+    "use": "Explore pretrained single-cell representations",
+    "kind": "AI",
+    "url": "https://github.com/bowang-lab/scGPT",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "scPRINT",
+    "area": "Cell atlases & expression",
+    "use": "Explore pretrained cell and gene embeddings",
+    "kind": "AI",
+    "url": "https://github.com/cantinilab/scPRINT",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "scvi-tools",
+    "area": "Cell atlases & expression",
+    "use": "Explore latent representations of single-cell data",
+    "kind": "AI",
+    "url": "https://scvi-tools.org/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Seurat",
+    "area": "Cell atlases & expression",
+    "use": "Analyze single-cell datasets in R",
+    "kind": "Companion",
+    "url": "https://satijalab.org/seurat/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "SOLO",
+    "area": "Cell atlases & expression",
+    "use": "Flag likely doublets in single-cell data",
+    "kind": "AI",
+    "url": "https://docs.scvi-tools.org/en/stable/user_guide/models/solo.html",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "SpaGCN",
+    "area": "Cell atlases & expression",
+    "use": "Find tissue regions from expression and images",
+    "kind": "AI",
+    "url": "https://github.com/jianhuupenn/SpaGCN",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Squidpy",
+    "area": "Cell atlases & expression",
+    "use": "Explore spatial cell neighborhoods",
+    "kind": "Companion",
+    "url": "https://squidpy.readthedocs.io/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "STAGATE",
+    "area": "Cell atlases & expression",
+    "use": "Identify spatial domains in tissue data",
+    "kind": "AI",
+    "url": "https://github.com/QIFEIDKN/STAGATE",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Tangram",
+    "area": "Cell atlases & expression",
+    "use": "Align single-cell measurements to spatial data",
+    "kind": "AI",
+    "url": "https://github.com/broadinstitute/Tangram",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "totalVI",
+    "area": "Cell atlases & expression",
+    "use": "Explore paired RNA and protein measurements",
+    "kind": "AI",
+    "url": "https://docs.scvi-tools.org/en/stable/user_guide/models/totalvi.html",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "AlphaFold DB",
+    "area": "Protein & structure viewers",
+    "use": "Retrieve existing AI structure predictions by accession",
+    "kind": "AI resource",
+    "url": "https://alphafold.ebi.ac.uk/api-docs",
+    "access": "API candidate",
+    "verified": true
+  },
+  {
+    "name": "CATH",
+    "area": "Protein & structure viewers",
+    "use": "Explore structural domain classifications",
+    "kind": "Companion",
+    "url": "https://www.cathdb.info/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "ChimeraX",
+    "area": "Protein & structure viewers",
+    "use": "Inspect molecular structures on desktop",
+    "kind": "Companion",
+    "url": "https://www.cgl.ucsf.edu/chimerax/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "ESM Metagenomic Atlas",
+    "area": "Protein & structure viewers",
+    "use": "Browse previously predicted structures",
+    "kind": "AI resource",
+    "url": "https://esmatlas.com/atlas",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "iCn3D",
+    "area": "Protein & structure viewers",
+    "use": "Inspect and share 3D views",
+    "kind": "Companion",
+    "url": "https://www.ncbi.nlm.nih.gov/Structure/icn3d/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "InterPro",
+    "area": "Protein & structure viewers",
+    "use": "Read protein family descriptions",
+    "kind": "Companion",
+    "url": "https://www.ebi.ac.uk/interpro/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "ModelArchive",
+    "area": "Protein & structure viewers",
+    "use": "Find deposited computational models",
+    "kind": "Companion",
+    "url": "https://www.modelarchive.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Mol*",
+    "area": "Protein & structure viewers",
+    "use": "View a 3D structure interactively",
+    "kind": "Companion",
+    "url": "https://molstar.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "PDBe",
+    "area": "Protein & structure viewers",
+    "use": "Explore deposited structures and annotations",
+    "kind": "Companion",
+    "url": "https://www.ebi.ac.uk/pdbe/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Proteopedia",
+    "area": "Protein & structure viewers",
+    "use": "Learn from interactive structure explanations",
+    "kind": "Companion",
+    "url": "https://proteopedia.org/",
+    "access": "Open site",
+    "verified": false
+  },
+  {
+    "name": "PyMOL",
+    "area": "Protein & structure viewers",
+    "use": "Render molecular figures",
+    "kind": "Companion",
+    "url": "https://pymol.org/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "RCSB Data API",
+    "area": "Protein & structure viewers",
+    "use": "Read metadata for a known PDB ID",
+    "kind": "Companion",
+    "url": "https://data.rcsb.org/",
+    "access": "API candidate",
+    "verified": true
+  },
+  {
+    "name": "RCSB PDB",
+    "area": "Protein & structure viewers",
+    "use": "Explore experimental molecular structures",
+    "kind": "Companion",
+    "url": "https://www.rcsb.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "UniProt",
+    "area": "Protein & structure viewers",
+    "use": "Read a protein annotation by accession",
+    "kind": "Companion",
+    "url": "https://www.uniprot.org/help/api",
+    "access": "API candidate",
+    "verified": true
+  },
+  {
+    "name": "Cytoscape",
+    "area": "Genomes, plants & pathways",
+    "use": "Visualize biological networks",
+    "kind": "Companion",
+    "url": "https://cytoscape.org/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Dendroscope 3",
+    "area": "Genomes, plants & pathways",
+    "use": "View phylogenetic trees and networks",
+    "kind": "Companion",
+    "url": "https://github.com/husonlab/dendroscope3",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Enrichr",
+    "area": "Genomes, plants & pathways",
+    "use": "Explore gene set enrichment",
+    "kind": "Companion",
+    "url": "https://maayanlab.cloud/Enrichr/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Ensembl (Plants redirect)",
+    "area": "Genomes, plants & pathways",
+    "use": "Browse genome records; former Plants link redirects to main site",
+    "kind": "Companion",
+    "url": "https://plants.ensembl.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Ensembl REST",
+    "area": "Genomes, plants & pathways",
+    "use": "Look up public gene metadata",
+    "kind": "Companion",
+    "url": "https://rest.ensembl.org/",
+    "access": "API candidate",
+    "verified": true
+  },
+  {
+    "name": "FigTree",
+    "area": "Genomes, plants & pathways",
+    "use": "Render a phylogenetic tree",
+    "kind": "Companion",
+    "url": "https://github.com/rambaut/figtree",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "g:Profiler",
+    "area": "Genomes, plants & pathways",
+    "use": "Interpret a gene list using annotations",
+    "kind": "Companion",
+    "url": "https://biit.cs.ut.ee/gprofiler/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Gene Ontology",
+    "area": "Genomes, plants & pathways",
+    "use": "Find standard terms for gene functions",
+    "kind": "Companion",
+    "url": "https://geneontology.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Gramene",
+    "area": "Genomes, plants & pathways",
+    "use": "Explore comparative plant data",
+    "kind": "Companion",
+    "url": "https://www.gramene.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "IGV",
+    "area": "Genomes, plants & pathways",
+    "use": "View genomic tracks on desktop",
+    "kind": "Companion",
+    "url": "https://igv.org/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "iTOL",
+    "area": "Genomes, plants & pathways",
+    "use": "Annotate an existing evolutionary tree",
+    "kind": "Companion",
+    "url": "https://itol.embl.de/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "JBrowse 2",
+    "area": "Genomes, plants & pathways",
+    "use": "Visualize genome annotations",
+    "kind": "Companion",
+    "url": "https://jbrowse.org/jb2/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "NCBI Gene",
+    "area": "Genomes, plants & pathways",
+    "use": "Find a gene by name and organism",
+    "kind": "Companion",
+    "url": "https://www.ncbi.nlm.nih.gov/gene/",
+    "access": "API candidate",
+    "verified": false
+  },
+  {
+    "name": "OneZoom",
+    "area": "Genomes, plants & pathways",
+    "use": "Explore the tree of life visually",
+    "kind": "Companion",
+    "url": "https://www.onezoom.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Open Tree of Life",
+    "area": "Genomes, plants & pathways",
+    "use": "Explore relationships among species",
+    "kind": "Companion",
+    "url": "https://tree.opentreeoflife.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Phytozome",
+    "area": "Genomes, plants & pathways",
+    "use": "Explore plant genome collections",
+    "kind": "Companion",
+    "url": "https://phytozome-next.jgi.doe.gov/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Plant Reactome",
+    "area": "Genomes, plants & pathways",
+    "use": "Explore plant pathways",
+    "kind": "Companion",
+    "url": "https://plantreactome.gramene.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "PLAZA",
+    "area": "Genomes, plants & pathways",
+    "use": "Browse plant gene families",
+    "kind": "Companion",
+    "url": "https://bioinformatics.psb.ugent.be/plaza/",
+    "access": "Open site",
+    "verified": false
+  },
+  {
+    "name": "Reactome",
+    "area": "Genomes, plants & pathways",
+    "use": "Browse curated pathway diagrams",
+    "kind": "Companion",
+    "url": "https://reactome.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "STRING",
+    "area": "Genomes, plants & pathways",
+    "use": "Explore functional associations between proteins",
+    "kind": "Companion",
+    "url": "https://string-db.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "TAIR",
+    "area": "Genomes, plants & pathways",
+    "use": "Read Arabidopsis gene records",
+    "kind": "Companion",
+    "url": "https://www.arabidopsis.org/",
+    "access": "Open site",
+    "verified": false
+  },
+  {
+    "name": "TimeTree",
+    "area": "Genomes, plants & pathways",
+    "use": "Explore published species divergence estimates",
+    "kind": "Companion",
+    "url": "https://timetree.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "UCSC Genome Browser",
+    "area": "Genomes, plants & pathways",
+    "use": "Inspect genome annotation tracks",
+    "kind": "Companion",
+    "url": "https://genome.ucsc.edu/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "WikiPathways",
+    "area": "Genomes, plants & pathways",
+    "use": "Explore community pathway maps",
+    "kind": "Companion",
+    "url": "https://www.wikipathways.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "BioBERT",
+    "area": "Literature & scientific text",
+    "use": "Process biomedical abstracts with a language model",
+    "kind": "AI",
+    "url": "https://github.com/dmis-lab/biobert",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "bioRxiv",
+    "area": "Literature & scientific text",
+    "use": "Find biology preprints and publication links",
+    "kind": "Companion",
+    "url": "https://api.biorxiv.org/",
+    "access": "API candidate",
+    "verified": true
+  },
+  {
+    "name": "Connected Papers",
+    "area": "Literature & scientific text",
+    "use": "View a graph of related studies",
+    "kind": "Companion",
+    "url": "https://www.connectedpapers.com/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Consensus",
+    "area": "Literature & scientific text",
+    "use": "Search research questions and inspect source papers",
+    "kind": "AI",
+    "url": "https://consensus.app/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Crossref",
+    "area": "Literature & scientific text",
+    "use": "Resolve DOI metadata",
+    "kind": "Companion",
+    "url": "https://www.crossref.org/documentation/retrieve-metadata/rest-api/",
+    "access": "API candidate",
+    "verified": true
+  },
+  {
+    "name": "Docling",
+    "area": "Literature & scientific text",
+    "use": "Parse tables and text from scientific PDFs",
+    "kind": "AI",
+    "url": "https://github.com/docling-project/docling",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Elicit",
+    "area": "Literature & scientific text",
+    "use": "Extract study details from publications",
+    "kind": "AI",
+    "url": "https://elicit.com/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Europe PMC",
+    "area": "Literature & scientific text",
+    "use": "Search life science literature and abstracts",
+    "kind": "Companion",
+    "url": "https://europepmc.org/RestfulWebService",
+    "access": "API candidate",
+    "verified": false
+  },
+  {
+    "name": "Explainpaper",
+    "area": "Literature & scientific text",
+    "use": "Explain selected passages in a paper",
+    "kind": "AI",
+    "url": "https://www.explainpaper.com/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Google Notebook (NotebookLM)",
+    "area": "Literature & scientific text",
+    "use": "Ask questions across selected sources",
+    "kind": "AI",
+    "url": "https://notebooklm.google.com/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "GROBID",
+    "area": "Literature & scientific text",
+    "use": "Extract structured text and references from PDFs",
+    "kind": "AI",
+    "url": "https://github.com/kermitt2/grobid",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "MedCPT",
+    "area": "Literature & scientific text",
+    "use": "Search biomedical papers by semantic similarity",
+    "kind": "AI",
+    "url": "https://github.com/ncbi/MedCPT",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Open Knowledge Maps",
+    "area": "Literature & scientific text",
+    "use": "Cluster papers on a topic visually",
+    "kind": "AI",
+    "url": "https://openknowledgemaps.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "OpenAlex",
+    "area": "Literature & scientific text",
+    "use": "Find scholarly metadata; developer link redirects to Help",
+    "kind": "Companion",
+    "url": "https://developers.openalex.org/",
+    "access": "API candidate",
+    "verified": true
+  },
+  {
+    "name": "PaperQA2",
+    "area": "Literature & scientific text",
+    "use": "Ask cited questions about papers; model provider may be remote",
+    "kind": "AI",
+    "url": "https://github.com/Future-House/paper-qa",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "PubMed / E-utilities",
+    "area": "Literature & scientific text",
+    "use": "Search PubMed records and retrieve citations",
+    "kind": "Companion",
+    "url": "https://www.ncbi.nlm.nih.gov/books/NBK25501/",
+    "access": "API candidate",
+    "verified": false
+  },
+  {
+    "name": "PubMedBERT / BiomedBERT",
+    "area": "Literature & scientific text",
+    "use": "Use pretrained biomedical text representations",
+    "kind": "AI",
+    "url": "https://huggingface.co/microsoft/BiomedNLP-BiomedBERT-base-uncased-abstract-fulltext",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "PubTator 3",
+    "area": "Literature & scientific text",
+    "use": "Explore named biomedical concepts in papers",
+    "kind": "AI",
+    "url": "https://www.ncbi.nlm.nih.gov/research/pubtator3/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "ResearchRabbit",
+    "area": "Literature & scientific text",
+    "use": "Explore connected authors and papers",
+    "kind": "Companion",
+    "url": "https://www.researchrabbit.ai/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Scholarcy",
+    "area": "Literature & scientific text",
+    "use": "Break papers into structured reading notes",
+    "kind": "AI",
+    "url": "https://www.scholarcy.com/",
+    "access": "Open site",
+    "verified": false
+  },
+  {
+    "name": "SciSpace",
+    "area": "Literature & scientific text",
+    "use": "Ask questions about a paper",
+    "kind": "AI",
+    "url": "https://scispace.com/",
+    "access": "Open site",
+    "verified": false
+  },
+  {
+    "name": "scispaCy",
+    "area": "Literature & scientific text",
+    "use": "Recognize biomedical terms locally",
+    "kind": "AI",
+    "url": "https://allenai.github.io/scispacy/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "scite",
+    "area": "Literature & scientific text",
+    "use": "Read citations in context",
+    "kind": "AI",
+    "url": "https://scite.ai/",
+    "access": "Open site",
+    "verified": false
+  },
+  {
+    "name": "Semantic Scholar",
+    "area": "Literature & scientific text",
+    "use": "Find related papers and summaries",
+    "kind": "AI",
+    "url": "https://www.semanticscholar.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "SPECTER2",
+    "area": "Literature & scientific text",
+    "use": "Compare papers using document embeddings",
+    "kind": "AI",
+    "url": "https://github.com/allenai/SPECTER2",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Undermind",
+    "area": "Literature & scientific text",
+    "use": "Explore literature on a focused question",
+    "kind": "AI",
+    "url": "https://www.undermind.ai/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Unpaywall",
+    "area": "Literature & scientific text",
+    "use": "Find open versions of papers by DOI",
+    "kind": "Companion",
+    "url": "https://unpaywall.org/products/api",
+    "access": "API candidate",
+    "verified": true
+  },
+  {
+    "name": "Zotero",
+    "area": "Literature & scientific text",
+    "use": "Organize references and PDFs locally",
+    "kind": "Companion",
+    "url": "https://www.zotero.org/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "3D Slicer",
+    "area": "Neuroscience & imaging",
+    "use": "View and annotate medical image volumes",
+    "kind": "Companion",
+    "url": "https://www.slicer.org/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Allen Brain Atlas",
+    "area": "Neuroscience & imaging",
+    "use": "Browse brain reference atlases",
+    "kind": "Companion",
+    "url": "https://portal.brain-map.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "CaImAn",
+    "area": "Neuroscience & imaging",
+    "use": "Analyze calcium and voltage recordings",
+    "kind": "Companion",
+    "url": "https://github.com/flatironinstitute/CaImAn",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "FastSurfer",
+    "area": "Neuroscience & imaging",
+    "use": "Segment brain MRI scans",
+    "kind": "AI",
+    "url": "https://github.com/Deep-MI/FastSurfer",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Kilosort",
+    "area": "Neuroscience & imaging",
+    "use": "Sort spikes in extracellular recordings",
+    "kind": "Companion",
+    "url": "https://github.com/MouseLand/Kilosort",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "MedSAM",
+    "area": "Neuroscience & imaging",
+    "use": "Outline regions in research medical images",
+    "kind": "AI",
+    "url": "https://github.com/bowang-lab/MedSAM",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "MONAI",
+    "area": "Neuroscience & imaging",
+    "use": "Work with medical image AI models",
+    "kind": "AI",
+    "url": "https://github.com/Project-MONAI/MONAI",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "nnU-Net",
+    "area": "Neuroscience & imaging",
+    "use": "Segment biomedical image volumes",
+    "kind": "AI",
+    "url": "https://github.com/MIC-DKFZ/nnUNet",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "OpenNeuro",
+    "area": "Neuroscience & imaging",
+    "use": "Find public neuroscience datasets",
+    "kind": "Companion",
+    "url": "https://openneuro.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Suite2p",
+    "area": "Neuroscience & imaging",
+    "use": "Find active regions in calcium imaging",
+    "kind": "Companion",
+    "url": "https://github.com/MouseLand/suite2p",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "SynthSeg",
+    "area": "Neuroscience & imaging",
+    "use": "Label brain regions across MRI contrasts",
+    "kind": "AI",
+    "url": "https://github.com/BBillot/SynthSeg",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "TIAToolbox",
+    "area": "Neuroscience & imaging",
+    "use": "Explore computational pathology slides",
+    "kind": "AI",
+    "url": "https://github.com/TissueImageAnalytics/tiatoolbox",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "TotalSegmentator",
+    "area": "Neuroscience & imaging",
+    "use": "Label anatomy in research CT and MRI images",
+    "kind": "AI",
+    "url": "https://github.com/wasserth/TotalSegmentator",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "UNI",
+    "area": "Neuroscience & imaging",
+    "use": "Extract representations of pathology images",
+    "kind": "AI",
+    "url": "https://github.com/mahmoodlab/UNI",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "bio.tools",
+    "area": "Workspaces & tool discovery",
+    "use": "Find tools by scientific task or data type",
+    "kind": "Companion",
+    "url": "https://bio.tools/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Bioconda",
+    "area": "Workspaces & tool discovery",
+    "use": "Find installable bioinformatics packages",
+    "kind": "Companion",
+    "url": "https://bioconda.github.io/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Bioconductor",
+    "area": "Workspaces & tool discovery",
+    "use": "Browse analysis packages for R",
+    "kind": "Companion",
+    "url": "https://bioconductor.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "BioContainers",
+    "area": "Workspaces & tool discovery",
+    "use": "Look for packaged bioinformatics tools",
+    "kind": "Companion",
+    "url": "https://biocontainers.pro/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Galaxy",
+    "area": "Workspaces & tool discovery",
+    "use": "Use a hosted bioinformatics workspace",
+    "kind": "Companion",
+    "url": "https://usegalaxy.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Galaxy Training Network",
+    "area": "Workspaces & tool discovery",
+    "use": "Find guided bioinformatics lessons",
+    "kind": "Companion",
+    "url": "https://training.galaxyproject.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "JupyterLab",
+    "area": "Workspaces & tool discovery",
+    "use": "Open local research notebooks",
+    "kind": "Companion",
+    "url": "https://jupyter.org/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "KNIME",
+    "area": "Workspaces & tool discovery",
+    "use": "Explore tabular datasets with a visual workflow",
+    "kind": "Companion",
+    "url": "https://www.knime.com/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Morpheus",
+    "area": "Workspaces & tool discovery",
+    "use": "Explore a matrix as a heatmap",
+    "kind": "Companion",
+    "url": "https://software.broadinstitute.org/morpheus/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "MultiQC",
+    "area": "Workspaces & tool discovery",
+    "use": "Combine quality reports in one view",
+    "kind": "Companion",
+    "url": "https://multiqc.info/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Orange Data Mining",
+    "area": "Workspaces & tool discovery",
+    "use": "Build visual data analysis workflows",
+    "kind": "Companion",
+    "url": "https://orangedatamining.com/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "WorkflowHub",
+    "area": "Workspaces & tool discovery",
+    "use": "Explore shared scientific workflows",
+    "kind": "Companion",
+    "url": "https://workflowhub.eu/",
+    "access": "Open site",
+    "verified": false
+  },
+  {
+    "name": "BatDetect2",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Identify bat calls in ultrasonic recordings",
+    "kind": "AI",
+    "url": "https://github.com/macaodha/batdetect2",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "BioCLIP",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Compare biological images and species names",
+    "kind": "AI",
+    "url": "https://github.com/Imageomics/bioclip",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "BioCLIP 2",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Explore biological image features across scales",
+    "kind": "AI",
+    "url": "https://github.com/Imageomics/bioclip-2",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Biodiversity Heritage Library",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Read historical field guides and taxonomic works",
+    "kind": "Companion",
+    "url": "https://www.biodiversitylibrary.org/",
+    "access": "Open site",
+    "verified": false
+  },
+  {
+    "name": "BirdSet",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Compare bird audio classification models",
+    "kind": "AI resource",
+    "url": "https://github.com/DBD-research-group/BirdSet",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Catalogue of Life",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Check species classification and synonyms",
+    "kind": "Companion",
+    "url": "https://www.catalogueoflife.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "CCH2",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Find California herbarium specimens",
+    "kind": "Companion",
+    "url": "https://cch2.org/portal/",
+    "access": "Open site",
+    "verified": false
+  },
+  {
+    "name": "DeepEthogram",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Label behaviors directly from video",
+    "kind": "AI",
+    "url": "https://github.com/jbohnslav/deepethogram",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "DeepFaune",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Classify European wildlife photos",
+    "kind": "AI",
+    "url": "https://www.deepfaune.cnrs.fr/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "DeepForest",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Detect tree crowns in aerial photographs",
+    "kind": "AI",
+    "url": "https://github.com/weecology/DeepForest",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "DeepLabCut-Live",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Track posture in incoming video frames",
+    "kind": "AI",
+    "url": "https://github.com/DeepLabCut/DeepLabCut-live",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Global Biotic Interactions",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Find observations of ecological interactions",
+    "kind": "Companion",
+    "url": "https://www.globalbioticinteractions.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "idtracker.ai",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Track individual animals in a group",
+    "kind": "AI",
+    "url": "https://idtracker.ai/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "ImageJ",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Measure area and color in specimen photos",
+    "kind": "Companion",
+    "url": "https://imagej.net/ij/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "LeafMachine3",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Measure leaf traits on herbarium sheets",
+    "kind": "AI",
+    "url": "https://github.com/Gene-Weaver/LeafMachine3",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Lightning Pose",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Estimate animal poses with uncertainty",
+    "kind": "AI",
+    "url": "https://github.com/danbider/lightning-pose",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "OBIS",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Explore marine biodiversity observations",
+    "kind": "Companion",
+    "url": "https://obis.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Open Tree Taxonomy",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Explore standardized taxon names",
+    "kind": "Companion",
+    "url": "https://tree.opentreeoflife.org/taxonomy/browse",
+    "access": "Open site",
+    "verified": false
+  },
+  {
+    "name": "PanSeg / PlantSeg",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Segment cells in volumetric microscopy",
+    "kind": "AI",
+    "url": "https://github.com/hci-unihd/plant-seg",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "PlantDoc",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Explore labeled photographs of plant leaves",
+    "kind": "AI resource",
+    "url": "https://github.com/pratikkayal/PlantDoc-Dataset",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "QGIS",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Plot field observations on maps",
+    "kind": "Companion",
+    "url": "https://qgis.org/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "RootPainter",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Segment roots with interactive annotations",
+    "kind": "AI",
+    "url": "https://github.com/Abe404/root_painter",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "TreeLearn",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Separate individual trees in forest point clouds",
+    "kind": "AI",
+    "url": "https://github.com/ecker-lab/TreeLearn",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "TRex",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Follow groups of moving animals in video",
+    "kind": "AI",
+    "url": "https://github.com/mooch443/trex",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "WhisperSeg",
+    "area": "Plant phenotyping & biodiversity models",
+    "use": "Segment animal vocalizations in audio",
+    "kind": "AI",
+    "url": "https://github.com/nianlonggu/WhisperSeg",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "AnythingLLM",
+    "area": "Research assistants & reference AI",
+    "use": "Explore documents with a configurable model",
+    "kind": "AI",
+    "url": "https://anythingllm.com/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "ASReview",
+    "area": "Research assistants & reference AI",
+    "use": "Prioritize abstracts during systematic screening",
+    "kind": "AI",
+    "url": "https://github.com/asreview/asreview",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "BioLORD",
+    "area": "Research assistants & reference AI",
+    "use": "Compare biomedical concept names and definitions",
+    "kind": "AI",
+    "url": "https://huggingface.co/FremyCompany/BioLORD-2023",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "BiomedCLIP",
+    "area": "Research assistants & reference AI",
+    "use": "Search biomedical figures by description",
+    "kind": "AI",
+    "url": "https://huggingface.co/microsoft/BiomedCLIP-PubMedBERT_256-vit_base_patch16_224",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "BioViL-T",
+    "area": "Research assistants & reference AI",
+    "use": "Study image and text representations in radiology",
+    "kind": "AI",
+    "url": "https://huggingface.co/microsoft/BiomedVLP-BioViL-T",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "ChatPDF",
+    "area": "Research assistants & reference AI",
+    "use": "Ask questions about a PDF",
+    "kind": "AI",
+    "url": "https://www.chatpdf.com/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Claude for Life Sciences",
+    "area": "Research assistants & reference AI",
+    "use": "Read about Claude integrations for life sciences",
+    "kind": "AI",
+    "url": "https://www.anthropic.com/news/claude-for-life-sciences",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "Litmaps",
+    "area": "Research assistants & reference AI",
+    "use": "Discover papers through citation relationships",
+    "kind": "Companion",
+    "url": "https://www.litmaps.com/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "LM Studio",
+    "area": "Research assistants & reference AI",
+    "use": "Manage local language models and chat offline",
+    "kind": "AI",
+    "url": "https://lmstudio.ai/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Marker",
+    "area": "Research assistants & reference AI",
+    "use": "Convert research PDFs into structured text",
+    "kind": "AI",
+    "url": "https://github.com/datalab-to/marker",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "MinerU",
+    "area": "Research assistants & reference AI",
+    "use": "Extract tables and formulas from PDFs",
+    "kind": "AI",
+    "url": "https://github.com/opendatalab/MinerU",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Ollama",
+    "area": "Research assistants & reference AI",
+    "use": "Host compatible language models locally",
+    "kind": "AI",
+    "url": "https://ollama.com/",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Open WebUI",
+    "area": "Research assistants & reference AI",
+    "use": "Use a local chat interface with selected providers",
+    "kind": "AI",
+    "url": "https://github.com/open-webui/open-webui",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "OpenCLIP",
+    "area": "Research assistants & reference AI",
+    "use": "Explore image-text embeddings locally",
+    "kind": "AI",
+    "url": "https://github.com/mlfoundations/open_clip",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Paper Digest",
+    "area": "Research assistants & reference AI",
+    "use": "Browse research summaries",
+    "kind": "AI",
+    "url": "https://www.paperdigest.org/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "PubMedCLIP",
+    "area": "Research assistants & reference AI",
+    "use": "Compare medical images and captions",
+    "kind": "AI",
+    "url": "https://github.com/sarahESL/PubMedCLIP",
+    "access": "Local candidate",
+    "verified": true
+  },
+  {
+    "name": "Rayyan",
+    "area": "Research assistants & reference AI",
+    "use": "Screen papers for literature reviews",
+    "kind": "AI",
+    "url": "https://www.rayyan.ai/",
+    "access": "Open site",
+    "verified": true
+  },
+  {
+    "name": "SciSummary",
+    "area": "Research assistants & reference AI",
+    "use": "Summarize scientific articles",
+    "kind": "AI",
+    "url": "https://scisummary.com/",
+    "access": "Open site",
+    "verified": true
+  }
+]
