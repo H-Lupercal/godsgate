@@ -71,4 +71,4 @@ The runtime catalog is `desktop/app/catalog.json`. Add a named HTTPS entry there
 
 > godsgate is dead... but its ideas will live on
 
-The [original Godsgate project](legacy-godsgate/README.md) is archived in [`legacy-godsgate/`](legacy-godsgate/). Its [tool inventory](legacy-godsgate/docs/tool-inventory.md) is a reference for potential integrations, not a list of tools connected to the new toolbox. Run any historical project commands from that directory, not the repository root.
+The [original Godsgate project](https://github.com/H-Lupercal/godsgate/tree/archive/godsgate) is preserved on `archive/godsgate`. Fieldkit is independent of that runtime.
