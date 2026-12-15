@@ -40,8 +40,8 @@
       bitmap.close();
     }
   }
-  window.FieldkitPages = window.FieldkitPages || {};
-  window.FieldkitPages.models = async (root, kit) => {
+  window.dyohelixPages = window.dyohelixPages || {};
+  window.dyohelixPages.models = async (root, kit) => {
     function add(parent, tag, text = "", className = "") {
       const el = document.createElement(tag);
       if (className) el.className = className;
@@ -157,7 +157,7 @@
           bar.max = job.total;
           bar.value = job.completed;
         } else bar.removeAttribute("value");
-        status.textContent = `${job.name} · ${job.phase}${job.total ? ` · current layer ${Math.floor((100 * job.completed) / job.total)}% (${gb(job.completed)} / ${gb(job.total)})` : ""}. Keep Fieldkit open. You can leave this page.`;
+        status.textContent = `${job.name} · ${job.phase}${job.total ? ` · current layer ${Math.floor((100 * job.completed) / job.total)}% (${gb(job.completed)} / ${gb(job.total)})` : ""}. Keep dyohelix open. You can leave this page.`;
         timer = setTimeout(async () => {
           if (!panel.isConnected) return;
           try {

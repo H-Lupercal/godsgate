@@ -1050,8 +1050,8 @@
     hint(p, "Plain text · First 200,000 characters at most.");
     el(p, "pre", clip(s, 200000));
   }
-  window.FieldkitPages = window.FieldkitPages || {};
-  window.FieldkitPages.viewers = async (root, kit) => {
+  window.dyohelixPages = window.dyohelixPages || {};
+  window.dyohelixPages.viewers = async (root, kit) => {
     const controls = bar(root),
       select = el(controls, "select");
     select.setAttribute("aria-label", "Project file");

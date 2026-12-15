@@ -1,10 +1,10 @@
 module.exports = async (win) => {
   const exec = (code) => win.webContents.executeJavaScript(code);
   const capture = async (name) => {
-    if (!require("electron").app.isPackaged && process.env.FIELDKIT_QA_DIR) {
+    if (!require("electron").app.isPackaged && process.env.DYOHELIX_QA_DIR) {
       await new Promise((r) => setTimeout(r, 300));
       require("node:fs").writeFileSync(
-        require("node:path").join(process.env.FIELDKIT_QA_DIR, name + ".png"),
+        require("node:path").join(process.env.DYOHELIX_QA_DIR, name + ".png"),
         (await win.webContents.capturePage()).toPNG(),
       );
     }
@@ -36,7 +36,7 @@ module.exports = async (win) => {
   const { app } = require("electron");
   const { rpc } = require("./agent.cjs");
   const config = await exec(
-    `window.fieldkit('state').then(s=>JSON.parse(s.config).mcpServers.fieldkit)`,
+    `window.dyohelix('state').then(s=>JSON.parse(s.config).mcpServers.dyohelix)`,
   );
   if (config.command !== process.execPath)
     throw Error("MCP must use the current installation");
@@ -56,16 +56,16 @@ module.exports = async (win) => {
  const wait=async test=>{for(let i=0;i<100;i++){if(test())return;await new Promise(r=>setTimeout(r,50))}throw Error('Control did not appear: '+test)};
  const click=s=>document.querySelector(s).click();
  click('#refresh');await wait(()=>document.querySelector('#apply'));
- if((await window.fieldkit('state')).prefs.port!==11434)throw Error('Unapproved change');
+ if((await window.dyohelix('state')).prefs.port!==11434)throw Error('Unapproved change');
  click('#apply');await wait(()=>!document.querySelector('#apply'));
- const prefs=(await window.fieldkit('state')).prefs;if(!prefs.favorites.includes('Leaf mask')||prefs.port!==23456)throw Error('Agent approval failed');
+ const prefs=(await window.dyohelix('state')).prefs;if(!prefs.favorites.includes('Leaf mask')||prefs.port!==23456)throw Error('Agent approval failed');
  click('[data-section=connections]');await wait(()=>document.querySelector('input[type=password]'));
  await wait(()=>document.querySelectorAll('.cliRow').length===2);
  const port=document.querySelector('#port');if(port.value!=='23456'||!port.checkValidity())throw Error('Custom port not restored');
- await window.fieldkit('key','OpenAlex','test-only');const vault=await window.fieldkit('state');if(!vault.saved.includes('OpenAlex')||JSON.stringify(vault).includes('test-only'))throw Error('Session storage failure');await window.fieldkit('key','OpenAlex','');
+ await window.dyohelix('key','OpenAlex','test-only');const vault=await window.dyohelix('state');if(!vault.saved.includes('OpenAlex')||JSON.stringify(vault).includes('test-only'))throw Error('Session storage failure');await window.dyohelix('key','OpenAlex','');
  click('[data-section=history]');await wait(()=>document.querySelector('#record'));
  click('[data-section=library]');await wait(()=>document.querySelector('.pick'));
- await window.fieldkit('enable',false);
+ await window.dyohelix('enable',false);
  click('#chatToggle');await wait(()=>!document.querySelector('#chatPanel').hidden);
  const send=async text=>{
    await wait(()=>!document.querySelector('#sendChat').disabled);
@@ -73,16 +73,16 @@ module.exports = async (win) => {
    try{await wait(()=>document.querySelector('#approveTask'))}catch{throw Error('No approval for '+text)}
  };
  await send('/favorite ESM3');
- if((await window.fieldkit('state')).prefs.favorites.includes('ESM3'))throw Error('Premature approval');
+ if((await window.dyohelix('state')).prefs.favorites.includes('ESM3'))throw Error('Premature approval');
  click('#approveTask');await wait(()=>!document.querySelector('#sendChat').disabled);
- if(!(await window.fieldkit('state')).prefs.favorites.includes('ESM3'))throw Error('Missing favorite');
+ if(!(await window.dyohelix('state')).prefs.favorites.includes('ESM3'))throw Error('Missing favorite');
  await send('/provider Biohub');click('#approveTask');await wait(()=>document.querySelector('#allProviders'));
  await send('/demo Specimen palette');click('#approveTask');await wait(()=>document.querySelector('#export'));
  await send('/unfavorite ESM3');click('#discardTask');
- if(!(await window.fieldkit('state')).prefs.favorites.includes('ESM3'))throw Error('Discard changed state');
- await window.fieldkit('key','OpenAlex','test-only');
- try{await window.fieldkit('chat','local','/search test-only');throw Error('Secret accepted')}catch(e){if(!e.message.includes('Possible secret'))throw e;}
- await window.fieldkit('key','OpenAlex','');click('#hideChat');
+ if(!(await window.dyohelix('state')).prefs.favorites.includes('ESM3'))throw Error('Discard changed state');
+ await window.dyohelix('key','OpenAlex','test-only');
+ try{await window.dyohelix('chat','local','/search test-only');throw Error('Secret accepted')}catch(e){if(!e.message.includes('Possible secret'))throw e;}
+ await window.dyohelix('key','OpenAlex','');click('#hideChat');
  if(document.documentElement.scrollWidth>innerWidth)throw Error('Layout overflow');
  click('[data-section=projects]');await wait(()=>document.querySelector('#sampleTable'));click('#sampleTable');await wait(()=>document.querySelector('.fk-file'));
  const ctx=await Workbench.context();if((await ctx.table(ctx.file.id)).length!==6)throw Error('Sample project failed');
@@ -111,7 +111,7 @@ module.exports = async (win) => {
     `(async()=>{const k=await Workbench.context();const file=await k.save('Page.pdf',new Uint8Array([${Array.from(pdf).join(",")}]));await show('viewers',file.id);return document.querySelector('.fk-viewers').innerText.includes('Static preview')})()`,
   );
   if (!result) throw Error("PDF rendering failed");
-  if (process.env.FIELDKIT_QA_DIR && !require("electron").app.isPackaged) {
+  if (process.env.DYOHELIX_QA_DIR && !require("electron").app.isPackaged) {
     for (const name of [
       "projects",
       "charts",

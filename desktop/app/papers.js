@@ -190,7 +190,7 @@
           })
             .filter(([, v]) => v)
             .map(([k, v]) => `  ${k} = {${esc(v)}}`);
-          return `@article{fieldkit${i + 1},\n${fields.join(",\n")}\n}`;
+          return `@article{dyohelix${i + 1},\n${fields.join(",\n")}\n}`;
         })
         .join("\n\n") + "\n"
     );
@@ -241,8 +241,8 @@
     module.exports = { parse, serialize, merge, passages, extractPDF };
     return;
   }
-  window.FieldkitPages = window.FieldkitPages || {};
-  window.FieldkitPages.papers = async (root, kit) => {
+  window.dyohelixPages = window.dyohelixPages || {};
+  window.dyohelixPages.papers = async (root, kit) => {
     const panel = document.createElement("div");
     root.append(panel);
     const active = () => panel.isConnected;
@@ -308,11 +308,13 @@
       if (/\.json$/i.test(file.name)) {
         const snapshot = JSON.parse(data);
         if (
-          snapshot.format !== "fieldkit-papers-1" ||
+          !["dyohelix-papers-1", "fieldkit-papers-1"].includes(
+            snapshot.format,
+          ) ||
           !Array.isArray(snapshot.records) ||
           snapshot.records.length > maxRecords
         )
-          throw Error("Not a Fieldkit collection.");
+          throw Error("Not a dyohelix collection.");
         incoming = snapshot.records;
         if (replace) name.value = text(snapshot.name, 50);
       } else incoming = parse(data);
@@ -351,7 +353,7 @@
             .trim() || "Reading list";
         const file = await kit.save(
           `Papers - ${label}.json`,
-          JSON.stringify({ format: "fieldkit-papers-1", name: label, records }),
+          JSON.stringify({ format: "dyohelix-papers-1", name: label, records }),
           { references: records.length },
         );
         if (active()) {

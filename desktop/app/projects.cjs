@@ -113,7 +113,7 @@ function workspace(dir) {
     const files = p.files.filter((x) => ids.includes(x.id));
     check(files.length && files.reduce((n, f) => n + f.size, 0) <= max);
     const out = {
-      format: "fieldkit/1",
+      format: "dyohelix/1",
       version,
       name: p.name,
       files: files.map((f) => ({
@@ -132,7 +132,7 @@ function workspace(dir) {
     check(typeof data === "string" && Buffer.byteLength(data) <= max * 2);
     const x = JSON.parse(data);
     check(
-      x.format === "fieldkit/1" &&
+      ["dyohelix/1", "fieldkit/1"].includes(x.format) &&
         Array.isArray(x.files) &&
         x.files.length > 0 &&
         x.files.length <= 2000 &&
@@ -208,7 +208,7 @@ async function handle(op, args, { dir, dialog, win, secrets = [] }) {
         )
           throw Error("Project: possible credential in file. Export blocked.");
       }
-      return write("research.fieldkit", raw);
+      return write("research.dyohelix", raw);
     }
     case "restore":
     case "choose": {
@@ -216,7 +216,11 @@ async function handle(op, args, { dir, dialog, win, secrets = [] }) {
       const picked = await dialog.showOpenDialog(win, {
         properties: restore ? ["openFile"] : ["openFile", "multiSelections"],
         ...(restore
-          ? { filters: [{ name: "Fieldkit", extensions: ["fieldkit"] }] }
+          ? {
+              filters: [
+                { name: "dyohelix", extensions: ["dyohelix", "fieldkit"] },
+              ],
+            }
           : {}),
       });
       if (picked.canceled) return restore ? null : [];

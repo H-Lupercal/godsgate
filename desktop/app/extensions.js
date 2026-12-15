@@ -1,6 +1,6 @@
 (() => {
-  window.FieldkitPages = window.FieldkitPages || {};
-  window.FieldkitPages.extensions = async (root, kit) => {
+  window.dyohelixPages = window.dyohelixPages || {};
+  window.dyohelixPages.extensions = async (root, kit) => {
     function add(parent, tag, text = "", className = "") {
       const node = document.createElement(tag);
       node.textContent = text;
@@ -29,7 +29,7 @@
     file.accept = ".json,application/json";
     file.hidden = true;
     const editor = add(box, "textarea");
-    editor.placeholder = "Paste a Fieldkit extension JSON manifest";
+    editor.placeholder = "Paste a dyohelix extension JSON manifest";
     editor.setAttribute("aria-label", "Extension JSON");
     editor.rows = 5;
     editor.maxLength = 65536;
@@ -213,7 +213,7 @@
       button(actions, "Review permissions", () => review(editor.value), true);
       button(actions, "Export schema", () =>
         kit.export(
-          "fieldkit-extension.schema.json",
+          "dyohelix-extension.schema.json",
           JSON.stringify(templates.schema, null, 2),
         ),
       );

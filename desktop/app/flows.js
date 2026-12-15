@@ -376,9 +376,9 @@
   if (typeof module !== "undefined")
     module.exports = { parse, run, example, demo, connect, textRows, csvRows };
   if (typeof window === "undefined") return;
-  window.FieldkitPages = window.FieldkitPages || {};
+  window.dyohelixPages = window.dyohelixPages || {};
   let instance = 0;
-  window.FieldkitPages.flows = async (root, kit) => {
+  window.dyohelixPages.flows = async (root, kit) => {
     const columnListId = "flow-columns-" + ++instance;
     let graph = structuredClone(example),
       selected = "pins",
@@ -461,7 +461,7 @@
           el("strong", `Send ${terms.length} public name(s) to ${domain}?`),
           el(
             "p",
-            "One online query per name. No account or payment required by Fieldkit. Provider limits apply. Queries enter local history. Do not send private data.",
+            "One online query per name. No account or payment required by dyohelix. Provider limits apply. Queries enter local history. Do not send private data.",
           ),
         );
         for (const term of terms) d.append(el("pre", JSON.stringify(term)));

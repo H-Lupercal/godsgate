@@ -291,7 +291,7 @@ async function confirm(ctx, verb, name, detail) {
 const invalid = { error: "Unsupported action or app. Rescan and try again." };
 const cancelled = { cancelled: true };
 const launchNote =
-  "No project data is passed. This app runs as your user, outside Fieldkit, and may access files or the network. Only launch apps you trust.";
+  "No project data is passed. This app runs as your user, outside dyohelix, and may access files or the network. Only launch apps you trust.";
 function createHandler({ pins, request, locate, start }) {
   let busy = false;
   const latest = pins[0];
@@ -358,7 +358,7 @@ function createHandler({ pins, request, locate, start }) {
             ctx,
             "Launch",
             `ImageJ ${latest.version}`,
-            `Verified Fieldkit copy using ${java}\n\n${launchNote}`,
+            `Verified dyohelix copy using ${java}\n\n${launchNote}`,
           ))
         )
           return cancelled;
@@ -374,7 +374,7 @@ function createHandler({ pins, request, locate, start }) {
             ctx,
             "Remove",
             "portable ImageJ",
-            "Delete only the Fieldkit archive. Projects, system software and any running sessions are unaffected.",
+            "Delete only the dyohelix archive. Projects, system software and any running sessions are unaffected.",
           ))
         )
           return cancelled;
@@ -393,7 +393,7 @@ function createHandler({ pins, request, locate, start }) {
           ctx,
           verb,
           `portable ImageJ ${latest.version}`,
-          `Download from ${latest.url} (up to 16 MiB, free, no account). The host sees your IP. No project files are sent. Save only in Fieldkit’s profile, replacing any previous managed archive. Java is separate.\n\nSHA-256: ${latest.sha256}`,
+          `Download from ${latest.url} (up to 16 MiB, free, no account). The host sees your IP. No project files are sent. Save only in dyohelix’s profile, replacing any previous managed archive. Java is separate.\n\nSHA-256: ${latest.sha256}`,
         ))
       )
         return cancelled;
@@ -403,7 +403,7 @@ function createHandler({ pins, request, locate, start }) {
       } catch {
         return {
           error:
-            "ImageJ download or verification failed. Check your connection and Fieldkit version. No archive was replaced.",
+            "ImageJ download or verification failed. Check your connection and dyohelix version. No archive was replaced.",
         };
       }
       await fs.mkdir(folder, { recursive: true, mode: 0o700 });

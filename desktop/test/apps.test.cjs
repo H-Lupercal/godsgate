@@ -235,7 +235,7 @@ test("renderer offers only appropriate actions and requests one install then res
   });
   const actions = () => root.querySelectorAll("button");
   const calls = [];
-  await window.FieldkitPages.apps(root, {
+  await window.dyohelixPages.apps(root, {
     call: (...args) => {
       calls.push(args);
       return call(...args);

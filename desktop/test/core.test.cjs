@@ -51,7 +51,7 @@ test("image mask learns from foreground and background samples", () => {
 });
 test("agent is opt-in and can only queue validated setup", () => {
   const { rpc } = require("../app/agent.cjs");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldkit-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dyohelix-"));
   const call = (name, args) =>
     rpc(
       {

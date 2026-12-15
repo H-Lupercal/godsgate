@@ -1,4 +1,4 @@
-window.FieldkitPages = {};
+window.dyohelixPages = {};
 for (const [key, path, setup] of [
   [
     "pdfReady",
@@ -50,13 +50,13 @@ const Workbench = (() => {
       )
       .join("");
   const call = (op, ...args) =>
-    window.fieldkit("module", "projects", [op, ...args]);
+    window.dyohelix("module", "projects", [op, ...args]);
   let current,
     selected,
     epoch = 0;
   async function context(page = "projects") {
     const list = await call("list");
-    current ??= localStorage.getItem("fieldkit.active");
+    current ??= localStorage.getItem("dyohelix.active");
     if (!list.some((p) => p.id === current)) current = list[0].id;
     const id = current;
     const project = await call("get", id);
@@ -152,7 +152,7 @@ const Workbench = (() => {
     }
     current = id;
     selected = null;
-    localStorage.setItem("fieldkit.active", id);
+    localStorage.setItem("dyohelix.active", id);
     lastResult = null;
     $("#newChat").click();
     return show("projects");
@@ -167,7 +167,7 @@ const Workbench = (() => {
     $("#projectChoice").onchange = (e) => switchTo(e.target.value);
     const root = main.querySelector(".fk-page");
     try {
-      await window.FieldkitPages[page](root, kit);
+      await window.dyohelixPages[page](root, kit);
     } catch (e) {
       root.textContent = "Could not open this view. " + e.message;
       throw e;
@@ -184,7 +184,7 @@ const Workbench = (() => {
     selected = f.id;
     return f;
   }
-  window.FieldkitPages.projects = async (root, k) => {
+  window.dyohelixPages.projects = async (root, k) => {
     const p = k.project,
       items = [...p.files].reverse();
     root.innerHTML = `<div class="fk-strip"><div><small>On this device</small><h2>${esc(p.name)}</h2><span>${items.length} files · ${p.events.length} records</span></div><div class="controls"><button id="importFiles" class="primary">Import files</button><button id="restoreProject">Restore bundle</button></div></div>

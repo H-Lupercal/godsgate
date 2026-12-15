@@ -292,7 +292,7 @@ function createManager(getPort, getAdapter = adapterInfo) {
       const [label, description] = {
         pull: [
           "Download",
-          `Ollama will contact its online registry and CDNs for ${name} (~${model.gb} GB; size may vary). Data charges may apply. Check free space in the shared model store. No Fieldkit project data sent. Review terms before use: ${model.license}.`,
+          `Ollama will contact its online registry and CDNs for ${name} (~${model.gb} GB; size may vary). Data charges may apply. Check free space in the shared model store. No dyohelix project data sent. Review terms before use: ${model.license}.`,
         ],
         delete: [
           "Remove",

@@ -479,9 +479,9 @@
     refresh();
   }
   if (typeof window !== "undefined") {
-    window.fieldkitRank = rank;
-    window.FieldkitPages = window.FieldkitPages || {};
-    window.FieldkitPages.discover = discover;
+    window.dyohelixRank = rank;
+    window.dyohelixPages = window.dyohelixPages || {};
+    window.dyohelixPages.discover = discover;
   }
   if (typeof module !== "undefined")
     module.exports = { rank, matches, profile, discover };

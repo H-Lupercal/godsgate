@@ -20,12 +20,12 @@ const {
   run,
 } = require("./core.cjs");
 const { validate, read, write, serve } = require("./agent.cjs");
-const smoke = process.argv.includes("--fieldkit-smoke");
+const smoke = process.argv.includes("--dyohelix-smoke");
 if (smoke) app.commandLine.appendSwitch("password-store", "basic");
 if (smoke)
   app.setPath(
     "userData",
-    fs.mkdtempSync(path.join(os.tmpdir(), "fieldkit-test-")),
+    fs.mkdtempSync(path.join(os.tmpdir(), "dyohelix-test-")),
   );
 const dir = app.getPath("userData");
 fs.mkdirSync(dir, { recursive: true });
@@ -62,11 +62,11 @@ function config() {
   return JSON.stringify(
     {
       mcpServers: {
-        fieldkit: {
+        dyohelix: {
           command: process.execPath,
           args: [
             ...(app.isPackaged ? [] : [app.getAppPath()]),
-            "--fieldkit-mcp",
+            "--dyohelix-mcp",
           ],
         },
       },
@@ -316,7 +316,7 @@ async function handle(win, op, a, b) {
       if (typeof a !== "string" || a.length > 3000000) throw Error();
       const data = JSON.stringify(JSON.parse(a), null, 2);
       const save = await dialog.showSaveDialog(win, {
-        defaultPath: "fieldkit-result.json",
+        defaultPath: "dyohelix-result.json",
         filters: [{ name: "JSON", extensions: ["json"] }],
       });
       if (!save.canceled && save.filePath) {
@@ -353,7 +353,7 @@ async function launch() {
   });
   win.webContents.on("will-navigate", (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  ipcMain.handle("fieldkit", async (e, op, ...args) => {
+  ipcMain.handle("dyohelix", async (e, op, ...args) => {
     if (
       e.senderFrame !== win.webContents.mainFrame ||
       e.sender !== win.webContents
@@ -382,15 +382,15 @@ async function launch() {
   await win.loadFile(path.join(__dirname, "index.html"));
   if (smoke) {
     try {
-      if (!app.isPackaged && process.env.FIELDKIT_CAPTURE) {
+      if (!app.isPackaged && process.env.DYOHELIX_CAPTURE) {
         await new Promise((r) => setTimeout(r, 500));
         fs.writeFileSync(
-          path.join(os.tmpdir(), "fieldkit-smoke.png"),
+          path.join(os.tmpdir(), "dyohelix-smoke.png"),
           (await win.webContents.capturePage()).toPNG(),
         );
       }
       await require("./smoke.cjs")(win);
-      console.log("Fieldkit smoke passed");
+      console.log("dyohelix smoke passed");
       app.exit(0);
     } catch (e) {
       console.error(e.message);
@@ -398,7 +398,7 @@ async function launch() {
     }
   }
 }
-if (process.argv.includes("--fieldkit-mcp")) {
+if (process.argv.includes("--dyohelix-mcp")) {
   app.whenReady().then(() => serve(dir, () => app.exit(0)));
 } else if (!smoke && !app.requestSingleInstanceLock()) {
   app.quit();

@@ -10,7 +10,7 @@
 
 ## Zotero exchange
 
-In Zotero export a collection as UTF-8 RIS or BibTeX without attachments. In Fieldkit, export the whole draft in either format, then use Zotero’s File → Import. This is file exchange, not sync. Fieldkit treats entries as journal articles and exchanges title, authors, journal, year, DOI and abstract when available. BibTeX also carries PMIDs and PMCIDs as extra fields. Check author formatting and identifiers after transfer. Citation keys are regenerated. Complex LaTeX, macros, attachments, notes, page ranges, volume/issue, and other fields are not preserved. Import up to 4 million characters; text limits include 80 authors and 12,000 abstract characters per item.
+In Zotero export a collection as UTF-8 RIS or BibTeX without attachments. In dyohelix, export the whole draft in either format, then use Zotero’s File → Import. This is file exchange, not sync. dyohelix treats entries as journal articles and exchanges title, authors, journal, year, DOI and abstract when available. BibTeX also carries PMIDs and PMCIDs as extra fields. Check author formatting and identifiers after transfer. Citation keys are regenerated. Complex LaTeX, macros, attachments, notes, page ranges, volume/issue, and other fields are not preserved. Import up to 4 million characters; text limits include 80 authors and 12,000 abstract characters per item.
 
 ## Verify a passage
 

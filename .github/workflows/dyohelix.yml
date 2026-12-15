@@ -1,9 +1,9 @@
-name: Fieldkit desktop
+name: dyohelix desktop
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['desktop/**', '.github/workflows/fieldkit.yml']
+    paths: ['desktop/**', '.github/workflows/dyohelix.yml']
 permissions:
   contents: read
 jobs:
@@ -35,7 +35,7 @@ jobs:
         run: npm run pack
       - uses: actions/upload-artifact@v4
         with:
-          name: fieldkit-${{ matrix.os }}
+          name: dyohelix-${{ matrix.os }}
           compression-level: 0
           if-no-files-found: error
           path: |

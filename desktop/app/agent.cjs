@@ -16,7 +16,7 @@ const tools = [
   {
     name: "setup_status",
     description:
-      "Read Fieldkit port and availability of built-in tools. No secrets.",
+      "Read dyohelix port and availability of built-in tools. No secrets.",
     inputSchema: {
       type: "object",
       properties: {},
@@ -26,7 +26,7 @@ const tools = [
   {
     name: "prepare_setup",
     description:
-      "Prepare favorites and optional Ollama port and model for review. Replaces the pending plan. User must apply in Fieldkit > Agent setup. Never send keys.",
+      "Prepare favorites and optional Ollama port and model for review. Replaces the pending plan. User must apply in dyohelix > Agent setup. Never send keys.",
     inputSchema: {
       type: "object",
       properties: {
@@ -84,11 +84,11 @@ function rpc(msg, dir) {
         ? params.protocolVersion
         : "2025-06-18",
       capabilities: { tools: {} },
-      serverInfo: { name: "fieldkit", version: "0.4.0" },
+      serverInfo: { name: "dyohelix", version: "0.4.1" },
     });
   if (method === "ping") return ok({});
   if (!fs.existsSync(path.join(dir, "enabled")))
-    return fail(-32000, "Enable agent setup in Fieldkit.");
+    return fail(-32000, "Enable agent setup in dyohelix.");
   if (method === "tools/list") return ok({ tools });
   if (method !== "tools/call") return fail(-32601, "Unknown method");
   const args = params?.arguments;

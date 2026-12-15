@@ -8,10 +8,10 @@ const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
 const [folder] = await packager({
   dir: ".",
   out: "out",
-  name: "Fieldkit",
+  name: "dyohelix",
   arch,
   platform,
-  appBundleId: "org.hlupercal.fieldkit",
+  appBundleId: "org.hlupercal.dyohelix",
   electronVersion: pkg.devDependencies.electron,
   asar: true,
   prune: false,
@@ -25,10 +25,10 @@ const mac = platform === "darwin";
 const exe = path.join(
   folder,
   mac
-    ? "Fieldkit.app/Contents/MacOS/Fieldkit"
+    ? "dyohelix.app/Contents/MacOS/dyohelix"
     : platform === "linux"
-      ? "Fieldkit"
-      : "Fieldkit.exe",
+      ? "dyohelix"
+      : "dyohelix.exe",
 );
 if (mac)
   execFileSync("codesign", [
@@ -36,9 +36,9 @@ if (mac)
     "--deep",
     "--sign",
     "-",
-    path.join(folder, "Fieldkit.app"),
+    path.join(folder, "dyohelix.app"),
   ]);
-execFileSync(exe, ["--fieldkit-smoke"], { timeout: 75000, stdio: "inherit" });
+execFileSync(exe, ["--dyohelix-smoke"], { timeout: 75000, stdio: "inherit" });
 console.log("Packaged smoke passed", exe);
 if (mac)
   execFileSync(
@@ -47,12 +47,12 @@ if (mac)
       "-c",
       "-k",
       "--keepParent",
-      `${base}/Fieldkit.app`,
-      `Fieldkit-macOS-${arch}.zip`,
+      `${base}/dyohelix.app`,
+      `dyohelix-macOS-${arch}.zip`,
     ],
     { cwd },
   );
 else if (platform === "win32")
-  execFileSync("7z", ["a", `Fieldkit-Windows-${arch}.zip`, base], { cwd });
+  execFileSync("7z", ["a", `dyohelix-Windows-${arch}.zip`, base], { cwd });
 else
-  execFileSync("tar", ["-czf", `Fieldkit-Linux-${arch}.tar.gz`, base], { cwd });
+  execFileSync("tar", ["-czf", `dyohelix-Linux-${arch}.tar.gz`, base], { cwd });

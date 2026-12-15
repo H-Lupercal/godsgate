@@ -1,5 +1,5 @@
 const $ = (s) => document.querySelector(s),
-  api = window.fieldkit;
+  api = window.dyohelix;
 const esc = (s) =>
   String(s).replace(
     /[&<>"']/g,
@@ -77,7 +77,7 @@ async function show(id, select, organization) {
   $("#pages").innerHTML =
     extraNav + `<small>Catalog</small>` + links.slice(0, 5).join("");
   $("#settings").innerHTML = links.slice(5).join("");
-  $("#version").textContent = `Fieldkit ${state.version}  ·  Local library`;
+  $("#version").textContent = `dyohelix ${state.version}  ·  Local library`;
   document
     .querySelectorAll("[data-section]")
     .forEach((b) => (b.onclick = () => show(b.dataset.section)));
@@ -445,7 +445,7 @@ async function imageTool(n, demo = false) {
 function connections() {
   const p = state.prefs;
   $("#body").innerHTML =
-    `<p>Only connect what you use. No Fieldkit account is required.</p><div class="box"><h3>Chat agents</h3><p>Use your own CLI installation. Sign in through the CLI, not here. Only choose executables you trust.</p><div id="agents"></div><button id="rescan">Rescan</button></div><div class="box"><h3>Ollama · Local tool finder</h3><p>Choose a local model to suggest tools by task. Discovery only checks the selected loopback port. No downloads.</p><div class="controls"><label>Port<input type="number" id="port" min="1024" max="65535" required value="${Number(p.port)}"></label><button id="detect">Find models</button><button class="quiet" id="ollama">Get Ollama ↗</button></div><div id="models" class="controls"></div><p class="hint">${p.model ? "Configured: " + esc(p.model) + " on " + p.port : "No model selected"}</p></div>
+    `<p>Only connect what you use. No dyohelix account is required.</p><div class="box"><h3>Chat agents</h3><p>Use your own CLI installation. Sign in through the CLI, not here. Only choose executables you trust.</p><div id="agents"></div><button id="rescan">Rescan</button></div><div class="box"><h3>Ollama · Local tool finder</h3><p>Choose a local model to suggest tools by task. Discovery only checks the selected loopback port. No downloads.</p><div class="controls"><label>Port<input type="number" id="port" min="1024" max="65535" required value="${Number(p.port)}"></label><button id="detect">Find models</button><button class="quiet" id="ollama">Get Ollama ↗</button></div><div id="models" class="controls"></div><p class="hint">${p.model ? "Configured: " + esc(p.model) + " on " + p.port : "No model selected"}</p></div>
  <div class="box"><h3>API keys</h3><p>${state.secure ? "Keys are encrypted locally with OS-backed storage." : "OS key storage is unavailable. Keys are kept in memory until you quit."} Saving does not validate a key. Try a request to check access. Never paste an account password.</p></div>` +
     state.keys
       .map(
@@ -522,7 +522,7 @@ function agent() {
   $("#body").innerHTML =
     `<p>Let an MCP-compatible agent search the catalog and prepare a tool selection and local model settings. Only you can apply them. The bridge offers no shell, installs, keys or research data.</p><div class="box"><h3>Local MCP bridge</h3><p>Off by default. Use a trusted client. Disabling clears pending changes.</p><button id="enable" class="primary">${state.agent ? "Disable" : "Enable"} agent setup</button></div>` +
     (state.agent
-      ? `<div class="box"><h3>1. Connect your agent</h3><p>Merge this server entry into your client’s stdio MCP configuration, then restart the client. Keep your existing server entries.</p><pre>${esc(state.config)}</pre><button id="copy">Copy configuration</button></div><div class="box"><h3>2. Ask your agent</h3><p>Try: “Use Fieldkit to prepare a plant photography workspace. Favorite Leaf mask, Specimen palette and GBIF. Leave my model settings alone.”</p></div><div class="box"><h3>3. Review proposed changes</h3><div class="controls"><button id="refresh">Refresh</button></div>${state.plan ? `<p>Add favorites: ${esc(state.plan.favorites.join(", ") || "none")}<br>Ollama: ${state.plan.port ? `port ${state.plan.port}, model ${esc(state.plan.model || "not set")}` : "unchanged"}</p><button id="apply" class="primary">Apply setup</button> <button id="reject">Discard</button>` : "<p>No pending setup. Refresh after your agent submits a proposal.</p>"}</div>`
+      ? `<div class="box"><h3>1. Connect your agent</h3><p>Merge this server entry into your client’s stdio MCP configuration, then restart the client. Keep your existing server entries.</p><pre>${esc(state.config)}</pre><button id="copy">Copy configuration</button></div><div class="box"><h3>2. Ask your agent</h3><p>Try: “Use dyohelix to prepare a plant photography workspace. Favorite Leaf mask, Specimen palette and GBIF. Leave my model settings alone.”</p></div><div class="box"><h3>3. Review proposed changes</h3><div class="controls"><button id="refresh">Refresh</button></div>${state.plan ? `<p>Add favorites: ${esc(state.plan.favorites.join(", ") || "none")}<br>Ollama: ${state.plan.port ? `port ${state.plan.port}, model ${esc(state.plan.model || "not set")}` : "unchanged"}</p><button id="apply" class="primary">Apply setup</button> <button id="reject">Discard</button>` : "<p>No pending setup. Refresh after your agent submits a proposal.</p>"}</div>`
       : "");
   $("#enable").onclick = async () => {
     await api("enable", !state.agent);

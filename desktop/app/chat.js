@@ -93,7 +93,7 @@
     note(
       local
         ? "Choose a signed-in CLI for AI chat or run a local command. I’ll show the exact actions before making changes."
-        : "Ask me to find tools, run lookups or organize favorites. Results stay in Fieldkit.",
+        : "Ask me to find tools, run lookups or organize favorites. Results stay in dyohelix.",
     );
     examples();
   }
@@ -159,7 +159,7 @@
       }
       case "recommend":
         return window
-          .fieldkitRank(n, state.catalog)
+          .dyohelixRank(n, state.catalog)
           .slice(0, 5)
           .map((t) => t.name)
           .join(", ");

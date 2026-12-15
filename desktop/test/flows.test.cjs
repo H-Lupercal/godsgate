@@ -21,7 +21,7 @@ if (process.versions.electron) {
         document.body.append(root);
         const saved = [];
         let sent = 0;
-        await window.FieldkitPages.flows(root, {
+        await window.dyohelixPages.flows(root, {
           project: { files: saved },
           save: async (name, data) => {
             const f = {

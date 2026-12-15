@@ -762,8 +762,8 @@
       ),
     );
   }
-  window.FieldkitPages = window.FieldkitPages || {};
-  window.FieldkitPages.charts = async (root, kit) => {
+  window.dyohelixPages = window.dyohelixPages || {};
+  window.dyohelixPages.charts = async (root, kit) => {
     const app = el(root, "div", null, "chart-studio"),
       source = el(app, "div", null, "chart-source"),
       menu = el(app, "div", null, "chart-types"),

@@ -68,7 +68,7 @@ async function request(url, signal, pdf = false) {
     signal,
     redirect: "error",
     credentials: "omit",
-    headers: { "User-Agent": "Fieldkit/0.3 (literature search)" },
+    headers: { "User-Agent": "dyohelix/0.4.1 (literature search)" },
   });
   const max = (pdf ? 24 : 3) * 1024 * 1024;
   if (!res.ok || !res.body || Number(res.headers.get("content-length")) > max) {

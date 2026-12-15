@@ -12,13 +12,13 @@ Open **Workflows**, select the demo input and press **Run workflow**. The built-
 
 ## Optional online steps
 
-Each GBIF or iNaturalist step asks before sending the displayed distinct trimmed terms to `api.gbif.org` or `api.inaturalist.org`. Send only public taxon names. No account, API key or payment is required by Fieldkit; provider limits apply. One query per nonblank name, up to five distinct names per step, 128 characters each. Connector use enters local history. No file is uploaded. Closing the view prevents further requests, not one already sent.
+Each GBIF or iNaturalist step asks before sending the displayed distinct trimmed terms to `api.gbif.org` or `api.inaturalist.org`. Send only public taxon names. No account, API key or payment is required by dyohelix; provider limits apply. One query per nonblank name, up to five distinct names per step, 128 characters each. Connector use enters local history. No file is uploaded. Closing the view prevents further requests, not one already sent.
 
 GBIF adds `gbif_` match fields. iNaturalist adds the **first** candidate’s `inat_name`, `inat_rank`, `inat_common` and `inat_id`; an empty candidate list leaves blanks. These suggestions are not verified identifications. Existing output columns are protected from overwrite.
 
 ## Example prompt for an AI assistant
 
-> Return only Fieldkit workflow JSON, version 1. My columns are id, name, lat and lon. Keep the first record per id and make a map-ready table. Use the following schema. Do not include file references, data, approval flags or code.
+> Return only dyohelix workflow JSON, version 1. My columns are id, name, lat and lon. Keep the first record per id and make a map-ready table. Use the following schema. Do not include file references, data, approval flags or code.
 
 ```json
 {

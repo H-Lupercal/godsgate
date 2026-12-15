@@ -54,10 +54,10 @@ test("classic script exposes the ranker, compares across searches and opens exte
     fs.readFileSync(require.resolve("../app/discover.js"), "utf8"),
     { window, document: { createElement: (tag) => new Element(tag) } },
   );
-  assert.equal(window.fieldkitRank("gbif", catalog)[0].name, "GBIF");
+  assert.equal(window.dyohelixRank("gbif", catalog)[0].name, "GBIF");
   const opened = [];
   const ext = { name: "Field Notes", use: "Record sightings", area: "Ecology" };
-  await window.FieldkitPages.discover(root, {
+  await window.dyohelixPages.discover(root, {
     catalog,
     actions,
     tools: () => [ext],

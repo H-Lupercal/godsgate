@@ -56,7 +56,7 @@ test("MCP searches provider and tool words without enabling execution", () => {
   const fs = require("node:fs"),
     path = require("node:path"),
     os = require("node:os");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldkit-provider-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dyohelix-provider-"));
   fs.writeFileSync(path.join(dir, "enabled"), "1");
   const { rpc } = require("../app/agent.cjs");
   const result = rpc(

@@ -1,5 +1,5 @@
 (() => {
-  const pages = (window.FieldkitPages = window.FieldkitPages || {});
+  const pages = (window.dyohelixPages = window.dyohelixPages || {});
   function add(parent, tag, text = "", className = "") {
     const item = document.createElement(tag);
     item.textContent = text;
@@ -13,7 +13,7 @@
     add(
       content,
       "p",
-      "Open a tool without sending it your project. Apps run outside Fieldkit with your permissions and can use the network.",
+      "Open a tool without sending it your project. Apps run outside dyohelix with your permissions and can use the network.",
     );
     const bar = add(content, "div", "", "controls");
     const status = add(bar, "span", "", "hint");
@@ -30,7 +30,7 @@
     function render({ managed: m, apps }) {
       panel.replaceChildren();
       const box = add(panel, "section", "", "box");
-      add(box, "span", "Managed by Fieldkit", "eyebrow");
+      add(box, "span", "Managed by dyohelix", "eyebrow");
       add(box, "h3", `ImageJ ${m.available} · Portable`);
       add(
         box,
@@ -39,7 +39,7 @@
           absent:
             "Not installed. Inspect images with the standalone ImageJ core.",
           current:
-            "Verified · Matches the release bundled in Fieldkit’s update list.",
+            "Verified · Matches the release bundled in dyohelix’s update list.",
           update: `Installed: ${m.version}. Update to ${m.available} before launching.`,
           damaged:
             "Verification failed. Repair replaces the unrecognized archive with a verified copy.",
@@ -58,7 +58,7 @@
       add(
         box,
         "p",
-        `Free download from ${m.source} after confirmation (up to 16 MiB). No account or upload. Updates are checked offline against Fieldkit’s list, not the latest upstream release.`,
+        `Free download from ${m.source} after confirmation (up to 16 MiB). No account or upload. Updates are checked offline against dyohelix’s list, not the latest upstream release.`,
         "hint",
       );
       const info = add(box, "details");

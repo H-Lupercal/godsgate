@@ -164,7 +164,7 @@ async function exerciseStudio() {
           : Array.from(data.slice(0, 8)),
       ]),
   };
-  await window.FieldkitPages.charts(root, kit);
+  await window.dyohelixPages.charts(root, kit);
   if (
     !q(".chart-status").textContent.includes("2 rows used") ||
     !q(".chart-status").textContent.includes("1 skipped")

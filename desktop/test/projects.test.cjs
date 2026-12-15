@@ -16,6 +16,14 @@ test("projects stay isolated across restarts, restore verified bundles without t
   assert.throws(() => db.save(first.id, "../unsafe", "bad"));
   assert.throws(() => db.save(first.id, "vault.json", "bad"));
   const archive = db.bundle(first.id, [f.id]);
+  assert.equal(JSON.parse(archive).format, "dyohelix/1");
+  const previous = workspace(
+    fs.mkdtempSync(path.join(os.tmpdir(), "upgrade-")),
+  );
+  const migrated = previous.restore(
+    archive.replace("dyohelix/1", "fieldkit/1"),
+  );
+  assert.equal(migrated.files[0].sha256, f.sha256);
   assert.ok(!archive.includes(dir));
   const copy = db.restore(archive);
   assert.notEqual(copy.id, first.id);

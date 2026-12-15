@@ -303,5 +303,5 @@ function renderer(window = {}) {
       setTimeout,
     },
   );
-  return { page: window.FieldkitPages.viewers, root: new Element("div") };
+  return { page: window.dyohelixPages.viewers, root: new Element("div") };
 }

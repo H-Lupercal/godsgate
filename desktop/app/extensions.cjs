@@ -34,7 +34,7 @@ const text = (maxLength, pattern = "^[^\\p{C}\\p{Zl}\\p{Zp}]+$") => ({
 });
 const schema = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
-  title: "Fieldkit community extension v1",
+  title: "dyohelix community extension v1",
   description:
     "At least one entry. Declare external-links exactly when tools are present. Trim text and use unique tool names. Max 64 KiB.",
   ...record({
