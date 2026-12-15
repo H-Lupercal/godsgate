@@ -101,9 +101,61 @@ function history(name) {
     write(dir, "prefs.json", prefs);
   }
 }
+const chat = require("./chat.cjs");
+let conversation = [],
+  activeRequest,
+  backend;
+function clearChat() {
+  activeRequest?.abort();
+  activeRequest = null;
+  conversation = [];
+}
+app.on("before-quit", clearChat);
 async function handle(win, op, a, b) {
   const prefs = settings();
   switch (op) {
+    case "chatAgents":
+      return chat.available();
+    case "clearChat":
+      clearChat();
+      return;
+    case "chat": {
+      if (
+        activeRequest ||
+        typeof b !== "string" ||
+        !b.trim() ||
+        b.length > 2000
+      )
+        throw Error();
+      const secrets = keys.map(getKey).filter(Boolean);
+      const text = chat.guard(b.trim(), secrets);
+      if (text.startsWith("/")) return chat.local(text);
+      if (!["codex", "claude"].includes(a))
+        throw Error("Choose an installed agent or use a /command.");
+      if (backend !== a) conversation = [];
+      backend = a;
+      const request = new AbortController();
+      activeRequest = request;
+      try {
+        chat.guard(JSON.stringify(conversation), secrets);
+        const plan = await chat.ask(
+          a,
+          chat.prompt(text, conversation),
+          request.signal,
+        );
+        if (request.signal.aborted) throw Error();
+        chat.guard(JSON.stringify(plan), [
+          ...secrets,
+          ...keys.map(getKey).filter(Boolean),
+        ]);
+        conversation = [...conversation, { user: text, proposal: plan }].slice(
+          -4,
+        );
+        return plan;
+      } finally {
+        if (activeRequest === request) activeRequest = null;
+      }
+    }
     case "state":
       return snapshot();
     case "favorite":
@@ -248,15 +300,19 @@ async function launch() {
       return { value: await handle(win, op, ...args) };
     } catch (err) {
       const msg =
-        /^(Provider returned HTTP|Enter 1 to 300|Check accession|Check PDB ID|Check DOI|Add a key|Plan changed|Choose a downloaded|Result too large)/.test(
+        /^(Possible secret|Claude Code needs sign-in|Choose an installed agent|Provider returned HTTP|Enter 1 to 300|Check accession|Check PDB ID|Check DOI|Add a key|Plan changed|Choose a downloaded|Result too large)/.test(
           err.message,
         )
           ? err.message
-          : op === "models"
-            ? "No Ollama service found. Check the port and start Ollama."
-            : op === "run"
-              ? "Request failed. Check the input, connection and provider, then retry."
-              : "Could not complete the action. Refresh and check permissions.";
+          : op === "chat"
+            ? typeof args[1] === "string" && args[1].startsWith("/")
+              ? "Invalid command. Check the tool name and syntax."
+              : "No valid response. Check CLI version, login and connection, then retry."
+            : op === "models"
+              ? "No Ollama service found. Check the port and start Ollama."
+              : op === "run"
+                ? "Request failed. Check the input, connection and provider, then retry."
+                : "Could not complete the action. Refresh and check permissions.";
       return { error: msg };
     }
   });

@@ -11,11 +11,15 @@
     <link href="ui.css" rel="stylesheet" />
     <script defer src="pixels.js"></script>
     <script defer src="ui.js"></script>
+    <script defer src="chat.js"></script>
   </head>
   <body>
     <nav>
       <div class="brand"><img width="40" src="icon.png" alt="" />Fieldkit</div>
       <small>Workspace</small>
+      <button id="chatToggle" aria-expanded="false" aria-controls="chatPanel">
+        Agent chat
+      </button>
       <div id="pages"></div>
       <div class="bottom">
         <small>Preferences</small>
@@ -24,6 +28,33 @@
       </div>
     </nav>
     <main id="workspace"><p>Opening your library…</p></main>
+    <section id="chatPanel" aria-label="Agent chat" hidden>
+      <div class="chatHeader">
+        <h3>Agent chat</h3>
+        <button id="newChat">Clear</button
+        ><button id="hideChat" aria-label="Close chat">×</button>
+      </div>
+      <select aria-label="Chat agent" id="chatBackend">
+        <option value="local">Local commands</option>
+      </select>
+      <p class="hint" id="chatHint"></p>
+      <div id="chatLog" role="log" aria-live="polite"></div>
+      <div id="taskReview"></div>
+      <form id="compose">
+        <textarea
+          id="message"
+          rows="3"
+          maxlength="2000"
+          aria-label="Message"
+          placeholder="What would you like to do?"
+          required
+        ></textarea>
+        <div class="chatHeader">
+          <button type="button" id="commands">Examples</button
+          ><button class="primary" id="sendChat">Send</button>
+        </div>
+      </form>
+    </section>
     <div id="notice" role="status" hidden></div>
   </body>
 </html>

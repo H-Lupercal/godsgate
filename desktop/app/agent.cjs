@@ -84,7 +84,7 @@ function rpc(msg, dir) {
         ? params.protocolVersion
         : "2025-06-18",
       capabilities: { tools: {} },
-      serverInfo: { name: "fieldkit", version: "0.2.0" },
+      serverInfo: { name: "fieldkit", version: "0.3.0" },
     });
   if (method === "ping") return ok({});
   if (!fs.existsSync(path.join(dir, "enabled")))

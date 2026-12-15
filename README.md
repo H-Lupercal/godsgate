@@ -33,6 +33,17 @@ Opening an external link launches a browser, not an inference job. No files, API
 * **Optional local model:** Start Ollama with a downloaded model. In **Connections**, select its loopback port (11434 to 11437), choose **Find models**, then select a model. Use **Ollama** to suggest catalog entries in plain language. The task and catalog names go to the configured local service. Use a trusted local-only deployment. No model weights are bundled.
 * **History:** up to 75 tool names and timestamps are stored in your local profile, not inputs or results. Clear or disable history at any time. Favorites and settings stay on this device.
 
+## Agent chat
+
+Open **Agent chat** in the sidebar. Local commands need no model. For AI, install a current trusted [Codex CLI](https://developers.openai.com/codex/cli/) or [Claude Code](https://code.claude.com/docs/en/setup), sign in outside Fieldkit (`codex login` or `claude auth login`), then restart the app. Choose the CLI in the dropdown. Detection means installed, not authenticated. Use native executables on PATH or a supported npm installation. Older CLIs can reject the restricted flags. No command-shell fallbacks.
+
+Try “Look up Dudleya in GBIF and favorite GBIF.” Review the listed actions and destinations. **Approve & run** executes in order and stops on error without undoing completed steps. **Discard** runs nothing. Results appear locally, not in the next model prompt. **Clear** resets chat, not provider records, tool history or exported files. Switching agents starts a fresh chat.
+
+- Local examples: `/provider Biohub`, `/search microscopy`, `/favorite GBIF`, `/run GBIF | Dudleya`, `/demo Specimen palette`, `/export last`. Slash commands never call the agent. Online actions still contact their provider after approval.
+- Chat can navigate sections, visit tools, open listed websites, manage favorites, toggle history recording, run text connectors, start illustrated demos, select an installed Ollama model by port and name, and request a save dialog. Photos, sample selection, file destinations, key entry, history deletion and MCP approval stay manual. The external MCP bridge is independent of chat.
+- AI sends the message, up to four prior turns including proposals, and public catalog metadata through the chosen CLI. Provider retention, fees and account rules apply. Fieldkit does not save a chat transcript or include photos, API results, credentials or tool history in prompts. Do not paste confidential data. Saved-key matching and common credential patterns are safeguards, not a guarantee of detection. Fieldkit uses its own keys only for the intended connectors.
+- The CLI runs in a fresh directory with a limited environment and restricted flags. Fieldkit validates structured replies, not executable code. Use trusted CLIs only: they still run as your OS user, may use their own login storage and managed policies, and are not isolated by a VM.
+
 ## Optional AI agent setup
 
 1. Choose **Agent setup → Enable agent setup**. Copy the generated MCP server entry into a trusted client's stdio configuration. Merge it with existing servers rather than replacing the file. The entry uses the current executable path; recopy it if the app moves. The graphical desktop session needs to be available.

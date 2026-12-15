@@ -50,6 +50,19 @@ module.exports = async (win) => {
  click('[data-section=history]');await wait(()=>document.querySelector('#record'));
  click('[data-section=library]');await wait(()=>document.querySelector('.pick'));
  await window.fieldkit('enable',false);
+ click('#chatToggle');await wait(()=>!document.querySelector('#chatPanel').hidden);
+ const send=async text=>{document.querySelector('#message').value=text;click('#sendChat');await wait(()=>document.querySelector('#approveTask'))};
+ await send('/favorite ESM3');
+ if((await window.fieldkit('state')).prefs.favorites.includes('ESM3'))throw Error('Premature approval');
+ click('#approveTask');await wait(()=>!document.querySelector('#sendChat').disabled);
+ if(!(await window.fieldkit('state')).prefs.favorites.includes('ESM3'))throw Error('Missing favorite');
+ await send('/provider Biohub');click('#approveTask');await wait(()=>document.querySelector('#allProviders'));
+ await send('/demo Specimen palette');click('#approveTask');await wait(()=>document.querySelector('#export'));
+ await send('/unfavorite ESM3');click('#discardTask');
+ if(!(await window.fieldkit('state')).prefs.favorites.includes('ESM3'))throw Error('Discard changed state');
+ await window.fieldkit('key','OpenAlex','test-only');
+ try{await window.fieldkit('chat','local','/search test-only');throw Error('Secret accepted')}catch(e){if(!e.message.includes('Possible secret'))throw e;}
+ await window.fieldkit('key','OpenAlex','');click('#hideChat');
  if(document.documentElement.scrollWidth>innerWidth)throw Error('Layout overflow');
  })()`);
 };

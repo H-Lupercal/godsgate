@@ -50,7 +50,7 @@ async function request(url, opt = {}, fetcher = fetch) {
   const res = await fetcher(url, {
     ...opt,
     headers: {
-      "User-Agent": "Fieldkit/0.2.0 (https://github.com/H-Lupercal/godsgate)",
+      "User-Agent": "Fieldkit/0.3.0 (https://github.com/H-Lupercal/godsgate)",
       Accept: "application/json",
       ...opt.headers,
     },

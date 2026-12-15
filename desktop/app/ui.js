@@ -268,13 +268,16 @@ async function submit(n, q) {
   try {
     const value = await api("run", n, q);
     if (out.isConnected && b.isConnected) display(n, value);
+    return value;
   } catch (e) {
     if (b.isConnected) out.textContent = e.message;
   } finally {
     b.disabled = false;
   }
 }
+let lastResult;
 function display(n, data) {
+  lastResult = { tool: n, results: data };
   const out = $("#result"),
     rows = Array.isArray(data) ? data : [data];
   out.innerHTML =
