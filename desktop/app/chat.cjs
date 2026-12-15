@@ -1,4 +1,4 @@
-const { catalog, actions, ports } = require("./core.cjs");
+const { catalog, actions, validPort } = require("./core.cjs");
 const providers = require("./providers.json");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs"),
@@ -15,7 +15,7 @@ const pages = [
   "agent",
 ];
 const targets = {
-  configure: ports.map(String),
+  configure: null,
   visit: names,
   website: names,
   favorite: names,
@@ -65,6 +65,11 @@ function checkPlan(value) {
     )
       throw Error("Invalid action");
     const [op, target] = a;
+    if (
+      op === "configure" &&
+      (!/^\d{4,5}$/.test(target) || !validPort(Number(target)))
+    )
+      throw Error("Invalid port");
     if (op === "configure" && !/^[\w./:-]{1,128}$/.test(a[2]))
       throw Error("Invalid model");
     if (
@@ -101,7 +106,7 @@ function local(s) {
   });
 }
 function prompt(message, turns) {
-  return `You are Fieldkit, a biology catalog assistant. Answer the latest request or propose up to 8 app actions. No tools or files. Never request secrets. Do not claim execution. Only return JSON {"reply":"brief text","actions":[]}. Actions are arrays of exact strings: ["visit","tool"] opens its card, ["favorite","tool"], ["unfavorite","tool"], ["website","tool"] opens its external site, ["search","keywords"], ["provider","name"], ["page","section"], ["record","on" or "off"], ["export","last"], ["configure","11434","installed Ollama model name"] (ports 11434 to 11437, only if specified), ["demo","Leaf mask" or "Specimen palette"], ["run","tool","input"]. For files, account settings or interactive image work use visit or page, user handles private input. No commands, no other actions. External sites are not runnable. No data from the app unless provided here. Sections: ${pages.join(", ")}. Providers: ${targets.provider.join(", ")}. Run accepts ONLY ${JSON.stringify(targets.run.map((n) => [n, actions[n][1]]))}. Catalog [tool, field, providers]: ${JSON.stringify(catalog.map((t) => [t.name, t.area, t.providers || []]))}. Previous conversation (proposals may not have been approved) and current user message: ${JSON.stringify({ turns, message })}`;
+  return `You are Fieldkit, a biology catalog assistant. Answer the latest request or propose up to 8 app actions. No tools or files. Never request secrets. Do not claim execution. Only return JSON {"reply":"brief text","actions":[]}. Actions are arrays of exact strings: ["visit","tool"] opens its card, ["favorite","tool"], ["unfavorite","tool"], ["website","tool"] opens its external site, ["search","keywords"], ["provider","name"], ["page","section"], ["record","on" or "off"], ["export","last"], ["configure","11434","installed Ollama model name"] (loopback ports 1024 to 65535, only if specified), ["demo","Leaf mask" or "Specimen palette"], ["run","tool","input"]. For files, account settings or interactive image work use visit or page, user handles private input. No commands, no other actions. External sites are not runnable. No data from the app unless provided here. Sections: ${pages.join(", ")}. Providers: ${targets.provider.join(", ")}. Run accepts ONLY ${JSON.stringify(targets.run.map((n) => [n, actions[n][1]]))}. Catalog [tool, field, providers]: ${JSON.stringify(catalog.map((t) => [t.name, t.area, t.providers || []]))}. Previous conversation (proposals may not have been approved) and current user message: ${JSON.stringify({ turns, message })}`;
 }
 function environment(env = process.env) {
   const clean = {};
@@ -178,29 +183,57 @@ function command(id) {
     "-",
   ];
 }
-function resolve(id) {
+function resolve(id, selected) {
   command(id);
   const home = os.homedir(),
     win = process.platform === "win32";
+  const filename = id + (win ? ".exe" : "");
+  function executable(bin) {
+    try {
+      fs.accessSync(bin, fs.constants.X_OK);
+      return fs.statSync(bin).isFile();
+    } catch {
+      return false;
+    }
+  }
+  if (selected !== undefined) {
+    if (
+      typeof selected !== "string" ||
+      !path.isAbsolute(selected) ||
+      path.basename(selected).toLowerCase() !== filename ||
+      !executable(selected)
+    )
+      return null;
+    return { bin: selected, dir: path.dirname(selected), prefix: [] };
+  }
   const dirs = [
-    path.join(home, ".local", "bin"),
     ...(process.env.PATH || "").split(path.delimiter),
+    path.join(home, ".local", "bin"),
+    ...(win && process.env.APPDATA
+      ? [path.join(process.env.APPDATA, "npm")]
+      : []),
+    ...(process.env.NVM_BIN ? [process.env.NVM_BIN] : []),
     "/usr/local/bin",
     "/opt/homebrew/bin",
   ];
-  const nvm = path.join(home, ".nvm", "versions", "node");
+  const nvm = path.join(
+    process.env.NVM_DIR || path.join(home, ".nvm"),
+    "versions",
+    "node",
+  );
   if (!win && fs.existsSync(nvm))
-    for (const ver of fs
-      .readdirSync(nvm)
-      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true })))
-      dirs.push(path.join(nvm, ver, "bin"));
+    try {
+      for (const ver of fs
+        .readdirSync(nvm)
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true })))
+        dirs.push(path.join(nvm, ver, "bin"));
+    } catch {
+      /* Optional installation directory not readable. */
+    }
   for (const dir of dirs) {
     if (!path.isAbsolute(dir)) continue;
-    const bin = path.join(dir, id + (win ? ".exe" : ""));
-    try {
-      fs.accessSync(bin, fs.constants.X_OK);
-      if (fs.statSync(bin).isFile()) return { bin, dir, prefix: [] };
-    } catch {}
+    const bin = path.join(dir, filename);
+    if (executable(bin)) return { bin, dir, prefix: [] };
     if (win) {
       const js = path.join(
         dir,
@@ -221,11 +254,11 @@ function resolve(id) {
   }
   return null;
 }
-function available() {
-  return ["claude", "codex"].filter((id) => resolve(id));
+function available(paths = {}) {
+  return ["claude", "codex"].filter((id) => resolve(id, paths[id]));
 }
-async function ask(id, text, signal) {
-  const exe = resolve(id);
+async function ask(id, text, signal, selected) {
+  const exe = resolve(id, selected);
   if (!exe) throw Error("CLI unavailable");
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "fieldkit-chat-"));
   try {
@@ -304,6 +337,7 @@ async function ask(id, text, signal) {
 module.exports = {
   ask,
   available,
+  resolve,
   checkPlan,
   local,
   parse,

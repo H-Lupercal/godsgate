@@ -562,6 +562,14 @@ svg {
   background: var(--pale);
   border: 0;
 }
+.cliRow {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+#port {
+  width: 110px;
+  margin-left: 8px;
+}
 #chatToggle[aria-expanded="true"] {
   background: #295447;
 }

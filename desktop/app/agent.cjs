@@ -1,6 +1,6 @@
 const fs = require("node:fs"),
   path = require("node:path");
-const { catalog, actions, ports } = require("./core.cjs");
+const { catalog, actions, validPort } = require("./core.cjs");
 const allowed = new Set(catalog.map((t) => t.name));
 const tools = [
   {
@@ -31,7 +31,7 @@ const tools = [
       type: "object",
       properties: {
         favorites: { type: "array", items: { type: "string" }, maxItems: 20 },
-        port: { type: "integer", enum: ports },
+        port: { type: "integer", minimum: 1024, maximum: 65535 },
         model: { type: "string", maxLength: 128 },
       },
       required: ["favorites"],
@@ -48,7 +48,7 @@ function validate(plan) {
     !Array.isArray(plan.favorites) ||
     plan.favorites.length > 20 ||
     plan.favorites.some((n) => !allowed.has(n)) ||
-    ("port" in plan && !ports.includes(plan.port)) ||
+    ("port" in plan && !validPort(plan.port)) ||
     ("model" in plan &&
       (!plan.port ||
         typeof plan.model !== "string" ||
@@ -84,7 +84,7 @@ function rpc(msg, dir) {
         ? params.protocolVersion
         : "2025-06-18",
       capabilities: { tools: {} },
-      serverInfo: { name: "fieldkit", version: "0.3.0" },
+      serverInfo: { name: "fieldkit", version: "0.3.1" },
     });
   if (method === "ping") return ok({});
   if (!fs.existsSync(path.join(dir, "enabled")))

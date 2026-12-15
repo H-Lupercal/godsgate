@@ -10,7 +10,7 @@ module.exports = async (win) => {
  const image=document.querySelector('#photo'),rect=image.getBoundingClientRect();
  for(const x of [0.15,0.65])image.dispatchEvent(new MouseEvent('click',{clientX:rect.left+x*rect.width,clientY:rect.top+rect.height*0.57}));
  click('#classify');await wait(()=>document.querySelector('#export'));click('#resetImage');
- const search=document.querySelector('#search');search.value='Dudleya';search.dispatchEvent(new Event('input'));search.value='GBIF';search.dispatchEvent(new Event('input'));
+ const search=document.querySelector('#search');search.value='Quercus robur';search.dispatchEvent(new Event('input'));search.value='GBIF';search.dispatchEvent(new Event('input'));
  await wait(()=>document.querySelectorAll('.row').length===1);
  click('.star');await wait(()=>document.querySelector('.star[aria-pressed=true]'));
  click('.pick');await wait(()=>document.querySelector('#query'));
@@ -26,13 +26,18 @@ module.exports = async (win) => {
  })()`);
   const { app } = require("electron");
   const { rpc } = require("./agent.cjs");
+  const config = await exec(
+    `window.fieldkit('state').then(s=>JSON.parse(s.config).mcpServers.fieldkit)`,
+  );
+  if (config.command !== process.execPath)
+    throw Error("MCP must use the current installation");
   const reply = rpc(
     {
       id: 4,
       method: "tools/call",
       params: {
         name: "prepare_setup",
-        arguments: { favorites: ["Leaf mask"], port: 11437 },
+        arguments: { favorites: ["Leaf mask"], port: 23456 },
       },
     },
     app.getPath("userData"),
@@ -44,8 +49,10 @@ module.exports = async (win) => {
  click('#refresh');await wait(()=>document.querySelector('#apply'));
  if((await window.fieldkit('state')).prefs.port!==11434)throw Error('Unapproved change');
  click('#apply');await wait(()=>!document.querySelector('#apply'));
- const prefs=(await window.fieldkit('state')).prefs;if(!prefs.favorites.includes('Leaf mask')||prefs.port!==11437)throw Error('Agent approval failed');
+ const prefs=(await window.fieldkit('state')).prefs;if(!prefs.favorites.includes('Leaf mask')||prefs.port!==23456)throw Error('Agent approval failed');
  click('[data-section=connections]');await wait(()=>document.querySelector('input[type=password]'));
+ await wait(()=>document.querySelectorAll('.cliRow').length===2);
+ const port=document.querySelector('#port');if(port.value!=='23456'||!port.checkValidity())throw Error('Custom port not restored');
  await window.fieldkit('key','OpenAlex','test-only');const vault=await window.fieldkit('state');if(!vault.saved.includes('OpenAlex')||JSON.stringify(vault).includes('test-only'))throw Error('Session storage failure');await window.fieldkit('key','OpenAlex','');
  click('[data-section=history]');await wait(()=>document.querySelector('#record'));
  click('[data-section=library]');await wait(()=>document.querySelector('.pick'));

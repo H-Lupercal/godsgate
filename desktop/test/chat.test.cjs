@@ -73,7 +73,7 @@ test("local actions use canonical names and strict structured replies", () => {
   assert.throws(() => parse('{"reply":"OK","actions":[["key","OpenAlex"]]}'));
 });
 test("only permitted local model ports and valid names can be configured", () => {
-  assert.throws(() => plan(["configure", "2048", "other"]));
+  assert.throws(() => plan(["configure", "1023", "other"]));
   assert.throws(() => plan(["configure", "11434", "abc;other"]));
   assert.equal(plan(["configure", "11434", "qwen3.5:4b"]).actions.length, 1);
 });

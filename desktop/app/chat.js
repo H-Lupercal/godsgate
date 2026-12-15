@@ -36,7 +36,7 @@
     for (const s of local
       ? [
           "/provider Biohub",
-          "/run GBIF | Dudleya",
+          "/run GBIF | Quercus robur",
           "/favorite GBIF",
           "/demo Specimen palette",
           "/search microscopy",
@@ -45,7 +45,7 @@
         ]
       : [
           "Find tools for plant photography and favorite the best two.",
-          "Look up Dudleya in GBIF.",
+          "Look up Quercus robur in GBIF.",
           "Open Biohub and show me CELLxGENE Census.",
         ]) {
       const b = document.createElement("button");
@@ -82,7 +82,9 @@
   };
   $("#commands").onclick = examples;
   reset();
-  api("chatAgents").then((ids) => {
+  function updateAgents(ids) {
+    const previous = backend.value;
+    backend.options.length = 1;
     for (const [id, label] of [
       ["codex", "Codex"],
       ["claude", "Claude Code"],
@@ -94,11 +96,18 @@
       o.disabled = !ids.includes(id);
       backend.add(o);
     }
-    if (ids.length === 0)
-      note(
-        "Install Claude Code or Codex, sign in using its CLI and restart Fieldkit.",
-      );
-  });
+    if (ids.includes(previous)) backend.value = previous;
+    else if (previous !== "local") reset();
+    $("#manageAgents").textContent = ids.length
+      ? "Manage agents"
+      : "Connect Codex or Claude Code";
+  }
+  $("#manageAgents").onclick = () => {
+    toggle(false);
+    show("connections");
+  };
+  window.addEventListener("cliRefresh", (e) => updateAgents(e.detail));
+  api("chatAgents").then(updateAgents);
   function describe([op, n, arg]) {
     if (op === "configure") return `Use Ollama model ${arg} at 127.0.0.1:${n}`;
     if (op === "website")

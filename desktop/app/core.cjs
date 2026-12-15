@@ -22,13 +22,13 @@ for (const [name, use] of [
 const actions = {
   "Leaf mask": ["Offline", "Leaf photo", ""],
   "Specimen palette": ["Offline", "Specimen photo", ""],
-  GBIF: ["api.gbif.org", "Scientific name", "Dudleya"],
-  "iNaturalist API": ["api.inaturalist.org", "Taxon name", "Dudleya"],
+  GBIF: ["api.gbif.org", "Scientific name", "Quercus robur"],
+  "iNaturalist API": ["api.inaturalist.org", "Taxon name", "Quercus robur"],
   UniProt: ["rest.uniprot.org", "Protein accession", "P69905"],
   "AlphaFold DB": ["alphafold.ebi.ac.uk", "Protein accession", "P69905"],
   "RCSB Data API": ["data.rcsb.org", "PDB identifier", "4HHB"],
   Crossref: ["api.crossref.org", "DOI", "10.1038/s41586-021-03819-2"],
-  OpenAlex: ["api.openalex.org", "Paper search", "Dudleya"],
+  OpenAlex: ["api.openalex.org", "Paper search", "Quercus robur"],
   "Pl@ntNet API": ["my-api.plantnet.org", "Plant photo", ""],
   Ollama: [
     "Loopback",
@@ -45,12 +45,12 @@ const descriptions = {
 for (const t of catalog)
   if (Object.hasOwn(descriptions, t.name)) t.use = descriptions[t.name];
 const keys = ["Pl@ntNet API", "OpenAlex"];
-const ports = [11434, 11435, 11436, 11437];
+const validPort = (p) => Number.isInteger(p) && p >= 1024 && p <= 65535;
 async function request(url, opt = {}, fetcher = fetch) {
   const res = await fetcher(url, {
     ...opt,
     headers: {
-      "User-Agent": "Fieldkit/0.3.0 (https://github.com/H-Lupercal/godsgate)",
+      "User-Agent": "Fieldkit/0.3.1 (https://github.com/H-Lupercal/godsgate)",
       Accept: "application/json",
       ...opt.headers,
     },
@@ -73,7 +73,7 @@ async function request(url, opt = {}, fetcher = fetch) {
   return JSON.parse(Buffer.concat(parts).toString());
 }
 function local(port) {
-  if (!ports.includes(port)) throw Error("Unknown local port");
+  if (!validPort(port)) throw Error("Unknown local port");
   return `http://127.0.0.1:${port}/api/`;
 }
 async function models(port) {
@@ -240,4 +240,4 @@ async function run(name, input, ctx = {}, fetcher = fetch) {
       }));
   }
 }
-module.exports = { catalog, actions, keys, ports, models, run };
+module.exports = { catalog, actions, keys, validPort, models, run };

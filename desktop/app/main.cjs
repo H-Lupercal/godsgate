@@ -11,7 +11,14 @@ const {
 const fs = require("node:fs"),
   path = require("node:path"),
   os = require("node:os");
-const { catalog, actions, ports, models, keys, run } = require("./core.cjs");
+const {
+  catalog,
+  actions,
+  validPort,
+  models,
+  keys,
+  run,
+} = require("./core.cjs");
 const { validate, read, write, serve } = require("./agent.cjs");
 const smoke = process.argv.includes("--fieldkit-smoke");
 if (smoke) app.commandLine.appendSwitch("password-store", "basic");
@@ -76,7 +83,6 @@ function snapshot() {
     catalog,
     providers: require("./providers.json"),
     actions,
-    ports,
     keys,
     secure,
     version: app.getVersion(),
@@ -111,11 +117,45 @@ function clearChat() {
   conversation = [];
 }
 app.on("before-quit", clearChat);
+const cliPaths = () => read(dir, "cli-paths.json", {});
+function cliStatus() {
+  const paths = cliPaths();
+  return ["codex", "claude"].map((id) => {
+    const exe = chat.resolve(id, paths[id]);
+    return {
+      id,
+      manual: Object.hasOwn(paths, id),
+      available: !!exe,
+      path: paths[id] || exe?.prefix[0] || exe?.bin || "",
+    };
+  });
+}
 async function handle(win, op, a, b) {
   const prefs = settings();
   switch (op) {
     case "chatAgents":
-      return chat.available();
+      return chat.available(cliPaths());
+    case "cliStatus":
+      return cliStatus();
+    case "selectCli": {
+      if (!["codex", "claude"].includes(a) || activeRequest) throw Error();
+      const paths = cliPaths();
+      if (b === "auto") delete paths[a];
+      else if (b === "choose") {
+        const filename = a + (process.platform === "win32" ? ".exe" : "");
+        const pick = await dialog.showOpenDialog(win, {
+          title: "Select trusted " + filename + " executable",
+          properties: ["openFile", "showHiddenFiles", "noResolveAliases"],
+        });
+        if (pick.canceled) return false;
+        if (!chat.resolve(a, pick.filePaths[0]))
+          throw Error("Select a trusted executable named " + filename);
+        paths[a] = pick.filePaths[0];
+      } else throw Error();
+      write(dir, "cli-paths.json", paths);
+      clearChat();
+      return true;
+    }
     case "clearChat":
       clearChat();
       return;
@@ -142,6 +182,7 @@ async function handle(win, op, a, b) {
           a,
           chat.prompt(text, conversation),
           request.signal,
+          cliPaths()[a],
         );
         if (request.signal.aborted) throw Error();
         chat.guard(JSON.stringify(plan), [
@@ -204,7 +245,7 @@ async function handle(win, op, a, b) {
     case "models":
       return models(a);
     case "configure":
-      if (!ports.includes(a) || typeof b !== "string" || b.length > 180)
+      if (!validPort(a) || typeof b !== "string" || b.length > 180)
         throw Error();
       prefs.port = a;
       prefs.model = b;
@@ -300,7 +341,7 @@ async function launch() {
       return { value: await handle(win, op, ...args) };
     } catch (err) {
       const msg =
-        /^(Possible secret|Claude Code needs sign-in|Choose an installed agent|Provider returned HTTP|Enter 1 to 300|Check accession|Check PDB ID|Check DOI|Add a key|Plan changed|Choose a downloaded|Result too large)/.test(
+        /^(Select a trusted executable|Possible secret|Claude Code needs sign-in|Choose an installed agent|Provider returned HTTP|Enter 1 to 300|Check accession|Check PDB ID|Check DOI|Add a key|Plan changed|Choose a downloaded|Result too large)/.test(
           err.message,
         )
           ? err.message

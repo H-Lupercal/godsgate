@@ -437,7 +437,7 @@ async function imageTool(n, demo = false) {
 function connections() {
   const p = state.prefs;
   $("#body").innerHTML =
-    `<p>Only connect what you use. No Fieldkit account is required.</p><div class="box"><h3>Ollama · Local tool finder</h3><p>Choose a local model to suggest tools by task. Discovery only checks the selected loopback port. No downloads.</p><div class="controls"><label>Port<select id="port">${state.ports.map((n) => `<option ${p.port === n ? "selected" : ""}>${n}</option>`).join("")}</select></label><button id="detect">Find models</button><button class="quiet" id="ollama">Get Ollama ↗</button></div><div id="models" class="controls"></div><p class="hint">${p.model ? "Configured: " + esc(p.model) + " on " + p.port : "No model selected"}</p></div>
+    `<p>Only connect what you use. No Fieldkit account is required.</p><div class="box"><h3>Chat agents</h3><p>Use your own CLI installation. Sign in through the CLI, not here. Only choose executables you trust.</p><div id="agents"></div><button id="rescan">Rescan</button></div><div class="box"><h3>Ollama · Local tool finder</h3><p>Choose a local model to suggest tools by task. Discovery only checks the selected loopback port. No downloads.</p><div class="controls"><label>Port<input type="number" id="port" min="1024" max="65535" required value="${Number(p.port)}"></label><button id="detect">Find models</button><button class="quiet" id="ollama">Get Ollama ↗</button></div><div id="models" class="controls"></div><p class="hint">${p.model ? "Configured: " + esc(p.model) + " on " + p.port : "No model selected"}</p></div>
  <div class="box"><h3>API keys</h3><p>${state.secure ? "Keys are encrypted locally with OS-backed storage." : "OS key storage is unavailable. Keys are kept in memory until you quit."} Saving does not validate a key. Try a request to check access. Never paste an account password.</p></div>` +
     state.keys
       .map(
@@ -445,9 +445,35 @@ function connections() {
           `<div class="box"><div class="line"><h3>${esc(n)}</h3><span class="stamp">${state.saved.includes(n) ? "Key set" : state.stored.includes(n) ? "Locked" : "Not connected"}</span></div><p>${i ? "Search scholarly works by topic." : "Identify a plant from a photograph."} Check provider pricing and quotas.</p><label for="key${i}">${esc(n)} API key</label><div class="controls"><input id="key${i}" type="password" autocomplete="off" maxlength="1024"><button class="primary" id="save${i}">Save key</button><button id="remove${i}">Remove</button></div><div class="controls"><button class="quiet" id="account${i}">Provider account ↗</button><button id="try${i}">Open tool</button></div></div>`,
       )
       .join("");
+  const agents = $("#agents");
+  async function scan() {
+    const entries = await api("cliStatus");
+    if (!agents.isConnected) return;
+    agents.innerHTML = entries
+      .map(
+        ({ id, manual, available, path }) =>
+          `<div class="cliRow"><strong>${id === "codex" ? "Codex" : "Claude Code"}</strong> · ${available ? (manual ? "Selected" : "Detected") : "Not found"}<p class="hint">${esc(path || "Choose a local executable or install the CLI and rescan.")}</p><div class="controls"><button data-cli="${id}" data-mode="choose">Choose executable</button>${manual ? `<button data-cli="${id}" data-mode="auto">Use automatic detection</button>` : ""}</div></div>`,
+      )
+      .join("");
+    agents.querySelectorAll("button").forEach(
+      (b) =>
+        (b.onclick = async () => {
+          if (await api("selectCli", b.dataset.cli, b.dataset.mode))
+            await scan();
+        }),
+    );
+    window.dispatchEvent(
+      new CustomEvent("cliRefresh", {
+        detail: entries.filter((t) => t.available).map((t) => t.id),
+      }),
+    );
+  }
+  $("#rescan").onclick = scan;
+  scan();
   $("#ollama").onclick = () => api("external", "Ollama");
-  $("#port").onchange = () => $("#models").replaceChildren();
+  $("#port").oninput = () => $("#models").replaceChildren();
   $("#detect").onclick = async () => {
+    if (!$("#port").reportValidity()) return;
     const port = Number($("#port").value),
       el = $("#models");
     el.textContent = "Looking for models…";
