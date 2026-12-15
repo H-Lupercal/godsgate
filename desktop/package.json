@@ -1,11 +1,14 @@
 {
   "name": "fieldkit-biology",
   "productName": "Fieldkit",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Local biology toolbox and field guide",
   "main": "app/main.cjs",
   "private": true,
   "scripts": {
+    "prestart": "node vendor.mjs",
+    "prepack": "node vendor.mjs",
+    "pretest": "node vendor.mjs",
     "start": "electron .",
     "test": "node --test test/*.test.cjs",
     "pack": "node pack.mjs"
@@ -13,6 +16,13 @@
   "devDependencies": {
     "@electron/packager": "20.3.1",
     "electron": "45.7.0",
-    "prettier": "3.10.3"
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.4",
+    "h5wasm": "^0.11.1",
+    "papaparse": "^5.7.2",
+    "pdfjs-dist": "^6.5.438",
+    "prettier": "3.10.3",
+    "read-excel-file": "^9.3.28",
+    "utif": "^3.1.0"
   }
 }

@@ -1,0 +1,44 @@
+.fk-extensions .ext-panel {
+  max-width: 860px;
+  overflow-wrap: anywhere;
+  margin: 0 auto;
+}
+.fk-extensions .controls {
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.fk-extensions textarea,
+.fk-extensions pre {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fafbf6;
+  color: #17392f;
+  font: 14px/1.5 monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  resize: vertical;
+}
+.fk-extensions summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.fk-extensions details {
+  margin: 12px 0;
+}
+.fk-extensions .ext-item {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.fk-extensions .ext-error {
+  color: var(--rust);
+}
+.fk-extensions .box {
+  margin-bottom: 16px;
+}
+.fk-extensions h3 {
+  margin: 0 0 6px;
+}

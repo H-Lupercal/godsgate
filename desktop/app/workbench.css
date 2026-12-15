@@ -1,0 +1,123 @@
+nav {
+  padding: 16px 12px;
+  scrollbar-width: thin;
+}
+.brand {
+  padding-bottom: 8px;
+}
+nav button {
+  padding: 6px 10px;
+  margin: 1px 0;
+  font-size: 14px;
+}
+nav small {
+  margin: 10px 10px 4px;
+}
+.bottom p {
+  margin: 8px 10px;
+}
+.fk-head {
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 0;
+}
+.fk-head select {
+  max-width: min(300px, 100%);
+}
+.fk-head h1 {
+  font-size: 34px;
+}
+.fk-page,
+.fk-loading {
+  padding: 24px 30px 56px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fk-page pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.fk-page summary {
+  cursor: pointer;
+  padding: 8px 0;
+}
+.fk-page .controls {
+  flex-wrap: wrap;
+}
+.fk-projects.dragging {
+  outline: 3px dashed var(--green);
+  outline-offset: -10px;
+  background: var(--pale);
+}
+.fk-strip,
+.fk-file {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.fk-strip {
+  background: #e7eddf;
+  padding: 24px;
+  border-radius: 15px;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+.fk-strip h2 {
+  margin: 6px 0;
+}
+.fk-file {
+  border-bottom: 1px solid var(--line);
+  padding: 16px 12px;
+}
+.fk-file[hidden] {
+  display: none;
+}
+.fk-current {
+  background: #eff3e9;
+}
+.fk-file p {
+  font-size: 12px;
+  margin: 4px 0;
+}
+.fk-file div:first-of-type {
+  flex: 1;
+  min-width: 140px;
+}
+.fk-file button {
+  padding: 6px 10px;
+  font-size: 14px;
+}
+#fileShelf {
+  margin: 12px 0 24px;
+}
+#attachment {
+  max-height: 120px;
+  overflow: auto;
+  font-size: 13px;
+}
+#attachment pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.fk-page textarea {
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+}
+.fk-page button:disabled {
+  cursor: not-allowed;
+}
+@media (max-width: 1000px) {
+  .fk-page {
+    padding: 16px;
+  }
+  .fk-head {
+    padding: 15px;
+  }
+  nav button {
+    font-size: 13px;
+    padding: 6px 8px;
+  }
+}

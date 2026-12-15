@@ -69,11 +69,13 @@ async function show(id, select, organization) {
         .map((t) => t.area),
     ),
   ];
+  const extraNav = Workbench.nav(id);
   const links = Object.keys(pages).map(
     (key, i) =>
       `<button data-section="${key}" class="${key === section ? "active" : ""}">${icon([0, 1, 2, 3, 13, 4, 5][i])}${pages[key]}</button>`,
   );
-  $("#pages").innerHTML = links.slice(0, 5).join("");
+  $("#pages").innerHTML =
+    extraNav + `<small>Catalog</small>` + links.slice(0, 5).join("");
   $("#settings").innerHTML = links.slice(5).join("");
   $("#version").textContent = `Fieldkit ${state.version}  ·  Local library`;
   document
@@ -81,6 +83,8 @@ async function show(id, select, organization) {
     .forEach((b) => (b.onclick = () => show(b.dataset.section)));
   const main = $("main");
   main.scrollTop = 0;
+  if (Object.hasOwn(Workbench.pages, id))
+    return Workbench.mount(main, id, select);
   if (id === "providers" && !provider) {
     main.innerHTML = `<div class="page"><h1>Providers</h1><p>Browse tools by organization or hosting platform. External resources open in your browser.</p><div class="providerGrid">${Object.entries(
       state.providers,
@@ -298,7 +302,11 @@ function display(n, data) {
               "</dl>",
           )
           .join("")) +
-    '<button id="export">Save JSON</button>';
+    '<button id="export">Save JSON</button> <button id="addResult">Add to project</button>';
+  $("#addResult").onclick = async () => {
+    await Workbench.store({ tool: n, results: data });
+    toast("Added to current project");
+  };
   $("#export").onclick = async () => {
     if (await api("export", JSON.stringify({ tool: n, results: data })))
       toast("Saved results");

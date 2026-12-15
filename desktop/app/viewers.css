@@ -1,0 +1,104 @@
+.fk-viewers select {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 240px;
+  text-overflow: ellipsis;
+}
+.fk-viewers .v-scroll,
+.fk-viewers pre,
+.fk-viewers ol {
+  max-height: 60vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: white;
+  overscroll-behavior: contain;
+}
+.fk-viewers pre {
+  font: 13px/1.6 monospace;
+  padding: 14px;
+  white-space: pre;
+  tab-size: 4;
+  overflow-wrap: normal;
+}
+.fk-viewers ol {
+  max-height: 180px;
+  padding-block: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.fk-viewers table {
+  border-spacing: 0;
+  min-width: 100%;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.fk-viewers th {
+  position: sticky;
+  top: 0;
+  background: var(--pale);
+  text-align: left;
+  z-index: 1;
+}
+.fk-viewers th button {
+  border: none;
+  background: transparent;
+  font-weight: 600;
+  white-space: nowrap;
+  max-width: 330px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  text-align: left;
+  width: 100%;
+}
+.fk-viewers th button:hover {
+  background: #d2e0ce;
+}
+.fk-viewers th button::after {
+  content: " ↕";
+  color: var(--mute);
+}
+.fk-viewers th[aria-sort="ascending"] button::after {
+  content: " ↑";
+  color: var(--rust);
+}
+.fk-viewers th[aria-sort="descending"] button::after {
+  content: " ↓";
+  color: var(--rust);
+}
+.fk-viewers td {
+  padding: 7px 12px;
+  max-width: 340px;
+  overflow-wrap: normal;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+.fk-viewers tr:nth-child(even) {
+  background: var(--paper);
+}
+.fk-viewers tr:hover {
+  background: #f0f5ed;
+}
+.fk-viewers canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 14px auto;
+  box-shadow: 0 0 0 1px var(--line);
+  background: white;
+}
+.fk-viewers .v-mark {
+  cursor: crosshair;
+  width: 100%;
+  image-rendering: auto;
+}
+.fk-viewers .v-scroll svg {
+  display: block;
+  max-width: none;
+}
+.fk-viewers button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

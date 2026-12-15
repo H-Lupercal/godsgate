@@ -1,0 +1,40 @@
+.fk-models .model-panel {
+  max-width: 1080px;
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+.fk-models .model-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+.fk-models .model-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 18px;
+  min-width: 0;
+}
+.fk-models .model-card :is(textarea, select) {
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  resize: vertical;
+}
+.fk-models .model-result {
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+.fk-models progress {
+  accent-color: var(--green);
+  width: min(100%, 340px);
+  margin-right: 12px;
+}
+.fk-models [hidden] {
+  display: none;
+}

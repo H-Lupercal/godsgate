@@ -27,3 +27,5 @@ godsgate-hermes-run-archive.txt
 !/bioagent/
 /configs
 !/configs/
+/legacy-godsgate/
+/desktop/app/vendor/

@@ -1,0 +1,80 @@
+.fk-discover .discovery {
+  overflow-wrap: anywhere;
+  max-width: 1100px;
+  margin: auto;
+}
+.fk-discover .discovery input[type="search"] {
+  flex: 1 1 220px;
+}
+.fk-discover .examples button {
+  font-size: 13px;
+  padding: 5px 10px;
+  border-radius: 20px;
+  background: var(--pale);
+  border-color: transparent;
+}
+.fk-discover .examples button:hover {
+  border-color: var(--green);
+}
+.fk-discover details {
+  font-size: 14px;
+  max-width: 76ch;
+}
+.fk-discover summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--green);
+}
+.fk-discover .suggested-tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.fk-discover article {
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  background: #fffefa;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.fk-discover article h3 {
+  margin: 0 0 6px;
+  color: var(--green);
+}
+.fk-discover article .controls {
+  margin: auto 0 0;
+  padding-top: 12px;
+}
+.fk-discover article button {
+  padding: 6px 10px;
+  font-size: 14px;
+}
+.fk-discover article .hint {
+  margin: 6px 0 0;
+}
+.fk-discover .comparison {
+  overflow-x: auto;
+}
+.fk-discover table {
+  border-collapse: collapse;
+  font-size: 14px;
+  width: 100%;
+  text-align: left;
+}
+.fk-discover caption {
+  font-weight: 600;
+  text-align: left;
+  padding: 16px 0 8px;
+}
+.fk-discover td,
+.fk-discover th {
+  border: 1px solid var(--line);
+  padding: 8px;
+  vertical-align: top;
+  min-width: 145px;
+}
+.fk-discover th {
+  background: var(--pale);
+}

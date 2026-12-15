@@ -1,0 +1,191 @@
+.fk-charts .chart-studio {
+  container-type: inline-size;
+  font-size: 14px;
+}
+.fk-charts :is(.chart-source, .chart-types, .chart-tools, .chart-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 9px;
+}
+.fk-charts :is(.chart-actions, .chart-tools, .chart-source) label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+.fk-charts .chart-source label {
+  max-width: 520px;
+  flex-basis: 250px;
+}
+.fk-charts .chart-source small {
+  margin-left: auto;
+  align-self: center;
+  color: var(--green);
+}
+.fk-charts label {
+  color: var(--mute);
+  font-size: 13px;
+  font-weight: 600;
+  min-width: 0;
+}
+.fk-charts :is(select, input, button) {
+  padding: 7px 10px;
+  font-size: 14px;
+  line-height: 1.4;
+  min-height: 36px;
+}
+.fk-charts :is(select, input) {
+  flex: 1;
+  color: var(--ink);
+  background: white;
+  font-weight: 400;
+}
+.fk-charts .chart-types {
+  margin: 17px 0;
+  gap: 3px;
+  border-block: 1px solid var(--line);
+  padding-block: 7px;
+}
+.fk-charts .chart-types button {
+  border: 0;
+  background: none;
+  color: var(--mute);
+  font-weight: 550;
+}
+.fk-charts .chart-types button:hover {
+  background: var(--pale);
+}
+.fk-charts .chart-types button[aria-pressed="true"] {
+  background: var(--green);
+  color: white;
+}
+.fk-charts .chart-body {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: 195px minmax(0, 1fr);
+  align-items: start;
+}
+.fk-charts .chart-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.fk-charts .chart-settings > label {
+  display: grid;
+  gap: 3px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.fk-charts .chart-settings small:not(:first-child) {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  margin-top: 6px;
+}
+.fk-charts .chart-settings small {
+  color: var(--rust);
+}
+.fk-charts .chart-list {
+  max-height: 160px;
+  overflow: auto;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px;
+}
+.fk-charts .chart-list label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 3px;
+}
+.fk-charts .chart-list input {
+  flex: none;
+  min-height: auto;
+  accent-color: var(--green);
+}
+.fk-charts .chart-preview {
+  position: sticky;
+  top: 10px;
+  min-width: 0;
+}
+.fk-charts .chart-paper {
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: white;
+  box-shadow: 0 6px 18px #2548270a;
+  overflow: hidden;
+}
+.fk-charts .chart-error {
+  padding: 65px 20px;
+  text-align: center;
+}
+.fk-charts .chart-paper svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: crosshair;
+}
+.fk-charts .chart-paper svg :is(circle, rect, polygon):has(title):hover {
+  stroke: #152d27;
+  stroke-width: 2;
+  fill-opacity: 1;
+}
+.fk-charts .chart-status {
+  font-size: 13px;
+  color: var(--mute);
+  padding: 11px 0;
+  font-variant-numeric: tabular-nums;
+}
+.fk-charts .chart-actions {
+  margin-top: 15px;
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
+}
+.fk-charts .chart-actions label {
+  flex-basis: 195px;
+}
+.fk-charts button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+@container (max-width:710px) {
+  .fk-charts .chart-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fk-charts .chart-settings {
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    align-items: end;
+  }
+  .fk-charts .chart-settings small {
+    display: none;
+  }
+  .fk-charts .chart-preview {
+    position: static;
+  }
+}
+@media print {
+  body:has(.fk-charts),
+  body :has(.fk-charts),
+  .fk-charts,
+  .fk-charts :has(.chart-paper) {
+    display: block !important;
+    overflow: visible !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    position: static !important;
+    container-type: normal !important;
+  }
+  body:has(.fk-charts) > :not(:has(.fk-charts), .fk-charts),
+  body :has(.fk-charts) > :not(:has(.fk-charts), .fk-charts),
+  .fk-charts :has(.chart-paper) > :not(:has(.chart-paper), .chart-paper) {
+    display: none !important;
+  }
+  .fk-charts .chart-paper {
+    border: 0;
+    box-shadow: none;
+    break-inside: avoid;
+    print-color-adjust: exact;
+  }
+}

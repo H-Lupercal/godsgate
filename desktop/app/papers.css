@@ -1,0 +1,59 @@
+.fk-papers {
+  overflow-wrap: anywhere;
+}
+.fk-papers .paper-status {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--paper, #fff);
+  color: var(--green);
+  padding: 8px;
+  border-left: 3px solid var(--green);
+}
+.fk-papers .paper-list,
+.fk-papers .paper-compare {
+  max-height: 420px;
+  overflow: auto;
+}
+.fk-papers .paper-entry {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.fk-papers .paper-entry input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--green);
+}
+.fk-papers .paper-entry p {
+  margin: 4px 0;
+}
+.fk-papers .paper-compare td,
+.fk-papers .paper-compare th {
+  vertical-align: top;
+  white-space: normal;
+  text-align: left;
+  padding: 8px;
+  border: 1px solid var(--line);
+}
+.fk-papers .paper-compare td {
+  min-width: 210px;
+}
+.fk-papers .paper-compare th {
+  text-transform: capitalize;
+}
+.fk-papers select {
+  max-width: min(100%, 360px);
+}
+.fk-papers blockquote {
+  border-left: 3px solid var(--green);
+  margin: 16px 0 0;
+  padding-left: 14px;
+  user-select: text;
+}
+.fk-papers summary {
+  cursor: pointer;
+}

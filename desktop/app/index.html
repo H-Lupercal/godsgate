@@ -4,12 +4,31 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; base-uri 'none'; form-action 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Fieldkit • Biology toolbox</title>
     <link href="ui.css" rel="stylesheet" />
+    <link rel="stylesheet" href="workbench.css" />
+    <script defer src="vendor/libs.js"></script>
+    <script defer src="workbench.js"></script>
+    <script defer src="analysis.js"></script>
     <script defer src="pixels.js"></script>
+    <link href="flows.css" rel="stylesheet" />
+    <link href="charts.css" rel="stylesheet" />
+    <link href="viewers.css" rel="stylesheet" />
+    <link href="papers.css" rel="stylesheet" />
+    <link href="models.css" rel="stylesheet" />
+    <link href="discover.css" rel="stylesheet" />
+    <link href="extensions.css" rel="stylesheet" />
+    <script defer src="flows.js"></script>
+    <script defer src="charts.js"></script>
+    <script defer src="viewers.js"></script>
+    <script defer src="papers.js"></script>
+    <script defer src="models.js"></script>
+    <script defer src="apps.js"></script>
+    <script defer src="discover.js"></script>
+    <script defer src="extensions.js"></script>
     <script defer src="ui.js"></script>
     <script defer src="chat.js"></script>
   </head>
@@ -41,6 +60,17 @@
       <p class="hint" id="chatHint"></p>
       <div id="chatLog" role="log" aria-live="polite"></div>
       <div id="taskReview"></div>
+      <details id="attachment">
+        <summary>Share an excerpt with AI</summary>
+        <p>
+          Only the preview below will be appended to your next AI message and
+          recent chat. Check for private data first.
+        </p>
+        <button id="previewFile">Selected text file</button
+        ><button id="previewResult">Last result</button
+        ><button id="dropPreview">Remove</button>
+        <pre></pre>
+      </details>
       <form id="compose">
         <textarea
           id="message"

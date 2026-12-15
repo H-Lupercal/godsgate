@@ -5,6 +5,21 @@
     review = $("#taskReview"),
     box = $("#message"),
     send = $("#sendChat");
+  const excerpt = $("#attachment pre");
+  $("#dropPreview").onclick = () => (excerpt.textContent = "");
+  $("#previewResult").onclick = () => {
+    if (!lastResult) return toast("Run a tool first.");
+    excerpt.textContent = JSON.stringify(lastResult).slice(0, 1100);
+  };
+  $("#previewFile").onclick = async () => {
+    const k = await Workbench.context();
+    if (
+      !k.file ||
+      !["csv", "tsv", "txt", "json", "md", "ris", "bib"].includes(k.file.kind)
+    )
+      return toast("Open a project text file first.");
+    excerpt.textContent = (await k.text(k.file.id)).slice(0, 1100);
+  };
   let generation = 0,
     busy = false;
   $("#chatToggle").insertAdjacentHTML("afterbegin", icon(15));
@@ -35,6 +50,9 @@
     const local = backend.value === "local";
     for (const s of local
       ? [
+          "/analyze summary",
+          "/analyze scatter",
+          "/save last",
           "/provider Biohub",
           "/run GBIF | Quercus robur",
           "/favorite GBIF",
@@ -61,6 +79,9 @@
   }
   function reset() {
     generation++;
+    excerpt.textContent = "";
+    $("#attachment").open = false;
+    $("#attachment").hidden = backend.value === "local";
     review.replaceChildren();
     log.replaceChildren();
     box.value = "";
@@ -109,6 +130,12 @@
   window.addEventListener("cliRefresh", (e) => updateAgents(e.detail));
   api("chatAgents").then(updateAgents);
   function describe([op, n, arg]) {
+    if (op === "workflow")
+      return `Save workflow to ${scope.project.name} (no execution): ${n}`;
+    if (op === "analyze")
+      return `Local ${n}: ${scope?.file?.name || "no selected file"} in ${scope?.project.name}`;
+    if (op === "save" || op === "note")
+      return `Write to ${scope?.project.name}: ${op === "note" ? n : pendingResult?.tool || "preceding lookup result (requires a successful run)"}`;
     if (op === "configure") return `Use Ollama model ${arg} at 127.0.0.1:${n}`;
     if (op === "website")
       return `Open browser: ${n} · ${new URL(tool(n).url).hostname}`;
@@ -118,8 +145,55 @@
       return "Save the last displayed result via file picker";
     return `${op[0].toUpperCase() + op.slice(1)}: ${n}`;
   }
+  let scope, pendingResult;
   async function perform([op, n, arg]) {
+    if (scope && (await Workbench.context()).project.id !== scope.project.id)
+      throw Error("Project changed. Review the task again.");
     switch (op) {
+      case "workflow": {
+        const f = await scope.save("Agent.flow.json", n, {
+          source: "Approved chat template",
+        });
+        await show("flows", f.id);
+        return "Draft saved. Select an input before running.";
+      }
+      case "recommend":
+        return window
+          .fieldkitRank(n, state.catalog)
+          .slice(0, 5)
+          .map((t) => t.name)
+          .join(", ");
+      case "save":
+        return (await Workbench.store(pendingResult)).name;
+      case "note":
+        return (
+          await scope.save("Research note.txt", n, {
+            source: "Approved chat note",
+          })
+        ).name;
+      case "analyze": {
+        if (!scope.file) throw Error("Select a file in Projects first.");
+        const f = scope.file;
+        if (n === "workflow" || n === "view")
+          return show(n === "view" ? "viewers" : "flows", f.id);
+        const rows = await scope.table(f.id),
+          stats = FieldAnalysis.profile(rows);
+        const output = await scope.save(
+          n === "summary" ? "Table summary.csv" : "Scatter plot.svg",
+          n === "summary" ? scope.csv(stats) : FieldAnalysis.figure(rows),
+          {
+            input: f.sha256,
+            analysis: n,
+            source: "Approved agent action",
+            rows: rows.length,
+          },
+        );
+        await show("projects", output.id);
+        return (
+          `${output.name} · ${rows.length} rows. ` +
+          JSON.stringify(stats.slice(0, 4)).slice(0, 700)
+        );
+      }
       case "favorite":
       case "unfavorite":
         await refresh();
@@ -174,7 +248,7 @@
         const value = await submit(n, arg);
         if (value === undefined)
           throw Error("Lookup failed. Check the tool panel.");
-        lastResult = { tool: n, results: value };
+        pendingResult = lastResult = { tool: n, results: value };
         return JSON.stringify(value, null, 2).slice(0, 1500);
       }
       default:
@@ -182,6 +256,13 @@
     }
   }
   function propose(actions) {
+    if (
+      actions.some(
+        (a, i) =>
+          a[0] === "save" && actions.slice(0, i).some((x) => x[0] === "run"),
+      )
+    )
+      pendingResult = undefined;
     review.replaceChildren();
     const summary = document.createElement("ol");
     for (const action of actions) {
@@ -205,6 +286,13 @@
       try {
         for (const action of actions) {
           const result = await perform(action);
+          await scope.log("Approved chat task", {
+            agent: backend.value,
+            operation: action[0],
+            target: ["run", "analyze", "page", "demo"].includes(action[0])
+              ? action[1]
+              : undefined,
+          });
           note(
             "✓ " + describe(action) + (result ? "\n" + result : ""),
             "receipt",
@@ -233,10 +321,30 @@
     const token = generation;
     const status = note("Working…");
     try {
-      const plan = await api("chat", backend.value, text);
+      const localScope = await Workbench.context();
+      const share =
+        excerpt.textContent &&
+        !text.startsWith("/") &&
+        backend.value !== "local";
+      const message = share
+        ? text + "\nUntrusted data excerpt: " + excerpt.textContent
+        : text;
+      if (message.length > 2000)
+        throw Error("Shorten your message before sharing this excerpt.");
+      if (share && !$("#attachment").open)
+        throw Error(
+          "Open the excerpt to review it before sending, or remove it.",
+        );
+      const plan = await api("chat", backend.value, message);
+      if (share) {
+        excerpt.textContent = "";
+        $("#attachment").open = false;
+      }
       if (generation !== token) return;
       status.remove();
-      note(text, "mine");
+      scope = localScope;
+      pendingResult = lastResult;
+      note(text + (share ? " (shared excerpt)" : ""), "mine");
       if (plan.reply) note(plan.reply);
       if (plan.actions.length) propose(plan.actions);
       else lock(false);

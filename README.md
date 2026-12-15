@@ -6,6 +6,20 @@ Fieldkit is a local desktop library for biology and bioinformatics. Search 244 e
 
 ![Fieldkit desktop showing the library and the local leaf classifier](docs/fieldkit.png)
 
+## Start a local project
+
+Choose **Projects → Try a sample table → Plot** to make a chart without an account. The sample is fictional. Choose **Workflow → Run workflow** on the same table to deduplicate sites and validate coordinates. Inspect each node before saving a CSV. No hosted Fieldkit account is needed.
+
+| Workspace | Guide |
+| --- | --- |
+| Data | [File viewer](desktop/viewers.md), [Charts](desktop/charts.md), [Workflows](desktop/flows.md) |
+| Research | [Task matching](desktop/discover.md), [Literature and references](desktop/papers.md) |
+| Local setup | [Models](desktop/models.md), [Applications](desktop/apps.md), [Community extensions](desktop/extensions.md) |
+
+**Projects** copies imported or dropped files under the current OS user's Fieldkit profile. Up to 32 MiB per file and 2,000 files per project. Originals are not edited. Data is not encrypted by Fieldkit. Do not import secrets or sensitive human data. Generated results are new files. Select files and choose **Export selection** to create a `.fieldkit` bundle (32 MiB of files total). The optional activity log may identify other inputs and settings, including workflow parameters. Leave it off for private projects. **Restore bundle** verifies file SHA-256 values and creates a separate project. Checksums do not establish who created a file. Only open trusted bundles. A bundle is not a software environment or an automatic replay: include inputs and templates, reselect the source, and review online steps when rerunning. External data can change.
+
+**Activity and checksums** keeps up to 1,000 records per project independently of recent tool history. It covers file additions, approved chat operations and workflow runs, not a full transcript or every external interaction. Agent chat can create approved notes, summaries, plots and workflow templates. Try `/analyze summary` on a selected table, `/recommend count objects in images`, or `/save last` after a lookup. The model does not see the workspace automatically. **Share an excerpt with AI** previews up to 1,100 characters from the selected text file or last result for the next message. That text can remain in recent chat context. Never include secrets. Clearing chat does not delete project files or records.
+
 ## Download and open
 
 Choose the asset for your computer under **Releases**, not GitHub's source code archive. Extract the whole archive before launching. The packages include Electron; no terminal, Node, or Python installation is needed for the packaged app.
@@ -37,11 +51,11 @@ Opening an external link launches a browser, not an inference job. No files, API
 
 Open **Agent chat** in the sidebar. Local commands need no model. For AI, install a current trusted [Codex CLI](https://developers.openai.com/codex/cli/) or [Claude Code](https://code.claude.com/docs/en/setup), sign in outside Fieldkit (`codex login` or `claude auth login`), then open **Connections → Chat agents → Rescan**. If not found, use **Choose executable** and select the trusted `codex` or `claude` binary (`.exe` on Windows). Return to the chat dropdown. Detection checks the file, not the login or version. A selected path stays in the local user profile, not the download or MCP configuration. If the file moves, reselect it or choose **Use automatic detection**. No CLI is needed for the library, local commands or offline tools. Use native executables on PATH or a supported npm installation. Older CLIs can reject the restricted flags. No command-shell fallbacks.
 
-Try “Look up Quercus robur in GBIF and favorite GBIF.” Review the listed actions and destinations. **Approve & run** executes in order and stops on error without undoing completed steps. **Discard** runs nothing. Results appear locally, not in the next model prompt. **Clear** resets chat, not provider records, tool history or exported files. Switching agents starts a fresh chat.
+Try “Look up Quercus robur in GBIF and favorite GBIF.” Review the listed actions and destinations. **Approve & run** executes in order and stops on error without undoing completed steps. **Discard** runs nothing. Results stay local unless you explicitly share an excerpt. **Clear** resets chat, not provider records, tool history or exported files. Switching agents starts a fresh chat.
 
 - Local examples: `/provider Biohub`, `/search microscopy`, `/favorite GBIF`, `/run GBIF | Quercus robur`, `/demo Specimen palette`, `/export last`. Slash commands never call the agent. Online actions still contact their provider after approval.
 - Chat can navigate sections, visit tools, open listed websites, manage favorites, toggle history recording, run text connectors, start illustrated demos, select an installed Ollama model by port and name, and request a save dialog. Photos, sample selection, file destinations, key entry, history deletion and MCP approval stay manual. The external MCP bridge is independent of chat.
-- AI sends the message, up to four prior turns including proposals, and public catalog metadata through the chosen CLI. Provider retention, fees and account rules apply. Fieldkit does not save a chat transcript or include photos, API results, credentials or tool history in prompts. Do not paste confidential data. Saved-key matching and common credential patterns are safeguards, not a guarantee of detection. Fieldkit uses its own keys only for the intended connectors.
+- AI sends the message, up to four prior turns including proposals, and public catalog metadata through the chosen CLI. Provider retention, fees and account rules apply. Fieldkit does not save a chat transcript. It excludes photos, API results and project files from prompts except text explicitly shared by the user. Do not paste confidential data. Saved-key matching and common credential patterns are safeguards, not a guarantee of detection. Fieldkit uses its own keys only for the intended connectors.
 - The CLI runs in a fresh directory with a limited environment and restricted flags. Fieldkit validates structured replies, not executable code. Use trusted CLIs only: they still run as your OS user, may use their own login storage and managed policies, and are not isolated by a VM.
 
 ## Optional AI agent setup

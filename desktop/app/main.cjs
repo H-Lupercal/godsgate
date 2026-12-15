@@ -133,6 +133,28 @@ function cliStatus() {
 async function handle(win, op, a, b) {
   const prefs = settings();
   switch (op) {
+    case "module": {
+      if (
+        ![
+          "projects",
+          "papers",
+          "apps",
+          "models",
+          "extensions",
+          "flows",
+          "charts",
+          "discover",
+          "viewers",
+        ].includes(a) ||
+        !Array.isArray(b) ||
+        typeof b[0] !== "string"
+      )
+        throw Error();
+      const ctx = { dir, dialog, win, shell };
+      if (a === "projects" && ["export", "bundle"].includes(b[0]))
+        ctx.secrets = keys.map(getKey).filter(Boolean);
+      return require("./" + a + ".cjs").handle(b[0], b.slice(1), ctx);
+    }
     case "chatAgents":
       return chat.available(cliPaths());
     case "cliStatus":
@@ -341,7 +363,7 @@ async function launch() {
       return { value: await handle(win, op, ...args) };
     } catch (err) {
       const msg =
-        /^(Select a trusted executable|Possible secret|Claude Code needs sign-in|Choose an installed agent|Provider returned HTTP|Enter 1 to 300|Check accession|Check PDB ID|Check DOI|Add a key|Plan changed|Choose a downloaded|Result too large)/.test(
+        /^(Project:|Select a trusted executable|Possible secret|Claude Code needs sign-in|Choose an installed agent|Provider returned HTTP|Enter 1 to 300|Check accession|Check PDB ID|Check DOI|Add a key|Plan changed|Choose a downloaded|Result too large)/.test(
           err.message,
         )
           ? err.message

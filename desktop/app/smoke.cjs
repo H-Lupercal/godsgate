@@ -1,5 +1,14 @@
 module.exports = async (win) => {
   const exec = (code) => win.webContents.executeJavaScript(code);
+  const capture = async (name) => {
+    if (!require("electron").app.isPackaged && process.env.FIELDKIT_QA_DIR) {
+      await new Promise((r) => setTimeout(r, 300));
+      require("node:fs").writeFileSync(
+        require("node:path").join(process.env.FIELDKIT_QA_DIR, name + ".png"),
+        (await win.webContents.capturePage()).toPNG(),
+      );
+    }
+  };
   await exec(`(async()=>{
  const wait=async test=>{for(let i=0;i<100;i++){if(test())return;await new Promise(r=>setTimeout(r,50))}throw Error('Control did not appear: '+test)};
  const click=s=>document.querySelector(s).click();
@@ -75,5 +84,48 @@ module.exports = async (win) => {
  try{await window.fieldkit('chat','local','/search test-only');throw Error('Secret accepted')}catch(e){if(!e.message.includes('Possible secret'))throw e;}
  await window.fieldkit('key','OpenAlex','');click('#hideChat');
  if(document.documentElement.scrollWidth>innerWidth)throw Error('Layout overflow');
+ click('[data-section=projects]');await wait(()=>document.querySelector('#sampleTable'));click('#sampleTable');await wait(()=>document.querySelector('.fk-file'));
+ const ctx=await Workbench.context();if((await ctx.table(ctx.file.id)).length!==6)throw Error('Sample project failed');
+ click('#chatToggle');await send('/analyze summary');click('#approveTask');await wait(()=>!document.querySelector('#sendChat').disabled);
+ if(!(await Workbench.context()).project.files.some(x=>x.name==='Table summary.csv'))throw Error('Missing approved summary');
+ click('#hideChat');
+ const area=document.querySelector('.fk-projects');const dt=new DataTransfer();dt.items.add(new File(['name,count'+String.fromCharCode(10)+'oak,6'],'counts.csv'));area.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}));await wait(()=>document.querySelector('.fk-current strong')?.textContent==='counts.csv');
+ if(!(await window.pdfReady).getDocument||!(await window.h5Ready).File||!window.UTIF.decode)throw Error('Reader libraries not loaded');
+ for(const page of ['viewers','charts','flows','papers','models','apps','discover','extensions']){
+  await show(page,ctx.file.id);const root=document.querySelector('.fk-'+page);
+  await wait(()=>root.querySelector('button'));await new Promise(r=>setTimeout(r,120));
+  if(root.innerText.length<40||root.innerText.includes('Could not complete the action'))throw Error('Incomplete '+page);
+  if(page==='viewers'&&!root.querySelector('table'))throw Error('Table not rendered');
+  if(page==='charts'&&!root.querySelector('svg'))throw Error('Chart not rendered');
+  if(page==='flows'){
+    const graph={version:1,name:'Sites',nodes:[{id:'input',type:'table'},{id:'out',type:'count',from:'input',column:'plot'}]};
+    click('#chatToggle');await send('/workflow '+JSON.stringify(graph));click('#approveTask');await wait(()=>!document.querySelector('#sendChat').disabled);click('#hideChat');
+    const panel=document.querySelector('.fk-flows');if(!panel.innerText.includes('Count by value'))throw Error('Workflow not loaded');
+    const source=[...panel.querySelectorAll('select')].find(s=>[...s.options].some(o=>o.value===ctx.file.id));source.value=ctx.file.id;source.dispatchEvent(new Event('change'));
+    await new Promise(r=>setTimeout(r,100));[...panel.querySelectorAll('button')].find(b=>b.innerText==='Run workflow').click();await wait(()=>panel.innerText.includes('Finished 2 steps'));
+  }
+ }
  })()`);
+  const pdf = await win.webContents.printToPDF({ pageSize: "A4" });
+  const result = await exec(
+    `(async()=>{const k=await Workbench.context();const file=await k.save('Page.pdf',new Uint8Array([${Array.from(pdf).join(",")}]));await show('viewers',file.id);return document.querySelector('.fk-viewers').innerText.includes('Static preview')})()`,
+  );
+  if (!result) throw Error("PDF rendering failed");
+  if (process.env.FIELDKIT_QA_DIR && !require("electron").app.isPackaged) {
+    for (const name of [
+      "projects",
+      "charts",
+      "flows",
+      "apps",
+      "models",
+      "discover",
+      "papers",
+      "extensions",
+    ]) {
+      await exec(
+        `(async()=>{const k=await Workbench.context();await show('${name}',k.project.files[0].id)})()`,
+      );
+      await capture(name);
+    }
+  }
 };
