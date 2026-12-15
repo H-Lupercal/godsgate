@@ -198,6 +198,17 @@ function detail() {
   $("#site").onclick = () => api("external", n);
   if ($("#connect")) $("#connect").onclick = () => show("connections");
   if ($("#file")) $("#file").onchange = () => imageTool(n);
+  if (off) {
+    const demo = document.createElement("button");
+    demo.id = "demo";
+    demo.className = "quiet";
+    demo.textContent = "Try the illustration above";
+    $("#image").before(demo);
+    demo.onclick = () => {
+      $("#file").value = "";
+      imageTool(n, true);
+    };
+  }
   if ($("#run")) {
     $("#example").onclick = () => {
       $("#query").value = a[2];
@@ -216,9 +227,9 @@ async function submit(n, q) {
   out.textContent = "Waiting for a response…";
   try {
     const value = await api("run", n, q);
-    if (out.isConnected) display(n, value);
+    if (out.isConnected && b.isConnected) display(n, value);
   } catch (e) {
-    out.textContent = e.message;
+    if (b.isConnected) out.textContent = e.message;
   } finally {
     b.disabled = false;
   }
@@ -270,22 +281,24 @@ function display(n, data) {
     out.prepend(strip);
   }
 }
-async function imageTool(n) {
+async function imageTool(n, demo = false) {
   const file = $("#file").files[0],
     box = $("#image");
   box.innerHTML = "";
   $("#result").innerHTML = "";
-  if (!file) return;
+  if (!file && !demo) return;
   if (
-    !["image/png", "image/jpeg"].includes(file.type) ||
-    file.size > 20000000
+    !demo &&
+    (!["image/png", "image/jpeg"].includes(file.type) || file.size > 20000000)
   ) {
     toast("Choose a JPEG or PNG under 20 MB.");
     return;
   }
   let im;
   try {
-    im = await createImageBitmap(file);
+    const source = demo ? $(".art") : file;
+    if (demo) await source.decode();
+    im = await createImageBitmap(source);
   } catch {
     toast("Could not decode the image.");
     return;
@@ -312,6 +325,10 @@ async function imageTool(n) {
     $("#run").onclick = () =>
       canvas.toBlob(
         async (blob) => {
+          if (!blob) {
+            toast("Cannot convert this photo.");
+            return;
+          }
           const buf = await blob.arrayBuffer();
           if (canvas.isConnected) submit(n, new Uint8Array(buf));
         },

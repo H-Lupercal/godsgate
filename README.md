@@ -1,19 +1,54 @@
-# Biology AI and Bioinformatics Toolbox
+# Fieldkit | Biology toolbox
 
-Find a tool for a biology question, see what it needs, and try it without setting up a paper-writing pipeline.
+[Download the desktop app](https://github.com/H-Lupercal/godsgate/releases/latest) · [Browse the source inventory](docs/biology-tools.md) · [CSV](docs/biology-tools.csv)
 
-This repository now focuses on access to online tools. The starting point is a directory of links. No models or analyses run from this README.
+Fieldkit is a local desktop library for biology and bioinformatics. Search 208 entries by task, field, or tool name. **Run here** lists the 11 integrated tools. The other 197 open a third-party site or installation guide. No Fieldkit account, central backend, or telemetry.
 
-## Start here
+![Fieldkit desktop showing the library and the local leaf classifier](docs/fieldkit.png)
 
-| I want to… | Open | What to bring |
+## Download and open
+
+Choose the asset for your computer under **Releases**, not GitHub's source code archive. Extract the whole archive before launching. The packages include Electron; no terminal, Node, or Python installation is needed for the packaged app.
+
+| Platform | Download | Open |
 | --- | --- | --- |
-| Look up a gene in a particular species | [NCBI Gene](https://www.ncbi.nlm.nih.gov/gene/) | Gene name and organism |
-| Read a protein’s annotated functions | [UniProt](https://www.uniprot.org/) | Protein name or accession |
-| Explore an existing AI-predicted protein structure | [AlphaFold DB](https://alphafold.ebi.ac.uk/) | UniProt accession |
-| Browse analysis tools in a web workspace | [Galaxy](https://usegalaxy.org/) | A task or data type to search for |
+| Windows x64 | `Fieldkit-Windows-x64.zip` | Extract all, then open `Fieldkit.exe` in its folder. |
+| macOS, Apple Silicon | `Fieldkit-macOS-arm64.zip` | Unzip and move Fieldkit.app to Applications. |
+| macOS, Intel | `Fieldkit-macOS-x64.zip` | Unzip and move Fieldkit.app to Applications. |
+| Linux x64 | `Fieldkit-Linux-x64.tar.gz` | Extract and launch `Fieldkit` inside `Fieldkit-linux-x64/`. Use a graphical session with Chromium sandbox support. |
 
-These links open third-party sites. Looking up an existing prediction is different from running a model. Future integrations should make that distinction clear and tell users about account requirements, costs, and data transfers before they submit anything.
+Early community builds are not publisher-signed or notarized. Windows and macOS can warn or block launch. Verify the SHA-256 checksum against `SHA256SUMS.txt` from the release. If security policy prevents launch, build from source rather than disabling OS protections.
+
+## Try it
+
+* **Offline:** Select **Leaf mask → Try the illustration above**. Click a leaf, then a contrasting background pixel, then **Create mask**. This is a nearest-mean color classifier, not calibrated area measurement. **Specimen palette** finds up to five colors using k-means. These examples process PNG/JPEG images locally at up to 1,200 pixels on the longest edge. Use **Save JSON** to keep numeric results.
+* **Public lookups:** Select **GBIF → Use example → Look up** to match *Dudleya*. Also available: iNaturalist taxon search, UniProt annotations, precomputed AlphaFold DB predictions, RCSB PDB metadata and Crossref citations. These send the entered query to the listed provider. No API key required for these example lookups. Network access and provider limits apply.
+* **Your keys:** Under **Connections**, open the provider account page and paste an API key for OpenAlex paper search or Pl@ntNet plant identification. A saved key is not a verified subscription. Queries or resized photos go to the indicated provider only on submission. Fees or quotas may apply. Do not submit sensitive data. Keys are encrypted using Electron safeStorage where supported, otherwise held in memory for this session. Keys can be removed in Connections.
+* **Optional local model:** Start Ollama with a downloaded model. In **Connections**, select its loopback port (11434 to 11437), choose **Find models**, then select a model. Use **Ollama** to suggest catalog entries in plain language. The task and catalog names go to the configured local service. Use a trusted local-only deployment. No model weights are bundled.
+* **History:** up to 75 tool names and timestamps are stored in your local profile, not inputs or results. Clear or disable history at any time. Favorites and settings stay on this device.
+
+## Optional AI agent setup
+
+1. Choose **Agent setup → Enable agent setup**. Copy the generated MCP server entry into a trusted client's stdio configuration. Merge it with existing servers rather than replacing the file. The entry uses the current executable path; recopy it if the app moves. The graphical desktop session needs to be available.
+2. Restart your client. Ask: “Use Fieldkit to prepare a workspace for plant photography. Favorite Leaf mask, Specimen palette and GBIF.” The client can use `search_catalog`, `setup_status` and `prepare_setup`.
+3. In **Agent setup**, select **Refresh**, inspect the proposed favorites and optional local Ollama port/model, then **Apply setup** or **Discard**. One proposal is held at a time. Disabling the bridge clears pending changes.
+
+The bridge is disabled by default. It has no tool for running commands, installing packages, submitting research data or reading credentials. Enter keys in Fieldkit, not in a chat. The agent client may independently have wider permissions. This is not a sandbox for another process running as your OS user.
+
+## Build from source
+
+Use Node.js 24 and npm. From the repository root:
+
+```sh
+cd desktop
+npm ci
+npm test
+npm start
+```
+
+`npm run pack` builds the host architecture and smoke-tests the packaged application before writing an archive under `desktop/out/`. Requires a graphical session, plus tar on Linux, 7-Zip on Windows or codesign and ditto on macOS. Linux headless test: `xvfb-run -a dbus-run-session -- npm run pack`. See [the build matrix](.github/workflows/fieldkit.yml).
+
+The runtime catalog is `desktop/app/catalog.json`. Add a named HTTPS entry there for an external resource and update the inventory and tests. Proposed access in the inventory is not proof of an integration. Integrated actions are individually implemented in `desktop/app/core.cjs` and the renderer. External sites can change or require their own accounts.
 
 ## Original project
 

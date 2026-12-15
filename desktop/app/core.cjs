@@ -211,15 +211,13 @@ async function run(name, input, ctx = {}, fetcher = fetch) {
         record: data.entryType,
       };
     case "AlphaFold DB":
-      return data
-        .slice(0, 8)
-        .map((t) => ({
-          prediction: t.entryId || t.modelEntityId,
-          description: t.uniprotDescription,
-          organism: t.organismScientificName,
-          confidence: t.globalMetricValue,
-          model: t.toolUsed,
-        }));
+      return data.slice(0, 8).map((t) => ({
+        prediction: t.entryId || t.modelEntityId,
+        description: t.uniprotDescription,
+        organism: t.organismScientificName,
+        confidence: t.globalMetricValue,
+        model: t.toolUsed,
+      }));
     case "RCSB Data API":
       return {
         title: data.struct.title,
